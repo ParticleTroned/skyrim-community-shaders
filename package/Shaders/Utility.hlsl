@@ -36,9 +36,7 @@ struct VS_INPUT
 	float4 BoneWeights: BLENDWEIGHT0;
 	float4 BoneIndices: BLENDINDICES0;
 #	endif
-#	if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR
 };
 #endif
 
@@ -84,23 +82,16 @@ struct VS_OUTPUT
 	float Depth: TEXCOORD2;
 #	endif
 #endif
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
 	uint EyeIndex: EYEIDX0;
-#endif  // VR
 };
 
 #ifdef VSHADER
 cbuffer PerTechnique : register(b0)
 {
-#	if !defined(VR)
-	float4 HighDetailRange[1] : packoffset(c0);  // loaded cells center in xy, size in zw
-	float2 ParabolaParam : packoffset(c1);       // inverse radius in x, y is 1 for forward hemisphere or -1 for backward hemisphere
-#	else
 	float4 HighDetailRange[2] : packoffset(c0);  // loaded cells center in xy, size in zw
 	float2 ParabolaParam : packoffset(c2);       // inverse radius in x, y is 1 for forward hemisphere or -1 for backward hemisphere
-#	endif  // VR
 };
 
 cbuffer PerMaterial : register(b1)
@@ -110,19 +101,11 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	float4 ShadowFadeParam : packoffset(c0);
-	row_major float4x4 World[1] : packoffset(c1);
-	float4 EyePos[1] : packoffset(c5);
-	float4 WaterParams : packoffset(c6);
-	float4 TreeParams : packoffset(c7);
-#	else
 	float4 ShadowFadeParam : packoffset(c0);
 	row_major float4x4 World[2] : packoffset(c1);
 	float4 EyePos[2] : packoffset(c9);
 	float4 WaterParams : packoffset(c11);
 	float4 TreeParams : packoffset(c12);
-#	endif  // VR
 };
 
 float2 SmoothSaturate(float2 value)
@@ -135,9 +118,7 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
 		input.InstanceID
-#	endif
 	);
 
 #	if (defined(RENDER_DEPTH) && defined(RENDER_SHADOWMASK_ANY)) || SHADOWFILTER == 2
@@ -287,13 +268,11 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.PositionCS = FrameBuffer::OffsetClipDepth(vsout.PositionCS, 5.0);
 #	endif
 
-#	ifdef VR
 	vsout.EyeIndex = eyeIndex;
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.PositionCS, eyeIndex);
 	vsout.PositionCS = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 	return vsout;
 }
 #endif
@@ -346,14 +325,6 @@ cbuffer PerGeometry : register(b2)
 	float4 PropertyColor : packoffset(c1);
 	float4 AlphaTestRef : packoffset(c2);
 	float4 ShadowLightParam : packoffset(c3);  // Falloff in x, ShadowDistance squared in z
-#	if !defined(VR)
-	float4x3 FocusShadowMapProj[4] : packoffset(c4);
-#		if defined(RENDER_SHADOWMASK)
-	float4x3 ShadowMapProj[1][3] : packoffset(c16);  // 16, 19, 22
-#		elif defined(RENDER_SHADOWMASKSPOT) || defined(RENDER_SHADOWMASKPB) || defined(RENDER_SHADOWMASKDPB)
-	float4x4 ShadowMapProj[1][3] : packoffset(c16);
-#		endif
-#	else
 	float4 VRUnknown : packoffset(c4);  // used to multiply by identity matrix, see e.g., 4202499.ps.bin.hlsl
 										/*
 										r1.x = dot(cb2[4].xz, icb[r0.w+0].xz);
@@ -363,20 +334,12 @@ cbuffer PerGeometry : register(b2)
 										r0.w = dot(cb2[4].yw, icb[r0.w+0].xz);
 										*/
 	float4x3 FocusShadowMapProj[4] : packoffset(c5);
-#		if defined(RENDER_SHADOWMASK)
-	float4x3 ShadowMapProj[2][3] : packoffset(c29);  // VR has a couple of offsets of 3, e.g., {29, 32, 35} and {38, 41, 44}, compare to Flat which does [16, 19, 22]
-#		elif defined(RENDER_SHADOWMASKSPOT) || defined(RENDER_SHADOWMASKPB) || defined(RENDER_SHADOWMASKDPB)
+#	if defined(RENDER_SHADOWMASK)
+	float4x3 ShadowMapProj[2][3] : packoffset(c29);  // Three registers per matrix, starting at c29 and c38 for the two eyes.
+#	elif defined(RENDER_SHADOWMASKSPOT) || defined(RENDER_SHADOWMASKPB) || defined(RENDER_SHADOWMASKDPB)
 	float4x4 ShadowMapProj[2][3] : packoffset(c29);
-#		endif
-#	endif  // VR
+#	endif
 }
-
-#	if !defined(VR)
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif  // !VR
 
 float SampleShadowPCF(Texture2DArray<float4> tex, SamplerComparisonState samp, float2 baseUV, float layerIndex, float compareValue, float2x2 rotationMatrix, float radius)
 {
@@ -397,11 +360,7 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
-#	if !defined(VR)
-	uint eyeIndex = 0;
-#	else
 	uint eyeIndex = input.EyeIndex;
-#	endif  // !VR
 #	if defined(ADDITIONAL_ALPHA_MASK)
 	uint2 alphaMask = input.PositionCS.xy;
 	alphaMask.x = ((alphaMask.x << 2) & 12);

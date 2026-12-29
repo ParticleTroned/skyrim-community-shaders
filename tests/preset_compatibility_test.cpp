@@ -122,7 +122,8 @@ namespace
 		}
 		reject(Json::array());
 		reject(Json(nullptr));
-		for (const auto runtime : { "SE", "AE", "VR" }) {
+		{
+			constexpr auto runtime = "VR";
 			const auto label = std::string("CSX 3.21.2-") + runtime;
 			const auto next = std::string("CSX 3.21.3-") + runtime;
 			for (const auto revision : { 1u, 40u, 41u }) {
@@ -237,6 +238,14 @@ int main()
 		const auto original = future;
 		assert(!PresetCompatibility::PrepareUserSave(future, "CSX 3.21.0-VR", true, saveError) && future == original);
 	}
+	for (const auto runtime : { "SE", "AE" }) {
+		auto foreign = legacyUser;
+		foreign["Settings Format"]["runtime"] = runtime;
+		foreign["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = true;
+		const auto original = foreign;
+		assert(!PresetCompatibility::PrepareUserSave(foreign, "CSX 3.21.0-VR", true, saveError));
+		assert(foreign == original && !saveError.empty());
+	}
 	for (const auto runtime : { "CSX 3.21.0-SE", "CSX 3.21.0-AE" }) {
 		auto rejectedUser = originalUser;
 		assert(!PresetCompatibility::PrepareUserSave(rejectedUser, runtime, true, saveError));
@@ -275,9 +284,11 @@ int main()
 	invalidRange["Preset Compatibility"]["target"]["minimumVersion"] = "3.19.0";
 	assert(!PresetCompatibility::Evaluate(invalidRange, "CSX 3.21.0-VR").ShouldApply());
 
-	const auto wrongRuntime = PresetCompatibility::Evaluate(CompatiblePreset(), "CSX 3.21.0-SE");
+	auto wrongTarget = CompatiblePreset();
+	wrongTarget["Preset Compatibility"]["target"]["runtime"] = "SE";
+	const auto wrongRuntime = PresetCompatibility::Evaluate(wrongTarget, "CSX 3.21.0-VR");
 	assert(wrongRuntime.disposition == Disposition::kRejected);
-	assert(wrongRuntime.message.find("VR runtime") != std::string::npos && wrongRuntime.message.find("is SE") != std::string::npos);
+	assert(wrongRuntime.message.find("SE runtime") != std::string::npos && wrongRuntime.message.find("requires VR") != std::string::npos);
 
 	auto futureContract = CompatiblePreset();
 	futureContract["Preset Compatibility"]["contractVersion"] = 2u;

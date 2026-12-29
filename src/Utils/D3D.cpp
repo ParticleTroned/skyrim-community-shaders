@@ -125,17 +125,16 @@ namespace Util
 		if (!perFrame || !*perFrame)
 			return;
 
-		ID3D11Buffer* buffers[1] = { *perFrame };
-		a_context->CSSetConstantBuffers(12, 1, buffers);
+		BindFrameBufferConstantBuffersForCS(a_context, *perFrame);
+	}
 
-		if (REL::Module::IsVR()) {
-			static REL::Relocation<ID3D11Buffer**> VRValues{ REL::Offset(0x3180688) };
-			ID3D11Buffer* vrBuffer = nullptr;
-			if (auto vrValues = VRValues.get())
-				vrBuffer = *vrValues;
-			if (vrBuffer)
-				a_context->CSSetConstantBuffers(13, 1, &vrBuffer);
-		}
+	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context, ID3D11Buffer* a_perFrame)
+	{
+		static REL::Relocation<ID3D11Buffer**> vrValues{ REL::Offset(0x3180688) };
+		auto* values = vrValues.get();
+		ID3D11Buffer* buffers[] = { a_perFrame, values ? *values : nullptr };
+		// Leave b13 untouched until the engine publishes its stereo constants.
+		a_context->CSSetConstantBuffers(12, buffers[1] ? 2u : 1u, buffers);
 	}
 
 	void BindSharedDataConstantBuffersForPS(ID3D11DeviceContext* a_context)
@@ -266,8 +265,7 @@ namespace Util
 		ShaderCompileContext result;
 		result.device.copy_from(globals::d3d::device);
 		result.developerMode = globals::state->IsDeveloperMode();
-		if (REL::Module::IsVR())
-			result.defines.emplace_back("VR", "");
+		result.defines.emplace_back("VR", "");
 		if (result.developerMode) {
 			result.defines.emplace_back("D3DCOMPILE_SKIP_OPTIMIZATION", "");
 			result.defines.emplace_back("D3DCOMPILE_DEBUG", "");

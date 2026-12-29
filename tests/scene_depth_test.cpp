@@ -270,13 +270,6 @@ namespace logger
 	void info(const char*, Args...)
 	{}
 }
-namespace REL
-{
-	struct Module
-	{
-		static bool IsVR() { return true; }
-	};
-}
 namespace CSX::ProfilerRecording::InitialBatchesDetail
 {
 	struct ShaderObservers

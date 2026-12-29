@@ -180,10 +180,6 @@ struct RenderDoc
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = true;
-	}
 	namespace features
 	{
 		VR vr;
@@ -201,13 +197,6 @@ namespace globals
 	ShaderCache cache;
 	ShaderCache* shaderCache = &cache;
 	Menu* menu = Menu::GetSingleton();
-}
-namespace REL
-{
-	struct Module
-	{
-		static bool IsVR() { return globals::game::isVR; }
-	};
 }
 namespace FeatureIssues
 {
@@ -354,20 +343,10 @@ void CheckCanvasAndFontFallback()
 	Require(ThemeManager::ResolveFontSize(*menu) == 21, "Zero-height desktop dimensions changed the baseline");
 	globals::d3d::swapChain = nullptr;
 	Require(ThemeManager::ResolveFontSize(*menu) == 21, "Startup without a swapchain has no font baseline");
-	globals::game::isVR = false;
-	globals::state->screenSize.y = 2160;
-	Require(ThemeManager::ResolveFontSize(*menu) == 42, "SE/AE automatic font sizing changed");
-	for (const float height : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
-		globals::state->screenSize.y = height;
-		Require(ThemeManager::ResolveFontSize(*menu) == 21, "Invalid desktop dimensions produced an invalid font");
-	}
-	uint32_t width = 99, height = 99;
-	Require(!vr.GetMenuCanvasSize(width, height) && width == 0 && height == 0, "SE/AE exposed a VR canvas");
 	menu->settings.UseResolutionFont = false;
 	menu->settings.Theme.FontSize = 32;
 	Require(ThemeManager::ResolveFontSize(*menu) == 32, "Fixed user font size was overridden");
 	menu->settings.UseResolutionFont = true;
-	globals::game::isVR = true;
 	vr.compatible = false;
 	vr.selectedAttachMode = AttachMode::HMDOnly;
 }

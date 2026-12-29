@@ -9,7 +9,7 @@ For **Skyrim VR / MGO** users setting up CSX, Wetterness, Upscaling, and VR FOV.
     -   [2. Install in MO2](#2-install-in-mo2)
     -   [3. Check Overwritten Files](#3-check-overwritten-files)
     -   [4. Disable Old Overwritten Features](#4-disable-old-overwritten-features)
-    -   [5. SE/AE Only: Install Optional Community Shaders Features](#5-seae-only-install-optional-community-shaders-features)
+    -   [5. Prepare an Existing Save](#5-prepare-an-existing-save)
     -   [6. Why Old Features Turn Red](#6-why-old-features-turn-red)
     -   [7. VR AIO Summary](#7-vr-aio-summary)
     -   [8. Update SKSE VR Address Library](#8-update-skse-vr-address-library)
@@ -42,8 +42,6 @@ For **Skyrim VR / MGO** users setting up CSX, Wetterness, Upscaling, and VR FOV.
 
 > [!IMPORTANT] > **VR users:** The current **Community Shaders Expanded (CSX) VR** file is an **all-in-one** CSX package. For CSX itself, install only this AIO file. Do not download or keep separate Community Shaders feature files from Nexus under it; old feature files can overwrite newer AIO files and break shader compilation.
 
-> [!NOTE] > **SE/AE users:** The SE/AE CSX is **not** all-in-one. SE/AE users still need the separate Community Shaders feature downloads they want to use, matched to the correct feature versions for their Community Shaders/CSX base.
-
 ### 1. Download the Latest Version
 
 Download the latest version of **Community Shaders Expanded (CSX)** from Nexus:
@@ -59,14 +57,6 @@ Community Shaders Expanded (CSX) VR
 ```
 
 This is the AIO file. No other CSX feature package is required for the VR setup described in this guide. Required support mods such as VR Address Library and Engine Fixes VR still apply.
-
-For SE/AE, download:
-
-```text
-Community Shaders Expanded (CSX) SE
-```
-
-This is not an AIO file. SE/AE users must add the separate Community Shaders feature downloads they want to use, using versions appropriate for their CSX base version.
 
 Please also read the full mod description and the sticky post in the comments section, as these usually contain the most up-to-date information, known issues, and version-specific notes:
 
@@ -98,60 +88,7 @@ Also untick the old **Community Shaders Unofficial Fork** file.
 
 > **Important:** Do not keep old overwritten feature files active below the new fork. Otherwise, they can overwrite newer files and cause shader compile errors, missing features, or unexpected graphical issues.
 
-### 5. SE/AE Only: Install Optional Community Shaders Features
-
-VR users can skip this step. The VR AIO already contains the CSX feature stack used by this guide.
-
-SE/AE users should install only supported Community Shaders feature packages from Nexus, with feature versions matching the CSX base they are using. Do not mix old legacy feature files into a current setup.
-
-Official Community Shaders 1.5.2 feature split:
-
-https://www.nexusmods.com/skyrimspecialedition/mods/86492
-
-For official **Community Shaders 1.5.2**, the Nexus page lists these as already included in the main download:
-
-```text
-Extended Materials
-LOD Blending
-Performance Overlay
-Volumetric Lighting
-Weather Picker / Weather Editor
-Dynamic Cubemaps
-Light Limit Fix
-Terrain Shadows
-Inverse Square Lighting
-Water Effects
-Interior Sun
-Extended Translucency
-Screen Space Shadows
-Grass Collision
-Grass Lighting
-Subsurface Scattering
-```
-
-For official **Community Shaders 1.5.2**, these remain separate optional downloads:
-
-```text
-Cloud Shadows
-Hair Specular
-HDR
-Screen Space Global Illumination (SSGI)
-Sky Sync
-Skylighting
-Terrain Helper
-Terrain Blending
-Terrain Variation
-Upscaling
-Wetness Effects
-```
-
-**CSX includes Wetterness.** When using CSX, leave the separate Wetness Effects package disabled.
-
-Anything outside the supported current list should not be installed. If you use the SE/AE CSX instead of official Community Shaders 1.5.2, match the feature versions required by that fork/base version, not random newer or older files.
-
-![Remaining active Community Shaders features to update](Images-Fork-Installation/intro4.png)
-
-Not every optional feature is required. Install only the feature pages you actually want to use.
+### 5. Prepare an Existing Save
 
 > [!NOTE]
 > Good practice when updating CSX during an existing playthrough is to make an interior save first, then update. If you experience hang-ups or an indefinite loading screen after a CSX update, untick **Enable Async** in **CSX UI > General > Shaders**.
@@ -314,8 +251,6 @@ The screenshots below use the current UI. The text gives high-level guidance onl
 
 After changing settings, use the save icon in the menu header. Restart the game when a tooltip says a setting requires restart.
 
-If `Disable at Boot` in `SettingsUser.json` has the wrong format, CSX uses the inherited startup settings so you can finish setup. The welcome screen saves only your shortcuts and setup completion. The next time you save settings from the menu, CSX backs up the file as `SettingsUser.json.legacy.bak` (or a numbered copy) before repairing the section.
-
 ### Menu Basics
 
 #### Home
@@ -413,9 +348,7 @@ The **Backend Diagnostics** section shows the current AMD FSR mode, current fram
 
 In VR, this page also shows whether **FOV** is active. The actual FOV mask is configured in **VR > Foveation**, not on the Upscaling page.
 
-### VR Only: Setup FOV
-
-Non-VR users can skip this section.
+### Set up FOV
 
 #### VR > General
 
@@ -537,7 +470,7 @@ Dynamic Cubemap Cadence
 Low-Visibility Cubemap Throttle
 ```
 
-Use **Toggle ALL** only after the shared mask is correct. It enables eligible shader/detail FOV features, but it does not change **Foveated Upscaling (FOV)**, **FOV Mask Visualization**, **FOV + Peripheral TAA**, or the separate **Screen Space Shadows FOV** / **SSGI FOV** options.
+Use **Toggle VR** only after the shared mask is correct. It enables eligible shader/detail FOV features, but it does not change **Foveated Upscaling (FOV)**, **FOV Mask Visualization**, **FOV + Peripheral TAA**, or the separate **Screen Space Shadows FOV** / **SSGI FOV** options.
 
 Hard cutoff options can save more performance, but transitions can become more visible near the mask edge. Enable hard cutoff only after the normal feathered mode looks stable.
 
@@ -834,7 +767,7 @@ Saturation adjusts the weather godray color at final composition: 0 is grayscale
 1 preserves the authored color, and higher values increase saturation, including
 HDR colors. Custom Color Contribution blends the selected RGB color over that
 result; 0 preserves the weather color and 1 fully replaces it. These controls
-apply to both VR and flat Skyrim and require ImageSpace shader replacement.
+require ImageSpace shader replacement.
 
 ### Performance Optimization
 

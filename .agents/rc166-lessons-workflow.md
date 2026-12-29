@@ -70,7 +70,7 @@ Do not add a co-author trailer merely for conceptual inspiration. When no extern
 - Preserve the last truthful, resource-proven presentation until physical mutation makes it invalid.
 - Device loss, stale resource identity, wrong generation, unresolved physical mutation and unproven stereo remain fail-closed.
 - Avoid churn, opportunistic refactors and unrelated formatting.
-- Keep non-VR behaviour unchanged unless explicitly in scope.
+- Preserve shared VR passes including single-view renders.
 - Preserve visual fidelity, eye-local geometry, resource lifetime, provider contracts, save/load behaviour and compositor continuity.
 - Do not weaken memory, retirement, presentation or provider safety merely to improve a benchmark.
 - Use bounded storage and saturating arithmetic for diagnostics.
@@ -118,7 +118,7 @@ Check:
 - save/load, menu, startup, native restore and device-loss paths;
 - retry, timeout, cancellation, supersession and wraparound;
 - memory-pressure and allocation-failure behaviour;
-- non-VR compile/runtime behaviour;
+- shared VR compile and runtime behaviour;
 - fidelity and geometry preservation;
 - diagnostics overhead when disabled and boundedness when enabled;
 - DRY implementation without obscuring safety-critical distinctions;

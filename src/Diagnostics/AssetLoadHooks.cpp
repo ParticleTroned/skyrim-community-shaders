@@ -32,16 +32,16 @@ namespace CSX::Diagnostics::Stutters::AssetLoadHooks
 			return address >= segment.address() && address - segment.address() <= segment.size() &&
 			       bytes <= segment.size() - (address - segment.address());
 		}
-		std::uintptr_t ResolveAddress(const REL::Offset2ID& mappings, std::uint64_t id)
+		std::uintptr_t ResolveAddress(std::uint64_t id)
 		{
-			const auto offset = FindAssetOffset(mappings, id);
+			const auto offset = FindAssetOffset(REL::Offset2ID{}, id);
 			if (!offset || *offset > (std::numeric_limits<std::uintptr_t>::max)() - REL::Module::get().base())
 				throw std::runtime_error(std::format("Optional asset relocation {} is unavailable", id));
 			return REL::Module::get().base() + *offset;
 		}
-		std::uintptr_t ResolveTable(const REL::Offset2ID& mappings, REL::VariantID vrTable, REL::RelocationID flatTable, std::size_t slot)
+		std::uintptr_t ResolveTable(REL::VariantID vrTable, std::size_t slot)
 		{
-			const auto address = REL::Module::IsVR() ? vrTable.address() : ResolveAddress(mappings, flatTable.id());
+			const auto address = vrTable.address();
 			if (address % alignof(void*) || !InSegment(address, (slot + 1) * sizeof(void*), REL::Segment::rdata))
 				throw std::runtime_error("Optional asset vtable is outside the game's read-only data segment");
 			return address;
@@ -118,23 +118,14 @@ namespace CSX::Diagnostics::Stutters::AssetLoadHooks
 	{
 		std::call_once(installed, [] {
 			std::lock_guard lock(statusMutex);
-			std::optional<REL::Offset2ID> mappings;
-			try {
-				mappings.emplace();
-			} catch (const std::exception& error) {
-				textureCreate.failure = meshDemand.failure = meshPostCreate.failure = error.what();
-				logger::error("Asset diagnostic relocation inventory unavailable: {}", error.what());
-				return;
-			}
 			TryInstall(textureCreate, "texture creation", [&] {
-				// The established shader-resource-manager slot is shared by SE, AE and VR.
-				const auto table = ResolveTable(*mappings, RE::VTABLE_BSShaderResourceManager[0], REL::RelocationID(305902, 255472), Util::NativeTextureLoading::kCreateSlot);
+				const auto table = ResolveTable(RE::VTABLE_BSShaderResourceManager[0], Util::NativeTextureLoading::kCreateSlot);
 				return Util::InstallNativeVirtualFunctionHook(table, Util::NativeTextureLoading::kCreateSlot,
 					reinterpret_cast<void**>(&originalTextureCreate), reinterpret_cast<void*>(&CreateTexture));
 			});
 			TryInstall(meshDemand, "mesh demand", [&] {
 				// Match CommonLib's native Demand ABI and runtime relocation.
-				const auto address = ResolveAddress(*mappings, REL::RelocationID(74040, 75782).id());
+				const auto address = ResolveAddress(74040);
 				if (!InSegment(address, 1, REL::Segment::textx))
 					throw std::runtime_error("Optional mesh demand is outside the game's executable segment");
 				originalMeshDemand = reinterpret_cast<MeshDemand>(address);
@@ -142,7 +133,7 @@ namespace CSX::Diagnostics::Stutters::AssetLoadHooks
 				return Util::VirtualHookResult{ result.error, result.error, Util::VirtualHookMethod::Detour };
 			});
 			TryInstall(meshPostCreate, "mesh post-create", [&] {
-				const auto table = ResolveTable(*mappings, RE::BSModelDB::BSModelProcessor::VTABLE[0], REL::RelocationID(231089, 187648), 1);
+				const auto table = ResolveTable(RE::BSModelDB::BSModelProcessor::VTABLE[0], 1);
 				return Util::InstallNativeVirtualFunctionHook(table, 1,
 					reinterpret_cast<void**>(&originalMeshPostCreate), reinterpret_cast<void*>(&PostCreateMesh));
 			});

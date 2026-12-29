@@ -155,7 +155,6 @@ void RefreshBoundDepthTarget() { ++refreshes; }
 void CaptureReverseContextState() {}
 namespace Util { void (*captureDeviceContextState)() = nullptr; }
 namespace globals {
-namespace game { bool isVR = false; }
 namespace d3d { Context* context = &fixture; int* device = nullptr; }
 }
 namespace logger { template<class... Args> void info(const char*, Args...) {} }
@@ -193,36 +192,30 @@ struct ReverseZ {
 };
 INSTALL_HOOKS
 int main() {
-    for (bool vr : {false, true}) {
-        for (bool requested : {false, true}) {
-            globals::game::isVR = vr;
-            ReverseZ feature;
-            feature.requestedThisBoot = requested;
-            stl::contextSlots.clear();
-            stl::deviceHooks = stl::nativeHooks = refreshes = 0;
-            Util::captureDeviceContextState = nullptr;
-            globals::d3d::context = nullptr;
-            feature.InstallRuntimeHooks();
-            assert(!feature.runtimeHooksInstalled && stl::contextSlots.empty());
-            globals::d3d::context = &fixture;
-            feature.InstallRuntimeHooks();
-            const bool installed = vr || requested;
-            assert(feature.runtimeHooksInstalled == installed);
-            assert(bool(Util::captureDeviceContextState) == installed);
-            std::set<unsigned> expected;
-            if (installed) expected = {33, 34, 44, 95, 110};
-            if (requested) expected.insert({36, 43, 53, 92, 94});
-            if (requested && vr) expected.insert({9, 11});
-            assert(stl::contextSlots == expected);
-            assert(stl::deviceHooks == unsigned(requested && vr));
-            assert(stl::nativeHooks == unsigned(requested && vr));
-            assert(refreshes == unsigned(vr && !requested));
-            feature.InstallRuntimeHooks();
-            assert(stl::contextSlots == expected);
-            assert(stl::deviceHooks == unsigned(requested && vr));
-            assert(stl::nativeHooks == unsigned(requested && vr));
-            assert(refreshes == unsigned(vr && !requested));
-        }
+    for (bool requested : {false, true}) {
+        ReverseZ feature;
+        feature.requestedThisBoot = requested;
+        stl::contextSlots.clear();
+        stl::deviceHooks = stl::nativeHooks = refreshes = 0;
+        Util::captureDeviceContextState = nullptr;
+        globals::d3d::context = nullptr;
+        feature.InstallRuntimeHooks();
+        assert(!feature.runtimeHooksInstalled && stl::contextSlots.empty());
+        globals::d3d::context = &fixture;
+        feature.InstallRuntimeHooks();
+        assert(feature.runtimeHooksInstalled && Util::captureDeviceContextState);
+            std::set<unsigned> expected{33, 34, 44, 95, 110};
+        if (requested) expected.insert({36, 43, 53, 92, 94});
+        if (requested) expected.insert({9, 11});
+        assert(stl::contextSlots == expected);
+        assert(stl::deviceHooks == unsigned(requested));
+        assert(stl::nativeHooks == unsigned(requested));
+        assert(refreshes == unsigned(!requested));
+        feature.InstallRuntimeHooks();
+        assert(stl::contextSlots == expected);
+        assert(stl::deviceHooks == unsigned(requested));
+        assert(stl::nativeHooks == unsigned(requested));
+        assert(refreshes == unsigned(!requested));
     }
 }
 '''
@@ -792,9 +785,8 @@ struct Matrix {
 };
 struct float4 { float x, y, z, w; };
 namespace globals {
-FRAME_BUFFER
 FRAME_BUFFER_VR
-namespace game { bool isVR = false; float range = 0; float* cameraNear = &range; float* cameraFar = &range; }
+namespace game { float range = 0; float* cameraNear = &range; float* cameraFar = &range; }
 namespace d3d { void* context = nullptr; }
 }
 struct ViewData { Matrix projMat, projMatrixUnjittered, viewProjMat, viewProjMatrixUnjittered; };
@@ -803,15 +795,14 @@ struct NiFrustum { float fNear = 1, fFar = 100000; bool bOrtho = false; };
 struct NiCamera {
     NiFrustum frusta[2];
     struct VRData { std::span<NiFrustum> eyeFrustums; } vr{frusta};
-    struct Data { NiFrustum viewFrustum; } flat;
+    struct Data { NiFrustum viewFrustum; } data;
     const VRData& GetVRRuntimeData() const { return vr; }
-    const Data& GetRuntimeData2() const { return flat; }
+    const Data& GetRuntimeData2() const { return data; }
 };
 namespace BSGraphics { using ViewData = ::ViewData; }
 namespace Main { NiCamera* world; NiCamera* WorldRootCamera() { return world; } }
 }
 namespace logger { template<class... T> void info(const char*, T...) {} }
-struct CameraStateEntry { RE::NiCamera* camera; ViewData viewData; };
 struct CameraStateEntryVR { RE::NiCamera* camera; std::vector<ViewData> viewData; };
 struct ID3D11DepthStencilView {};
 std::shared_mutex g_viewMutex;
@@ -821,8 +812,6 @@ bool g_projectionReversed = true, converted = true;
 std::atomic<bool> g_reversalActive = false;
 std::atomic<bool> g_renderingRejected = false;
 constexpr uint32_t kStereoEyeCount = 2;
-uint32_t publishedEyeCount = 2;
-uint32_t PublishedEyeCount() { return publishedEyeCount; }
 uint32_t PublishedDepthStencilTarget() { return 0; }
 bool IsConvertedDepthTarget(uint32_t) { return converted; }
 int missingPublishedEye = -1;
@@ -840,7 +829,6 @@ struct ReverseZ {
     void ApplyReverseProjection(void*, const RE::NiCamera*);
     bool ExpectPublishedReversal(const RE::NiCamera*, bool) const;
     bool IsReverseDepthView(ID3D11DepthStencilView*) const;
-    bool FixupMappedFrameBuffer(globals::FrameBuffer&);
     bool FixupMappedFrameBufferVR(globals::FrameBufferVR&);
 };
 CAMERA_HELPERS
@@ -988,21 +976,6 @@ void CheckInverseReuse() {
     reverse.FixupMappedFrameBufferVR(frame);
     Require(Matrix::inversions == inversions, "Standard domain damaged the retained reversed inputs");
 
-    globals::FrameBuffer flat{};
-    Fill(FlatUploadedEye(flat), 0, 1, 100000);
-    reverse.FixupMappedFrameBuffer(flat);
-    inversions += 3;
-    Require(Matrix::inversions == inversions, "Flat upload did not use its own inverse entries");
-    const auto flatOnce = flat;
-    flat.CameraProjInverse = flat.CameraViewProjInverse = flat.CameraProjUnjitteredInverse = Store(XMMatrixIdentity());
-    reverse.FixupMappedFrameBuffer(flat);
-    reverse.FixupMappedFrameBufferVR(frame);
-    Require(Matrix::inversions == inversions && std::memcmp(&flat, &flatOnce, sizeof(flat)) == 0,
-        "Flat and stereo caches interfered or a cached upload trusted supplied inverses");
-    ++reverse.generation;
-    reverse.FixupMappedFrameBuffer(flat);
-    Require(Matrix::inversions == inversions + 3, "Flat cache ignored target recreation");
-
     bool threadLocalCache = false;
     const auto workerControl = _mm_getcsr();
     std::thread worker([&] {
@@ -1021,7 +994,7 @@ void CheckMixedCameraMatrices() {
     ReverseZ reverse;
     std::array<UploadedEyeInverseCache, kStereoEyeCount> caches;
     RE::NiCamera world;
-    world.flat.viewFrustum = {5, 100000, false};
+    for (auto& frustum : world.frusta) frustum = {5, 100000, false};
     RE::Main::world = &world;
     // Independent homogeneous z'=w-z transform in uploaded column-vector layout.
     const auto depthReflection = XMMatrixSet(1, 0, 0, 0, 0, 1, 0, 0,
@@ -1069,11 +1042,11 @@ void CheckMixedCameraMatrices() {
                                     XMMatrixMultiply(depthReflection, Load(*matrix)));
                             bit <<= 1;
                         }
-                        CameraStateEntry entry{&world, mixed};
+                        CameraStateEntryVR entry{&world, {mixed, mixed}};
                         reverse.ApplyReverseProjection(&entry, &world);
                         published[0] = published[1] = mixed;
                         reverse.ReversePublishedProjection();
-                        for (const auto& actual : {entry.viewData, published[0], published[1]}) {
+                        for (const auto& actual : {entry.viewData[0], entry.viewData[1], published[0], published[1]}) {
                             Require(Equal(actual.projMat, expectedView.projMat) &&
                                 Equal(actual.projMatrixUnjittered, expectedView.projMatrixUnjittered) &&
                                 Equal(actual.viewProjMat, expectedView.viewProjMat) &&
@@ -1097,8 +1070,6 @@ int main() {
         CheckMixedCameraMatrices();
         CheckInverseReuse();
         ReverseZ reverse;
-        globals::FrameBuffer flat{};
-        Fill(FlatUploadedEye(flat), 0, 1, 100000);
         RE::NiCamera world, menu;
         RE::Main::world = &world;
         ID3D11DepthStencilView depthView;
@@ -1106,9 +1077,6 @@ int main() {
         Require(!reverse.IsReverseDepthView(&depthView), "Prepared menu target was classified as reversed before a world projection");
         Require(!reverse.ExpectPublishedReversal(&menu, false), "Startup menu was forced into reversed projection");
         Require(!reverse.ExpectPublishedReversal(&world, false), "Unbuilt world camera activated reverse projection");
-        const auto startupFlat = flat;
-        Require(!reverse.FixupMappedFrameBuffer(flat), "Startup flat upload requested a redundant GPU write");
-        Require(std::memcmp(&startupFlat, &flat, sizeof(flat)) == 0, "Startup menu upload was reversed before world activation");
         globals::FrameBufferVR startupStereo{};
         for (uint32_t eye = 0; eye < 2; ++eye) Fill(VRUploadedEye(startupStereo, eye), 0, 1, 100000);
         const auto startupStereoBefore = startupStereo;
@@ -1116,25 +1084,24 @@ int main() {
         Require(std::memcmp(&startupStereoBefore, &startupStereo, sizeof(startupStereo)) == 0,
             "Stereo menu upload was reversed before world activation");
         for (auto& data : published) {
-            data.projMat = data.projMatrixUnjittered = Store(XMMatrixTranspose(Load(flat.CameraProj)));
+            data.projMat = data.projMatrixUnjittered = Store(XMMatrixTranspose(Load(startupStereo.CameraProj[0])));
             data.viewProjMat = data.viewProjMatrixUnjittered = data.projMat;
         }
         const auto startupPublished = published[0];
         reverse.ReversePublishedProjection();
         Require(!g_reversalActive && std::memcmp(&startupPublished, &published[0], sizeof(ViewData)) == 0,
             "Startup publication activated reversal without a world camera");
-        CameraStateEntry entry{&menu, startupPublished};
+        CameraStateEntryVR entry{&menu, {startupPublished, startupPublished}};
         reverse.ApplyReverseProjection(&entry, &menu);
         Require(!g_reversalActive && !bindingRefreshes, "Menu-camera construction activated world reversal");
         entry.camera = &world;
         reverse.ApplyReverseProjection(&entry, &world);
         Require(g_reversalActive && bindingRefreshes == 1 && reverse.IsReverseDepthView(&depthView),
             "First world projection did not activate and refresh the current depth binding");
-        Require(AlreadyReversed(entry.viewData.projMat, DetectZAxis(entry.viewData.projMat)), "World projection remained standard");
+        Require(AlreadyReversed(entry.viewData[0].projMat, DetectZAxis(entry.viewData[0].projMat)), "World projection remained standard");
         reverse.ApplyReverseProjection(&entry, &world);
         Require(bindingRefreshes == 1, "Repeated world projection refreshed activation twice");
         g_reversalActive = false;
-        globals::game::isVR = true;
         CameraStateEntryVR stereoEntry{&world, {startupPublished, startupPublished}};
         reverse.ApplyReverseProjection(&stereoEntry, &world);
         Require(g_reversalActive && bindingRefreshes == 2, "Stereo world projection did not activate reversal");
@@ -1149,13 +1116,6 @@ int main() {
             "Already reversed world camera was changed during activation");
         Require(reverse.ExpectPublishedReversal(&world, false), "Active world projection was not recognized");
         Require(!reverse.ExpectPublishedReversal(&world, true), "Cubemap capture inherited the world camera's depth convention");
-        const auto flatProjection = flat.CameraProj, flatPrevious = flat.CameraPreviousViewProjUnjittered;
-        Require(reverse.FixupMappedFrameBuffer(flat), "Active flat upload did not request corrected bytes");
-        Require(reverse.rejected == 0, "Startup upload blocked rendering because global range is unset");
-        CheckReversal(FlatUploadedEye(flat), flatProjection, flatPrevious);
-        const auto once = flat;
-        reverse.FixupMappedFrameBuffer(flat);
-        Require(std::memcmp(&once, &flat, sizeof(flat)) == 0, "Repeated flat upload reversed twice");
         globals::FrameBufferVR vr{};
         for (uint32_t eye = 0; eye < 2; ++eye) {
             Fill(VRUploadedEye(vr, eye), eye ? 0.03f : -0.03f, eye ? 5.0f : 1.0f, eye ? 50000.0f : 100000.0f);
@@ -1172,24 +1132,21 @@ int main() {
         const auto stereoOnce = vr;
         Require(reverse.FixupMappedFrameBufferVR(vr), "Reversed stereo upload trusted incoming inverses");
         Require(std::memcmp(&stereoOnce, &vr, sizeof(vr)) == 0, "Repeated stereo upload reversed twice");
-        for (publishedEyeCount = 1; publishedEyeCount <= 2; ++publishedEyeCount) {
-            for (uint32_t eye = 0; eye < publishedEyeCount; ++eye) {
-                auto& data = published[eye];
-                data.projMat = data.projMatrixUnjittered = Store(XMMatrixTranspose(Load(left)));
-                data.viewProjMat = data.viewProjMatrixUnjittered = data.projMat;
-            }
-            reverse.ReversePublishedProjection();
-            Require(reverse.rejected == 0 && g_reversalActive, "Startup camera publication blocked rendering");
-            for (uint32_t eye = 0; eye < publishedEyeCount; ++eye) {
-                const auto oncePublished = published[eye];
-                Require(AlreadyReversed(oncePublished.projMat, DetectZAxis(oncePublished.projMat)),
-                    "Published eye projection remained standard");
-                reverse.ReversePublishedProjection();
-                Require(std::memcmp(&oncePublished, &published[eye], sizeof(ViewData)) == 0,
-                    "Published eye projection reversed twice");
-            }
+        for (uint32_t eye = 0; eye < kStereoEyeCount; ++eye) {
+            auto& data = published[eye];
+            data.projMat = data.projMatrixUnjittered = Store(XMMatrixTranspose(Load(left)));
+            data.viewProjMat = data.viewProjMatrixUnjittered = data.projMat;
         }
-        publishedEyeCount = 2;
+        reverse.ReversePublishedProjection();
+        Require(reverse.rejected == 0 && g_reversalActive, "Startup camera publication blocked rendering");
+        for (uint32_t eye = 0; eye < kStereoEyeCount; ++eye) {
+            const auto oncePublished = published[eye];
+            Require(AlreadyReversed(oncePublished.projMat, DetectZAxis(oncePublished.projMat)),
+                "Published eye projection remained standard");
+            reverse.ReversePublishedProjection();
+            Require(std::memcmp(&oncePublished, &published[eye], sizeof(ViewData)) == 0,
+                "Published eye projection reversed twice");
+        }
         for (auto& data : published) {
             data.projMat = data.projMatrixUnjittered = Store(XMMatrixOrthographicLH(2, 2, 1, 100));
             data.viewProjMat = data.viewProjMatrixUnjittered = data.projMat;
@@ -1199,12 +1156,10 @@ int main() {
         Require(reverse.rejected == 0 && std::memcmp(&orthographic, &published[0], sizeof(ViewData)) == 0,
             "Orthographic camera publication blocked rendering or reversed its projection");
         g_projectionReversed = false;
-        Fill(FlatUploadedEye(flat), 0, 1, 100000);
-        const auto standard = flat;
-        reverse.FixupMappedFrameBuffer(flat);
-        Require(std::memcmp(&standard, &flat, sizeof(flat)) == 0, "Standard camera domain changed uploads");
+        auto standard = startupStereo;
+        reverse.FixupMappedFrameBufferVR(standard);
+        Require(std::memcmp(&standard, &startupStereo, sizeof(standard)) == 0, "Standard camera domain changed uploads");
         g_projectionReversed = true;
-        globals::game::isVR = true;
         const auto rejectedBefore = reverse.rejected;
         world.vr.eyeFrustums = {};
         reverse.ApplyReverseProjection(&stereoEntry, &world);
@@ -1231,11 +1186,6 @@ int main() {
         Require(std::memcmp(&startupPublished, &published[0], sizeof(ViewData)) == 0,
             "Missing second published eye partially changed the stereo camera");
         missingPublishedEye = -1;
-        globals::game::isVR = false;
-        world.flat.viewFrustum.fNear = 0;
-        reverse.ApplyReverseProjection(&entry, &world);
-        Require(reverse.rejected == rejectedBefore + 6, "Invalid flat range did not reject rendering");
-        globals::game::isVR = true;
         world.frusta[1].fFar = 100000;
         for (unsigned orthographicEye = 0; orthographicEye < 2; ++orthographicEye) {
             for (bool active : {false, true}) {
@@ -1260,11 +1210,10 @@ int main() {
                 "Mixed published camera kinds partially changed the stereo camera");
         }
         reverse.activeThisBoot = false;
-        Fill(FlatUploadedEye(flat), 0, 1, 100000);
-        const auto inactive = flat;
-        reverse.FixupMappedFrameBuffer(flat);
-        Require(std::memcmp(&inactive, &flat, sizeof(flat)) == 0, "Inactive feature changed uploads");
-        std::cout << "Flat/stereo startup publication, upload, inverse and temporal history passed\n";
+        auto inactive = startupStereo;
+        reverse.FixupMappedFrameBufferVR(inactive);
+        Require(std::memcmp(&inactive, &startupStereo, sizeof(inactive)) == 0, "Inactive feature changed uploads");
+        std::cout << "Stereo startup publication, upload, inverse and temporal history passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
 '''
@@ -1272,17 +1221,16 @@ int main() {
         for signature in (
             "ZAxis DetectZAxis(", "bool AlreadyReversed(",
             "void ReverseClipZ(Matrix& matrix, ZAxis axis, float", "void ReverseClipZ(Matrix& matrix, ZAxis axis)",
-            "struct UploadedEye", "UploadedEye FlatUploadedEye(", "UploadedEye VRUploadedEye(",
+            "struct UploadedEye", "UploadedEye VRUploadedEye(",
             "struct UploadedEyeInverseCache", "void FixupUploadedEye(",
         ):
             helpers.append(block(source, signature) + (";" if signature.startswith("struct ") else ""))
         methods = [block(source, signature) for signature in (
-            "void ReverseZ::ReversePublishedProjection(", "bool ReverseZ::FixupMappedFrameBuffer(",
+            "void ReverseZ::ReversePublishedProjection(",
             "bool ReverseZ::FixupMappedFrameBufferVR(", "void ReverseZ::ApplyReverseProjection(",
             "bool ReverseZ::ExpectPublishedReversal(", "bool ReverseZ::IsReverseDepthView(",
         )]
         driver = driver.replace("FRAME_BUFFER_VR", block(globals_header, "struct FrameBufferVR") + ";")
-        driver = driver.replace("FRAME_BUFFER", block(globals_header, "struct FrameBuffer\n") + ";")
         driver = driver.replace("CAMERA_HELPERS", "\n".join(helpers)).replace("CAMERA_METHODS", "\n".join(methods))
         with tempfile.TemporaryDirectory(prefix="csx-reverse-z-camera-") as temporary:
             directory = Path(temporary)
@@ -1365,7 +1313,6 @@ template<unsigned Slot, class> void detour_vfunc(ID3D11DeviceContext* context) {
 namespace globals {
 namespace game {
 void* renderer = nullptr;
-bool isVR = false;
 }
 namespace d3d {
 ID3D11Device* device = nullptr;
@@ -1394,7 +1341,7 @@ void ReInit() {
 }
 void InstallVRFrameBufferUploadHook() {
     Require(game::renderer && d3d::context, "Upload hook installed before renderer refresh");
-    if (game::isVR) fixture->uploadReady = true;
+    fixture->uploadReady = true;
 }
 INSTALL_D3D_HOOKS
 namespace features {
@@ -1403,7 +1350,7 @@ struct ReverseZ {
         Require(g_renderTargetRecreationMutex.owned, "Depth conversion escaped recreation ownership");
         Require(game::renderer && d3d::device && d3d::context,
             "Depth preparation preceded renderer cache publication");
-        Require(!game::isVR || fixture->uploadReady, "VR depth preparation preceded upload observation");
+        Require(fixture->uploadReady, "VR depth preparation preceded upload observation");
         Require(installedSlots.contains({ d3d::context, 14 }) &&
             installedSlots.contains({ d3d::context, 15 }), "Depth preparation preceded D3D observation");
         if (fixture->throwOnPrepare) throw std::runtime_error("Preparation failed");
@@ -1435,11 +1382,10 @@ bool Checkpoint(void*, bool failed) {
 }
 int main() {
     try {
-        std::array<Fixture, 3> runtimes;
-        for (unsigned runtime = 0; runtime < runtimes.size(); ++runtime) {
-            fixture = &runtimes[runtime];
+        std::array<Fixture, 3> devices;
+        for (auto& current : devices) {
+            fixture = &current;
             globals::game::renderer = nullptr;
-            globals::game::isVR = runtime == 2;
             globals::d3d::device = nullptr;
             globals::d3d::context = nullptr;
             globals::state->published = false;
@@ -1479,7 +1425,7 @@ int main() {
             Require(fixture->hookInstallCalls == 4, "Context hooks were installed more than once");
             Require(fixture->isolationRegistrations == 1, "Recreation reset the isolation capability");
         }
-        std::cout << "SE/AE/VR cold creation, warm recreation, Init3D hook reuse and failure ownership passed\n";
+        std::cout << "VR cold creation, warm recreation, Init3D hook reuse and failure ownership passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

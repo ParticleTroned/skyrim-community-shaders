@@ -137,8 +137,8 @@ struct DispatchParameters
 								// If 'PointBorderSampler' is an Unnormalized sampler, then this value can be hard-coded to 1.
 								// The 'USE_HALF_PIXEL_OFFSET' macro might need to be defined if sampling at exact pixel coordinates isn't precise (e.g., if odd patterns appear in the shadow).
 
-	// TERRAIN_BLENDING ON  -> bound to TerrainBlending::blendedDepthTexture (R32_FLOAT) — must NOT be unorm.
-	// TERRAIN_BLENDING OFF -> bound to game's kPOST_ZPREPASS_COPY (R24_UNORM_X8_TYPELESS) — unorm.
+	// TERRAIN_BLENDING ON  -> bound to TerrainBlending::blendedDepthTexture (R32_FLOAT) â€” must NOT be unorm.
+	// TERRAIN_BLENDING OFF -> bound to game's kPOST_ZPREPASS_COPY (R24_UNORM_X8_TYPELESS) â€” unorm.
 #if defined(TERRAIN_BLENDING) || defined(REVERSE_Z)
 	Texture2D<float> DepthTexture;  // Depth Buffer Texture (rasterized non-linear depth, R32_FLOAT)
 #else
@@ -214,47 +214,49 @@ static bool ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	SSS_COORD ma_light_frac = x_axis_major ? light_xy_fraction.x : light_xy_fraction.y;
 	ma_light_frac = major_axis > 0 ? -ma_light_frac : ma_light_frac;
 
-#if defined(VR)
-	// This decision uses only group-uniform geometry, before any shared samples are needed.
-	[branch] if (inParameters.FoveatedEnabled) {
-		if (!FoveatedGroupHasReceivers(inParameters, xy, light_xy_fraction,
-				x_axis_major, major_axis_start + ma_light_frac)) {
-			outDeltaXY = 0;
-			outPixelXY = 0;
-			outPixelDistance = 0;
-			outMajorAxisX = false;
-			outOwnedTexel = 0;
-			outOwnsTexel = false;
-			return false;
-		}
+	// The barrier requires a uniform result independent of per-lane texel ownership.
+	bool hasReceivers = true;
+	[branch] if (inParameters.FoveatedEnabled)
+		hasReceivers = FoveatedGroupHasReceivers(inParameters, xy, light_xy_fraction,
+			x_axis_major, major_axis_start + ma_light_frac);
+
+	[branch] if (!hasReceivers)
+	{
+		outDeltaXY = 0;
+		outPixelXY = 0;
+		outPixelDistance = 0;
+		outMajorAxisX = false;
+		outOwnedTexel = 0;
+		outOwnsTexel = false;
 	}
-#endif
+	else
+	{
+		// back in to screen direction
+		SSS_COORD2 start_xy = xy_f + light_xy;
 
-	// back in to screen direction
-	SSS_COORD2 start_xy = xy_f + light_xy;
+		// For the very inner most ring, we need to interpolate to a pixel centered UV, so the UV->pixel rounding doesn't skip output pixels
+		SSS_COORD2 end_xy = lerp(inParameters.LightCoordinate.xy, start_xy, (major_axis_end + ma_light_frac) / (major_axis_start + ma_light_frac));
 
-	// For the very inner most ring, we need to interpolate to a pixel centered UV, so the UV->pixel rounding doesn't skip output pixels
-	SSS_COORD2 end_xy = lerp(inParameters.LightCoordinate.xy, start_xy, (major_axis_end + ma_light_frac) / (major_axis_start + ma_light_frac));
+		// The major axis should be a round number
+		SSS_COORD2 xy_delta = (start_xy - end_xy);
 
-	// The major axis should be a round number
-	SSS_COORD2 xy_delta = (start_xy - end_xy);
+		// Inverse the read order when reverse direction is true
+		SSS_COORD thread_step = (SSS_COORD)(inGroupThreadID ^ (reverse_direction ? 0 : (WAVE_SIZE - 1)));
 
-	// Inverse the read order when reverse direction is true
-	SSS_COORD thread_step = (SSS_COORD)(inGroupThreadID ^ (reverse_direction ? 0 : (WAVE_SIZE - 1)));
+		SSS_COORD2 pixel_xy = lerp(start_xy, end_xy, thread_step / (SSS_COORD)WAVE_SIZE);
+		SSS_COORD pixel_distance = major_axis_start - thread_step + ma_light_frac;
 
-	SSS_COORD2 pixel_xy = lerp(start_xy, end_xy, thread_step / (SSS_COORD)WAVE_SIZE);
-	SSS_COORD pixel_distance = major_axis_start - thread_step + ma_light_frac;
+		int2 owned_offset;
+		outOwnsTexel = BendShadow::FindOwnedTexel(xy, light_xy_fraction, x_axis_major, thread_step,
+			pixel_distance, major_axis_start + ma_light_frac, owned_offset);
+		outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + owned_offset;
 
-	int2 owned_offset;
-	outOwnsTexel = BendShadow::FindOwnedTexel(xy, light_xy_fraction, x_axis_major, thread_step,
-		pixel_distance, major_axis_start + ma_light_frac, owned_offset);
-	outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + owned_offset;
-
-	outPixelXY = pixel_xy;
-	outPixelDistance = pixel_distance;
-	outDeltaXY = xy_delta;
-	outMajorAxisX = x_axis_major;
-	return true;
+		outPixelXY = pixel_xy;
+		outPixelDistance = pixel_distance;
+		outDeltaXY = xy_delta;
+		outMajorAxisX = x_axis_major;
+	}
+	return hasReceivers;
 }
 
 /** @brief Samples an eye-local texel without exposing another eye or inactive depth. */
@@ -267,17 +269,13 @@ static half SampleShadowDepth(DispatchParameters inParameters, SSS_COORD2 texelX
 	if (!all(coord >= 0) || !all(coord < inParameters.DynamicRes))
 		return inParameters.FarDepthValue;
 
-#if defined(VR)
 	coord.x *= 0.5;
-#	if defined(RIGHT)
+#if defined(RIGHT)
 	coord.x += 0.5 * inParameters.DynamicRes.x;
-#	endif
 #endif
 	half depth = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
-#if defined(VR)
 	// Hidden-area mesh depth must not become a shadow caster with either depth convention.
 	depth = depth == inParameters.NearDepthValue ? inParameters.FarDepthValue : depth;
-#endif
 	return depth;
 }
 
@@ -412,11 +410,10 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		return;
 
 	int2 write_xy = owned_texel;
-#if defined(VR) && defined(RIGHT)
+#if defined(RIGHT)
 	write_xy.x += eyeSize.x;
 #endif
 
-#if defined(VR)
 	if (inParameters.FoveatedEnabled) {
 		float2 eyeWriteXY = owned_texel;
 		const float2 eyeUV = saturate((eyeWriteXY + 0.5) * inParameters.InvDepthTextureSize);
@@ -429,7 +426,6 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		if (foveatedShadowWeight <= 0.0)
 			return;
 	}
-#endif
 
 	half start_depth = first_sample_depth;
 	// Reuse only the identical texel; rounding can assign a neighboring receiver.

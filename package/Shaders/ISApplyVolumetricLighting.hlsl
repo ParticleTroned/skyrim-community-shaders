@@ -41,83 +41,58 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
 	float2 depthScreenPosition = screenPosition;
-#	ifdef VR
 	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(input.TexCoord);
 	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, DepthTex, FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 	float depth = FrameBuffer::ToStandardDepth(DepthTex.Sample(DepthSampler, depthScreenPosition).x);
 
-#	ifdef VR
 	if (depth < 0.0001) {  // not a valid location
 		psout.VL = 0.0;
 		return psout;
 	}
-#	endif
 	float repartition = clamp(RepartitionTex.SampleLevel(RepartitionSampler, depth, 0).x, 0, 0.9999);
 	float2 volumeUV = input.TexCoord;
-#	ifdef VR
 	volumeUV = VRStereoEffects::ClampStereoUVToEyeTexel(volumeUV, eyeIndex, VLTex);
-#	endif
 	float vl = g_IntensityX_TemporalY.x * VLTex.SampleLevel(VLSampler, float3(volumeUV, repartition), 0).x;
 
 	// Dither must repeat within each eye at the active render resolution.
 	static const float kNoiseScale = 1.0 / 8.0;
 	float2 noisePosition = Stereo::EyeStableNoiseCoord(input.Position.xy,
 		SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
-#	ifdef VR
 	// UV roundoff must not shift bilinear noise samples off their texel centers.
 	noisePosition = floor(noisePosition) + 0.5;
 	// The one-pixel sampling footprint must remain constant across the eye seam.
 	float noiseGrad = 0.03125 * NoiseGradSamplerTex.SampleGrad(NoiseGradSamplerSampler, kNoiseScale * noisePosition,
 													   float2(kNoiseScale, 0), float2(0, kNoiseScale))
 	                                .x;
-#	else
-	float noiseGrad = 0.03125 * NoiseGradSamplerTex.Sample(NoiseGradSamplerSampler, kNoiseScale * noisePosition).x;
-#	endif
 
 	float adjustedVl = max(0.0, noiseGrad + vl - kVLThresholdBias);
 
 	if (0.001 < g_IntensityX_TemporalY.y) {
 		float2 motionVectorScreenPosition = screenPosition;
-#	ifdef VR
 		motionVectorScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 			screenPosition, eyeIndex, MotionVectorsTex, FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 		float2 motionVector = MotionVectorsTex.Sample(MotionVectorsSampler, motionVectorScreenPosition).xy;
-#	ifdef VR
 		float2 previousTexCoord = Stereo::ConvertFromStereoUV(input.TexCoord, eyeIndex);
 		previousTexCoord += motionVector;
 		bool isValid = previousTexCoord.x >= 0 && previousTexCoord.x < 1 && previousTexCoord.y >= 0 && previousTexCoord.y < 1;
 		previousTexCoord = Stereo::ConvertToStereoUV(previousTexCoord, eyeIndex);
-#	else
-		float2 previousTexCoord = input.TexCoord + motionVector;
-		bool isValid = previousTexCoord.x >= 0 && previousTexCoord.x < 1 && previousTexCoord.y >= 0 && previousTexCoord.y < 1;
-#	endif
 		float2 previousScreenPosition = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(previousTexCoord);
-#	ifdef VR
 		float2 previousDepthPosition = previousTexCoord;
 		previousScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 			previousScreenPosition, eyeIndex, PreviousFrameTex, FrameBuffer::DynamicResolutionParams1.zw);
 		previousDepthPosition = VRStereoEffects::ClampStereoUVToEyeTexel(previousDepthPosition, eyeIndex, PreviousDepthTex);
-#	endif
 		float previousVl = PreviousFrameTex.Sample(PreviousFrameSampler, previousScreenPosition).x;
 		float previousDepth = PreviousDepthTex.Sample(PreviousDepthSampler,
-#	ifndef VR
-												  previousScreenPosition
-#	else
 												  // In VR with dynamic resolution enabled, there's a bug with the depth stencil.
 												  // The depth stencil from ISDepthBufferCopy is actually full size and not scaled.
 												  // Thus there's never a need to scale it down.
 												  previousDepthPosition
-#	endif
 												  )
 		                          .x;
 		previousDepth = FrameBuffer::ToStandardDepth(previousDepth);
 
-#	ifdef VR
 		isValid = isValid && abs(previousDepth) > 0.0001;
-#	endif
 
 		float temporalContribution = g_IntensityX_TemporalY.y * (1 - smoothstep(0, 1, min(1, 100 * abs(depth - previousDepth))));
 		psout.VL = lerp(adjustedVl, previousVl, temporalContribution * isValid);

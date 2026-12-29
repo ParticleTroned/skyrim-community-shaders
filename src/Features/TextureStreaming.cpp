@@ -1875,8 +1875,7 @@ void TextureStreaming::State::Publish(Record& record, Transaction& work)
 	};
 	const bool fullDetail = work.payload.request.drop == 0;
 	if (!fullDetail) {
-		const bool cachedCompute = globals::game::isVR ? hasCachedComputeView(globals::game::shadowState->GetVRRuntimeData()) :
-		                                                 hasCachedComputeView(globals::game::shadowState->GetRuntimeData());
+		const bool cachedCompute = hasCachedComputeView(globals::game::shadowState->GetVRRuntimeData());
 		if (visitSpecialBindings(nullptr) || cachedCompute) {
 			record.protectedConsumer = origin.protectedConsumer = true;
 			if (FAILED(StreamingTextures::WriteOrigin(record.current, origin))) {
@@ -1895,10 +1894,7 @@ void TextureStreaming::State::Publish(Record& record, Transaction& work)
 	if (fullDetail)
 		visitSpecialBindings(work.upload.view.Get());
 	VisitBindings(context, &ID3D11DeviceContext::PSGetShaderResources, &ID3D11DeviceContext::PSSetShaderResources, old, work.upload.view.Get());
-	if (globals::game::isVR)
-		ReplaceCachedView(globals::game::shadowState->GetVRRuntimeData(), old, work.upload.view.Get());
-	else
-		ReplaceCachedView(globals::game::shadowState->GetRuntimeData(), old, work.upload.view.Get());
+	ReplaceCachedView(globals::game::shadowState->GetVRRuntimeData(), old, work.upload.view.Get());
 	work.oldTexture.Attach(REX::W32::AsReal(record.engine->texture));
 	work.oldView.Attach(REX::W32::AsReal(record.engine->resourceView));
 	record.engine->texture = REX::W32::AsW32(work.upload.texture.Detach());
@@ -2743,7 +2739,7 @@ void TextureStreaming::PostPostLoad()
 	if (originHookReady.load())
 		return;
 	try {
-		originalDDSLoader = reinterpret_cast<DDSLoader>(REL::Relocation<std::uintptr_t>{ REL::VariantID(75721, 77533, 0xDD2B60) }.address());
+		originalDDSLoader = reinterpret_cast<DDSLoader>(REL::Relocation<std::uintptr_t>{ REL::Offset(0xDD2B60) }.address());
 		const auto result = Util::AttachDetour(reinterpret_cast<void**>(&originalDDSLoader), reinterpret_cast<void*>(&LoadDDS));
 		originHookReady.store(result.error == NO_ERROR, std::memory_order_release);
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -2788,7 +2784,7 @@ void TextureStreaming::CaptureWorldDemand(float mipBias)
 	const auto& plan = globals::features::upscaling.GetRuntimeResolutionPlan();
 	if (plan.menuContextActive || plan.loadingMenuActive || globals::state->IsSaveLoadSafeModeActive())
 		return;
-	demand.eyeCount = globals::game::isVR ? 2 : 1;
+	demand.eyeCount = 2;
 	demand.mipBias = mipBias;
 	demand.frame = globals::state->frameCount;
 	demand.sampledAtMs = now;

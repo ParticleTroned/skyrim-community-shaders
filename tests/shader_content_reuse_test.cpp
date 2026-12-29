@@ -55,14 +55,6 @@ namespace BuildProvenance
 	std::string abi = "global-v1";
 	const std::string& GetShaderCacheAbiId() { return abi; }
 }
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 struct State
 {
 	struct ShaderDefinesSnapshot
@@ -358,9 +350,8 @@ namespace
 		feature.abi = "feature-v2";
 		assert(CaptureGlobalCompileState().reuseAbiDigest != disabled.reuseAbiDigest);
 		feature.abi = "feature-v1";
-		REL::Module::vr = true;
-		assert(CaptureGlobalCompileState().reuseAbiDigest != disabled.reuseAbiDigest);
-		REL::Module::vr = false;
+		assert(disabled.digest == Util::ContentHash::HashString("VR;ShaderCacheABI=global-v1;"));
+		assert(disabled.reuseAbiDigest == Util::ContentHash::HashString("VR;ShaderCacheABI=global-v1;FeatureShaderABI=Test:feature-v1;"));
 		BuildProvenance::abi = "global-v2";
 		assert(CaptureGlobalCompileState().reuseAbiDigest != disabled.reuseAbiDigest);
 		BuildProvenance::abi = "global-v1";

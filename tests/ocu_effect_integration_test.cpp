@@ -46,14 +46,6 @@ namespace winrt
 		void attach(T* value) { this->reset(value); }
 	};
 }
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = true;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace logger
 {
 	template <class... Args>
@@ -178,10 +170,6 @@ namespace globals
 	{
 		ScreenSpaceGI screenSpaceGI;
 	}
-	namespace game
-	{
-		bool& isVR = REL::Module::vr;
-	}
 }
 int mainThreadCalls = 0;
 json RunOnMainThread(std::function<json()> run)
@@ -257,67 +245,62 @@ void TestRequiredPrewarmFailures()
 
 void TestPermutations()
 {
-	for (bool vr : { false, true })
-		for (bool enabled : { false, true })
-			for (bool resources : { false, true })
-				for (int resolution : { 0, 1, 2 })
-					for (bool temporal : { false, true })
-						for (bool adaptive : { false, true }) {
-							REL::Module::vr = vr;
-							ScreenSpaceGI effect;
-							effect.resources = resources;
-							effect.settings = { true, enabled, resolution, temporal, true, false, adaptive };
-							Require(effect.CompileComputeShaders(), "permutation compile failed");
-							Require(static_cast<bool>(effect.giOCUEffectCompute) == (vr && enabled && resources), "GI variant eligibility wrong");
-							Require(static_cast<bool>(effect.giAOOnlyOCUEffectCompute) == (vr && enabled), "AO variant eligibility wrong");
-							for (auto* shader : { effect.giOCUEffectCompute.get(), effect.giAOOnlyOCUEffectCompute.get() }) {
-								if (!shader)
-									continue;
-								Require(HasDefine(shader->defines, "VR") && HasDefine(shader->defines, "HALF_RES") == (resolution == 1) &&
-											HasDefine(shader->defines, "QUARTER_RES") == (resolution == 2) &&
-											HasDefine(shader->defines, "TEMPORAL_DENOISER") == temporal && HasDefine(shader->defines, "ADAPTIVE_SAMPLING") == adaptive &&
-											HasDefine(shader->defines, "GI") == (shader == effect.giOCUEffectCompute.get()),
-									"optional and native compilation policies diverged");
-							}
-							effect.settings.ExperimentalOCUEffectFoveation = false;
-							Require(effect.CompileComputeShaders() && !effect.giOCUEffectCompute && !effect.giAOOnlyOCUEffectCompute, "disabled permutation retained optional shaders");
+	for (bool enabled : { false, true })
+		for (bool resources : { false, true })
+			for (int resolution : { 0, 1, 2 })
+				for (bool temporal : { false, true })
+					for (bool adaptive : { false, true }) {
+						ScreenSpaceGI effect;
+						effect.resources = resources;
+						effect.settings = { true, enabled, resolution, temporal, true, false, adaptive };
+						Require(effect.CompileComputeShaders(), "permutation compile failed");
+						Require(static_cast<bool>(effect.giOCUEffectCompute) == (enabled && resources), "GI variant eligibility wrong");
+						Require(static_cast<bool>(effect.giAOOnlyOCUEffectCompute) == enabled, "AO variant eligibility wrong");
+						for (auto* shader : { effect.giOCUEffectCompute.get(), effect.giAOOnlyOCUEffectCompute.get() }) {
+							if (!shader)
+								continue;
+							Require(HasDefine(shader->defines, "VR") && HasDefine(shader->defines, "HALF_RES") == (resolution == 1) &&
+										HasDefine(shader->defines, "QUARTER_RES") == (resolution == 2) &&
+										HasDefine(shader->defines, "TEMPORAL_DENOISER") == temporal && HasDefine(shader->defines, "ADAPTIVE_SAMPLING") == adaptive &&
+										HasDefine(shader->defines, "GI") == (shader == effect.giOCUEffectCompute.get()),
+								"optional and native compilation policies diverged");
 						}
+						effect.settings.ExperimentalOCUEffectFoveation = false;
+						Require(effect.CompileComputeShaders() && !effect.giOCUEffectCompute && !effect.giAOOnlyOCUEffectCompute, "disabled permutation retained optional shaders");
+					}
 }
 
 void TestNormalPrefilterProfiles()
 {
-	for (bool vr : { false, true })
-		for (bool resources : { false, true })
-			for (bool gi : { false, true })
-				for (int resolution : { 0, 1, 2 }) {
-					REL::Module::vr = vr;
-					ScreenSpaceGI effect;
-					effect.resources = resources;
-					effect.settings.EnableGI = gi;
-					effect.settings.ResolutionMode = resolution;
-					Require(effect.CompileComputeShaders(), "normal profile compilation failed");
-					Require(effect.prefilterNormalAOOnlyCompute && !HasDefine(effect.prefilterNormalAOOnlyCompute->defines, "GI"),
-						"AO normal mip0 requires its independent shader");
-					Require(static_cast<bool>(effect.prefilterNormalCompute) == resources, "GI normal chain ignored the resource profile");
-					for (auto* shader : { effect.prefilterNormalAOOnlyCompute.get(), effect.prefilterNormalCompute.get() }) {
-						if (!shader)
-							continue;
-						Require(HasDefine(shader->defines, "GI") == (shader == effect.prefilterNormalCompute.get()) &&
-									HasDefine(shader->defines, "VR") == vr &&
-									HasDefine(shader->defines, "HALF_RES") == (resolution == 1) &&
-									HasDefine(shader->defines, "QUARTER_RES") == (resolution == 2) &&
-									!HasDefine(shader->defines, "TEMPORAL_DENOISER"),
-							"normal profile inherited unrelated settings or lost its sampling permutation");
-					}
-					effect.resources = false;
-					Require(effect.CompileComputeShaders() && !effect.prefilterNormalCompute && effect.prefilterNormalAOOnlyCompute,
-						"AO profile retained an unused GI normal shader");
+	for (bool resources : { false, true })
+		for (bool gi : { false, true })
+			for (int resolution : { 0, 1, 2 }) {
+				ScreenSpaceGI effect;
+				effect.resources = resources;
+				effect.settings.EnableGI = gi;
+				effect.settings.ResolutionMode = resolution;
+				Require(effect.CompileComputeShaders(), "normal profile compilation failed");
+				Require(effect.prefilterNormalAOOnlyCompute && !HasDefine(effect.prefilterNormalAOOnlyCompute->defines, "GI"),
+					"AO normal mip0 requires its independent shader");
+				Require(static_cast<bool>(effect.prefilterNormalCompute) == resources, "GI normal chain ignored the resource profile");
+				for (auto* shader : { effect.prefilterNormalAOOnlyCompute.get(), effect.prefilterNormalCompute.get() }) {
+					if (!shader)
+						continue;
+					Require(HasDefine(shader->defines, "GI") == (shader == effect.prefilterNormalCompute.get()) &&
+								HasDefine(shader->defines, "VR") &&
+								HasDefine(shader->defines, "HALF_RES") == (resolution == 1) &&
+								HasDefine(shader->defines, "QUARTER_RES") == (resolution == 2) &&
+								!HasDefine(shader->defines, "TEMPORAL_DENOISER"),
+						"normal profile inherited unrelated settings or lost its sampling permutation");
 				}
+				effect.resources = false;
+				Require(effect.CompileComputeShaders() && !effect.prefilterNormalCompute && effect.prefilterNormalAOOnlyCompute,
+					"AO profile retained an unused GI normal shader");
+			}
 }
 
 void TestActiveRouteReadiness()
 {
-	REL::Module::vr = true;
 	const FoveatedMask regular{};
 	FoveatedMask masked{ .status = { true, ScreenSpaceGIFoveation::BlockReason::None }, .scale = .7f };
 	ScreenSpaceGI effect;
@@ -461,7 +444,6 @@ void TestMaskedSubmission()
 void TestDevBench()
 {
 	auto& effect = globals::features::screenSpaceGI;
-	REL::Module::vr = true;
 	effect.settings.ExperimentalOCUEffectFoveation = false;
 	json request = { { "action", "set_ocu_foveation" } };
 	Require(BuildOCUEffectFoveationResult(request).contains("error") && mainThreadCalls == 0, "missing boolean accepted");
@@ -470,11 +452,8 @@ void TestDevBench()
 		Require(BuildOCUEffectFoveationResult(request).contains("error") && mainThreadCalls == 0, "invalid boolean reached mutation");
 	}
 	request["enabled"] = true;
-	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
-		effect.loaded = !vr;
-		Require(BuildOCUEffectFoveationResult(request).contains("error") && !effect.settings.ExperimentalOCUEffectFoveation, "unavailable runtime accepted mutation");
-	}
+	effect.loaded = false;
+	Require(BuildOCUEffectFoveationResult(request).contains("error") && !effect.settings.ExperimentalOCUEffectFoveation, "unloaded effect accepted mutation");
 	effect.loaded = true;
 	Require(BuildOCUEffectFoveationResult(request).at("requested") == true && effect.recompileFlag && effect.queuedResetHistory,
 		"enable did not stage shaders and history reset");
@@ -500,7 +479,7 @@ int main()
 		TestActiveRouteReadiness();
 		TestMaskedSubmission();
 		TestDevBench();
-		std::cout << "PASS: optional failure isolation, required prewarm failure/recovery, 96 shader configurations and OCU-disable rebuilds, 24 normal profiles, active-route/prewarm readiness, hard/fractional masked submission and DevBench setting lifecycle\n";
+		std::cout << "PASS: optional failure isolation, required prewarm failure/recovery, 48 shader configurations and OCU-disable rebuilds, 12 normal profiles, active-route/prewarm readiness, hard/fractional masked submission and DevBench setting lifecycle\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -90,7 +90,7 @@ namespace
 	FoveatedShadowState ResolveFoveatedShadowState(const ScreenSpaceShadows::BendSettings& a_settings, bool a_stereoEnabled)
 	{
 		FoveatedShadowState state{};
-		if (!globals::game::isVR || a_settings.EnableFoveated == 0 || a_stereoEnabled)
+		if (a_settings.EnableFoveated == 0 || a_stereoEnabled)
 			return state;
 
 		const auto& upscaling = globals::features::upscaling;
@@ -166,18 +166,16 @@ void ScreenSpaceShadows::DrawSettings()
 		ImGui::Text("Higher values improve detail but cost more performance. In VR, values >1 are not recommended.");
 	}
 
-	if (globals::game::isVR) {
-		Util::Widgets::SliderFloat("Baseline Samples", &bendSettings.VRBaseSamplesAtReference, kVRBaseSamplesMin, kVRBaseSamplesMax, "%.0f");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("Raises or lowers VR shadow quality and GPU cost.");
-		}
-
-		Util::Widgets::SliderFloat("Shadow Cull Distance", &bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("0 disables. Lower values improve performance but remove distant shadows.");
-		}
-		bendSettings.VRCullDistance = std::clamp(bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax);
+	Util::Widgets::SliderFloat("Baseline Samples", &bendSettings.VRBaseSamplesAtReference, kVRBaseSamplesMin, kVRBaseSamplesMax, "%.0f");
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("Raises or lowers VR shadow quality and GPU cost.");
 	}
+
+	Util::Widgets::SliderFloat("Shadow Cull Distance", &bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("0 disables. Lower values improve performance but remove distant shadows.");
+	}
+	bendSettings.VRCullDistance = std::clamp(bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax);
 
 	MenuUI::SectionHeading("Fine-tuning");
 
@@ -211,11 +209,9 @@ void ScreenSpaceShadows::DrawPerformanceSettings(bool)
 	if (Util::Widgets::SliderInt("Sample Count Multiplier", &sampleCount, static_cast<int>(kSampleCountMin), static_cast<int>(kSampleCountMax)))
 		bendSettings.SampleCount = static_cast<uint>(std::clamp(sampleCount, static_cast<int>(kSampleCountMin), static_cast<int>(kSampleCountMax)));
 
-	if (globals::game::isVR) {
-		Util::Widgets::SliderFloat("VR Baseline Samples", &bendSettings.VRBaseSamplesAtReference, kVRBaseSamplesMin, kVRBaseSamplesMax, "%.0f");
-		Util::Widgets::SliderFloat("Shadow Cull Distance", &bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
-		bendSettings.VRCullDistance = std::clamp(bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax);
-	}
+	Util::Widgets::SliderFloat("VR Baseline Samples", &bendSettings.VRBaseSamplesAtReference, kVRBaseSamplesMin, kVRBaseSamplesMax, "%.0f");
+	Util::Widgets::SliderFloat("Shadow Cull Distance", &bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
+	bendSettings.VRCullDistance = std::clamp(bendSettings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax);
 }
 
 bool ScreenSpaceShadows::IsPerformanceCostMeasurementReady() const
@@ -276,11 +272,6 @@ bool ScreenSpaceShadows::IsFoveationActive() const
 
 void ScreenSpaceShadows::DrawFoveationSettings()
 {
-	if (!globals::game::isVR) {
-		MenuUI::AvailabilityNotice("Screen Space Shadows FOV is available only in VR.");
-		return;
-	}
-
 	const bool foveatedAvailable = globals::features::upscaling.IsSharedFoveatedMaskActive();
 	const bool failed = shadowDispatchFailed.load(std::memory_order_relaxed);
 	const bool featureRuntimeActive = loaded && IsEnabledRequested() && !failed;
@@ -350,33 +341,16 @@ uint ScreenSpaceShadows::GetScaledSampleCount(bool a_dynamic)
 uint ScreenSpaceShadows::GetScaledSampleCountForRenderSize(float2 a_screenSize) const
 {
 	float2 renderSize = a_screenSize;
-	if (globals::game::isVR) {
-		// Per-eye raymarch dispatch in VR.
-		renderSize.x *= 0.5f;
-	}
+	// Per-eye raymarch dispatch in VR.
+	renderSize.x *= 0.5f;
 
-	if (globals::game::isVR) {
-		// Per-eye VR scaling against a 4.5 MP reference eye.
-		constexpr float kReferencePerEyeArea = 4'500'000.0f;
-		float currentArea = renderSize.x * renderSize.y;
-		float areaScale = std::sqrt(currentArea / kReferencePerEyeArea);
-		float baseSamples = std::max(1.0f, bendSettings.VRBaseSamplesAtReference);
-		uint scaledSampleCount = static_cast<uint>(std::round(bendSettings.SampleCount * baseSamples * areaScale));
-		return std::max(1u, scaledSampleCount);
-	}
-
-	// Scale sample count based on both dimensions relative to 1920x1080 reference
-	float2 referenceRes = { 1920.0f, 1080.0f };
-	float referenceArea = referenceRes.x * referenceRes.y;
+	// Per-eye VR scaling against a 4.5 MP reference eye.
+	constexpr float kReferencePerEyeArea = 4'500'000.0f;
 	float currentArea = renderSize.x * renderSize.y;
-	float areaScale = std::sqrt(currentArea / referenceArea);
-	uint scaledSampleCount = static_cast<uint>(std::round(bendSettings.SampleCount * 60 * areaScale));
-
-	// Quantize to steps of 8 to prevent frequent recompilation from small DRS oscillations
-	scaledSampleCount = ((scaledSampleCount + 7u) / 8u) * 8u;
-	scaledSampleCount = std::max(scaledSampleCount, 8u);
-
-	return scaledSampleCount;
+	float areaScale = std::sqrt(currentArea / kReferencePerEyeArea);
+	float baseSamples = std::max(1.0f, bendSettings.VRBaseSamplesAtReference);
+	uint scaledSampleCount = static_cast<uint>(std::round(bendSettings.SampleCount * baseSamples * areaScale));
+	return std::max(1u, scaledSampleCount);
 }
 
 ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
@@ -416,10 +390,7 @@ ID3D11ComputeShader* ScreenSpaceShadows::GetOrCreateRaymarchShader(
 	Util::ShaderCompileTiming* a_timing)
 {
 	const bool useTerrainBlendingDepth = UseTerrainBlendingDepth();
-	const std::size_t variantCount = globals::game::isVR ?
-	                                     kRaymarchShaderVariantCount :
-	                                     1u;
-	const auto variantEnd = raymarchShaderVariants.begin() + variantCount;
+	const auto variantEnd = raymarchShaderVariants.end();
 	RaymarchShaderVariant* selected = nullptr;
 	for (auto variant = raymarchShaderVariants.begin();
 		variant != variantEnd;
@@ -485,7 +456,7 @@ bool ScreenSpaceShadows::PrewarmVRRenderScaleShaders(
 	uint32_t a_height,
 	Util::ShaderCompileTiming* a_timing)
 {
-	if (!globals::game::isVR || !a_combinedWidth || !a_height)
+	if (!a_combinedWidth || !a_height)
 		return false;
 
 	const uint sampleCount = GetScaledSampleCountForRenderSize({
@@ -537,13 +508,12 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 	auto lightProjectionF = CalculateLightProjection(0);
 
 	const float2 renderSize = Util::ConvertToDynamic(state->screenSize);
-	if (!(renderSize.x >= (globals::game::isVR ? 2.0f : 1.0f) && renderSize.y >= 1.0f &&
+	if (!(renderSize.x >= 2.0f && renderSize.y >= 1.0f &&
 			renderSize.x <= screenSpaceShadowsTexture->desc.Width && renderSize.y <= screenSpaceShadowsTexture->desc.Height))
 		return {};
 	int viewportSize[2] = { (int)renderSize.x, (int)renderSize.y };
 
-	if (globals::game::isVR)
-		viewportSize[0] /= 2;
+	viewportSize[0] /= 2;
 
 	const FoveatedShadowState foveatedState = ResolveFoveatedShadowState(bendSettings, enableStereoSync);
 
@@ -569,28 +539,23 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 	uint32_t depthWidth = 0;
 	uint32_t depthHeight = 0;
 	if (Util::TryGetDepthSrvDimensions(depthSRV, depthWidth, depthHeight)) {
-		if (!globals::game::isVR) {
-			dynamicRes.x = static_cast<float>(viewportSize[0]) / static_cast<float>(depthWidth);
-			dynamicRes.y = static_cast<float>(viewportSize[1]) / static_cast<float>(depthHeight);
-		} else {
-			// Always use hardened depth-layout scaling in VR.
-			const float combinedX = (static_cast<float>(viewportSize[0]) * 2.0f) / static_cast<float>(depthWidth);
-			const float perEyeX = static_cast<float>(viewportSize[0]) / static_cast<float>(depthWidth);
-			dynamicRes.y = static_cast<float>(viewportSize[1]) / static_cast<float>(depthHeight);
+		// Always use hardened depth-layout scaling in VR.
+		const float combinedX = (static_cast<float>(viewportSize[0]) * 2.0f) / static_cast<float>(depthWidth);
+		const float perEyeX = static_cast<float>(viewportSize[0]) / static_cast<float>(depthWidth);
+		dynamicRes.y = static_cast<float>(viewportSize[1]) / static_cast<float>(depthHeight);
 
-			switch (Util::DetectVRDepthLayout(depthWidth, viewportSize[0])) {
-			case Util::VRDepthLayout::CombinedStereo:
-				dynamicRes.x = combinedX;
-				break;
-			case Util::VRDepthLayout::PerEye:
-				dynamicRes.x = perEyeX;
-				break;
-			case Util::VRDepthLayout::Unknown:
-			default:
-				// Ambiguous layout: pick whichever is closer to runtime DR ratio.
-				dynamicRes.x = std::abs(combinedX - dynamicRes.x) <= std::abs(perEyeX - dynamicRes.x) ? combinedX : perEyeX;
-				break;
-			}
+		switch (Util::DetectVRDepthLayout(depthWidth, viewportSize[0])) {
+		case Util::VRDepthLayout::CombinedStereo:
+			dynamicRes.x = combinedX;
+			break;
+		case Util::VRDepthLayout::PerEye:
+			dynamicRes.x = perEyeX;
+			break;
+		case Util::VRDepthLayout::Unknown:
+		default:
+			// Ambiguous layout: pick whichever is closer to runtime DR ratio.
+			dynamicRes.x = std::abs(combinedX - dynamicRes.x) <= std::abs(perEyeX - dynamicRes.x) ? combinedX : perEyeX;
+			break;
 		}
 
 		dynamicRes.x = std::clamp(dynamicRes.x, 0.25f, 2.0f);
@@ -598,10 +563,10 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 	}
 
 	auto* raymarchLeft = GetComputeRaymarch();
-	const bool stereoReady = globals::game::isVR && enableStereoSync && HasStereoSyncResources(renderSize);
+	const bool stereoReady = enableStereoSync && HasStereoSyncResources(renderSize);
 	auto* reproject = stereoReady && useStereoReproject ? GetStereoShader(true) : nullptr;
-	ID3D11ComputeShader* raymarchRight = (globals::game::isVR && !reproject) ? GetComputeRaymarchRight() : nullptr;
-	if (!raymarchLeft || (globals::game::isVR && !reproject && !raymarchRight))
+	ID3D11ComputeShader* raymarchRight = !reproject ? GetComputeRaymarchRight() : nullptr;
+	if (!raymarchLeft || (!reproject && !raymarchRight))
 		return {};
 
 	uint maxCompiledSamples = compiledSampleCount > 0 ? compiledSampleCount : GetScaledSampleCount(false);
@@ -609,11 +574,10 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 	uint dynamicSampleCount = std::min(GetScaledSampleCount(true), maxCompiledSamples);
 	dynamicSampleCount = std::max(dynamicSampleCount, 1u);
 	uint dynamicReadCount = (dynamicSampleCount / 64 + 2);
-	// Shared dispatch logic for both VR and non-VR
-	auto DispatchEye = [&](const char* eyeName, ID3D11ComputeShader* shader, uint32_t eyeIndex, const float* lightProj,
+	auto DispatchEye = [&](ID3D11ComputeShader* shader, uint32_t eyeIndex, const float* lightProj,
 						   float invTexSizeX, float invTexSizeY) {
-		CS_GPU_PASS_INDEXED(eyeName ? 1 + eyeIndex : 0,
-			"ScreenSpaceShadows::RayMarch", "ScreenSpaceShadows::RayMarch(Left Eye)", "ScreenSpaceShadows::RayMarch(Right Eye)");
+		CS_GPU_PASS_INDEXED(eyeIndex,
+			"ScreenSpaceShadows::RayMarch(Left Eye)", "ScreenSpaceShadows::RayMarch(Right Eye)");
 
 		context->CSSetShader(shader, nullptr, 0);
 
@@ -667,8 +631,6 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 				data.InvDepthTextureSize[1] = invTexSizeY;
 
 				data.settings = bendSettings;
-				if (!globals::game::isVR)
-					data.settings.VRCullDistance = 0.0f;
 
 				raymarchCB->Update(data);
 			}
@@ -683,20 +645,16 @@ ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 	float InvTexSizeX = 1.0f / (float)viewportSize[0];
 	float InvTexSizeY = 1.0f / (float)viewportSize[1];
 
-	if (!globals::game::isVR) {
-		DispatchEye(nullptr, raymarchLeft, 0, lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
-	} else {
-		{
-			CS_GPU_PASS("SSS::LeftEye");
-			DispatchEye("Left Eye", raymarchLeft, 0, lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
-		}
+	{
+		CS_GPU_PASS("SSS::LeftEye");
+		DispatchEye(raymarchLeft, 0, lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
+	}
 
-		if (!reproject) {
-			auto lightProjectionRightF = CalculateLightProjection(1);
-			{
-				CS_GPU_PASS("SSS::RightEye");
-				DispatchEye("Right Eye", raymarchRight, 1, lightProjectionRightF.data(), InvTexSizeX, InvTexSizeY);
-			}
+	if (!reproject) {
+		auto lightProjectionRightF = CalculateLightProjection(1);
+		{
+			CS_GPU_PASS("SSS::RightEye");
+			DispatchEye(raymarchRight, 1, lightProjectionRightF.data(), InvTexSizeX, InvTexSizeY);
 		}
 	}
 	return stereoReady ? StereoPass{ renderSize, depthSRV, reproject } : StereoPass{};
@@ -874,9 +832,7 @@ void ScreenSpaceShadows::SetupResources()
 
 	delete stereoSyncCB;
 	stereoSyncCB = nullptr;
-	if (globals::game::isVR) {
-		stereoSyncCB = new ConstantBuffer(ConstantBufferDesc<StereoSyncCB>(), "ScreenSpaceShadows::StereoSyncCB");
-	}
+	stereoSyncCB = new ConstantBuffer(ConstantBufferDesc<StereoSyncCB>(), "ScreenSpaceShadows::StereoSyncCB");
 
 	if (pointBorderSampler) {
 		pointBorderSampler->Release();
@@ -944,11 +900,9 @@ void ScreenSpaceShadows::SetupResources()
 			screenSpaceShadowsReplacement->CreateUAV(uavDesc);
 
 			std::unique_ptr<Texture2D> stereoSyncScratchReplacement;
-			if (globals::game::isVR) {
-				stereoSyncScratchReplacement = std::make_unique<Texture2D>(texDesc, "ScreenSpaceShadows::ShadowB");
-				stereoSyncScratchReplacement->CreateSRV(srvDesc);
-				stereoSyncScratchReplacement->CreateUAV(uavDesc);
-			}
+			stereoSyncScratchReplacement = std::make_unique<Texture2D>(texDesc, "ScreenSpaceShadows::ShadowB");
+			stereoSyncScratchReplacement->CreateSRV(srvDesc);
+			stereoSyncScratchReplacement->CreateUAV(uavDesc);
 
 			screenSpaceShadowsTexture = screenSpaceShadowsReplacement.release();
 			stereoSyncScratchTexture = stereoSyncScratchReplacement.release();

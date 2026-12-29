@@ -21,7 +21,6 @@ namespace SnowCoverColorSource
 			bool operator==(const SourceKey&) const = default;
 		};
 		std::optional<std::array<SourceKey, 2>> resolvedKey;
-		std::array<RE::BSFixedString, 2> resolvedPaths;
 
 		std::array<SourceKey, 2> CurrentKey()
 		{
@@ -80,6 +79,7 @@ namespace SnowCoverColorSource
 		}
 		resolvedKey = CurrentKey();
 		// Retain prior interned names so address reuse cannot hide a path change.
+		static std::array<RE::BSFixedString, 2> resolvedPaths;
 		for (size_t i = 0; i < resolvedPaths.size(); ++i)
 			resolvedPaths[i] = (*resolvedKey)[i].diffusePath ? (*resolvedKey)[i].diffusePath : "";
 		return result;

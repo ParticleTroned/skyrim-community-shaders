@@ -3,7 +3,6 @@
 #include "Layout.h"
 #include "ThemePresets.h"
 
-#include "BackgroundBlur.h"
 #include "Features/VR.h"
 #include "Fonts.h"
 
@@ -197,9 +196,7 @@ void ThemeManager::SetupImGuiStyle(const Menu& menu)
 	const float globalScale = MenuUI::Layout::EffectiveScale(menu.GetSettings().GlobalScale,
 		io.FontDefault ? io.FontDefault->LegacySize : Constants::DEFAULT_FONT_SIZE, io.DisplaySize, style.FontScaleDpi);
 	if (io.FontDefault) {
-		const float baselineFontSize = REL::Module::IsVR() ?
-		                                   Constants::DEFAULT_SCREEN_HEIGHT * Constants::DEFAULT_FONT_RATIO :
-		                                   Util::kBaselineFontSize;
+		const float baselineFontSize = Constants::DEFAULT_SCREEN_HEIGHT * Constants::DEFAULT_FONT_RATIO;
 		fontScale = io.FontDefault->LegacySize / baselineFontSize;
 	}
 	const float scaleFactor = fontScale * globalScale;
@@ -872,7 +869,7 @@ float ThemeManager::ResolveFontSize(const Menu& menu)
 	float dynamicSize = Util::kBaselineFontSize;
 	uint32_t canvasW = 0;
 	uint32_t canvasH = 0;
-	if (globals::game::isVR && globals::features::vr.GetMenuCanvasSize(canvasW, canvasH)) {
+	if (globals::features::vr.GetMenuCanvasSize(canvasW, canvasH)) {
 		// The backing texture is taller than the logical HMD menu layout.
 		const float logicalMenuHeight = std::min(
 			static_cast<float>(canvasH),
@@ -880,13 +877,11 @@ float ThemeManager::ResolveFontSize(const Menu& menu)
 		dynamicSize = logicalMenuHeight * Constants::DEFAULT_FONT_RATIO;
 	} else {
 		float desktopHeight = 0.0f;
-		if (globals::game::isVR) {
+		{
 			// VR eye dimensions can differ from the desktop window even without an HMD.
 			DXGI_SWAP_CHAIN_DESC desc{};
 			if (globals::d3d::swapChain && SUCCEEDED(globals::d3d::swapChain->GetDesc(&desc)))
 				desktopHeight = static_cast<float>(desc.BufferDesc.Height);
-		} else if (globals::state) {
-			desktopHeight = globals::state->screenSize.y;
 		}
 		if (std::isfinite(desktopHeight) && desktopHeight > 0.0f)
 			dynamicSize = Util::kBaselineFontSize * (desktopHeight / Constants::DEFAULT_SCREEN_HEIGHT);

@@ -89,9 +89,9 @@ function(check_runtime_modules)
     list(LENGTH STREAMLINE_RUNTIME_PAYLOAD_MISSING _streamline_count)
     list(LENGTH STREAMLINE_RUNTIME_FILES _streamline_local_count)
     if(
-        NOT _ffx_count EQUAL 5
+        NOT _ffx_count EQUAL 4
         OR NOT _streamline_count EQUAL 13
-        OR NOT _ffx_local_count EQUAL 3
+        OR NOT _ffx_local_count EQUAL 2
         OR NOT _streamline_local_count EQUAL 1
     )
         message(
@@ -104,13 +104,11 @@ function(check_runtime_modules)
             message(FATAL_ERROR "Missing AMD runtime notices must block packaging")
         endif()
     endforeach()
-    foreach(_sdk IN ITEMS FidelityFX-SDK AntiLag2-SDK)
-        file(SHA256 "${PROJECT_ROOT}/extern/${_sdk}/LICENSE.txt" _original_hash)
-        file(SHA256 "${FFX_RUNTIME_DIRECTORY}/${_sdk}.LICENSE.txt" _staged_hash)
-        if(NOT _original_hash STREQUAL _staged_hash)
-            message(FATAL_ERROR "AMD source SDK licences must remain byte-identical")
-        endif()
-    endforeach()
+    file(SHA256 "${PROJECT_ROOT}/extern/FidelityFX-SDK/LICENSE.txt" _original_hash)
+    file(SHA256 "${FFX_RUNTIME_DIRECTORY}/FidelityFX-SDK.LICENSE.txt" _staged_hash)
+    if(NOT _original_hash STREQUAL _staged_hash)
+        message(FATAL_ERROR "AMD source SDK licence must remain byte-identical")
+    endif()
     file(SHA256 "${PROJECT_ROOT}/extern/FidelityFX-SDK/Third_party_notices.txt" _original_hash)
     file(SHA256 "${FFX_RUNTIME_DIRECTORY}/FidelityFX-SDK.NOTICES.txt" _staged_hash)
     if(NOT _original_hash STREQUAL _staged_hash)
@@ -149,9 +147,9 @@ function(check_runtime_modules)
     list(LENGTH STREAMLINE_RUNTIME_PAYLOAD_MISSING _streamline_count)
     list(LENGTH STREAMLINE_RUNTIME_FILES _streamline_local_count)
     if(
-        NOT _ffx_count EQUAL 5
+        NOT _ffx_count EQUAL 4
         OR NOT _streamline_count EQUAL 13
-        OR NOT _ffx_local_count EQUAL 3
+        OR NOT _ffx_local_count EQUAL 2
         OR NOT _streamline_local_count EQUAL 1
     )
         message(FATAL_ERROR "Stale or unverified runtime payload was accepted")

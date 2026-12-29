@@ -194,7 +194,7 @@ bool Upscaling::PublishVRMenuDesktopEye(uint32_t a_eyeIndex, const Texture2D& a_
 
 void Upscaling::PresentVRMenuDesktopMirror(IDXGISwapChain* a_swapChain)
 {
-	if (!globals::game::isVR || !a_swapChain || !globals::state)
+	if (!a_swapChain || !globals::state)
 		return;
 
 	const uint32_t frame = globals::state->frameCount;
@@ -522,7 +522,7 @@ bool Upscaling::BlitVRRenderScaleDesktopMirror(
 void Upscaling::ClearVRDirectUpscaledEyeOutput(uint32_t eyeIndex, ID3D11UnorderedAccessView* colorUAV, ID3D11ShaderResourceView* depthSRV,
 	uint32_t depthWidthPerEye, uint32_t depthHeight, uint32_t colorWidthPerEye, uint32_t colorHeight, uint32_t colorOffsetX)
 {
-	if (!globals::game::isVR || eyeIndex >= 2 || !colorUAV || !depthSRV)
+	if (eyeIndex >= 2 || !colorUAV || !depthSRV)
 		return;
 	if (!depthWidthPerEye || !depthHeight || !colorWidthPerEye || !colorHeight)
 		return;
@@ -548,8 +548,6 @@ void Upscaling::ResetHMDMaskClearResources()
 
 bool Upscaling::EnsureHMDMaskClearResources()
 {
-	if (!globals::game::isVR)
-		return false;
 
 	auto* device = globals::d3d::device;
 	if (!device)
@@ -599,8 +597,6 @@ bool Upscaling::EnsureHMDMaskClearResources()
 
 bool Upscaling::ShouldClearHMDMaskInPhase(Upscaling::HMDMaskClearPhase a_phase) const
 {
-	if (!globals::game::isVR)
-		return false;
 	if (ShouldDeferHMDClearMask() &&
 		!((a_phase == HMDMaskClearPhase::SubmitStageInput || a_phase == HMDMaskClearPhase::SubmitStageOutput) &&
 			CanContinueVRStartupSubmitMasks()))
@@ -654,8 +650,7 @@ bool Upscaling::DispatchHMDMaskClear(
 		return false;
 	};
 
-	if (!globals::game::isVR ||
-		!colorUAV || !depthSRV || !depthWidth || !depthHeight ||
+	if (!colorUAV || !depthSRV || !depthWidth || !depthHeight ||
 		!colorWidth || !colorHeight) {
 		return rejectDispatch();
 	}

@@ -50,7 +50,6 @@ namespace MenuUI::ProfilerRecordingUI
 				if (globals::profiler && globals::profiler->IsFrameObserver(&recorder))
 					globals::profiler->SetFrameObserver(nullptr);
 			}
-#ifdef ENABLE_SKYRIM_VR
 			Util::VRFrameTiming::Cursor cursor;
 			CSX::ProfilerRecording::FrameTimeJump nativeCpuJump, nativeGpuJump, engineCpuJump;
 			CSX::ProfilerRecording::PresentationAnomaly nativeMispresentation;
@@ -58,12 +57,10 @@ namespace MenuUI::ProfilerRecordingUI
 			uint64_t engineLost = 0, engineEligibilityUnknown = 0, nativeIndexGaps = 0, nativeUnavailableFrames = 0;
 			uint64_t nativeEpoch = 0;
 			uint32_t nativeLastFrame = 0;
-#endif
 			CSX::ProfilerRecording::FrameContext Context(uint32_t frame, [[maybe_unused]] const CSX::ProfilerRecording::Settings& recordingSettings)
 			{
 				CSX::ProfilerRecording::FrameContext result;
 				result.frame = frame;
-				result.flatExpected = !globals::game::isVR;
 				LARGE_INTEGER now{};
 				if (!QueryPerformanceCounter(&now))
 					throw std::runtime_error("Frame recording clock unavailable");
@@ -85,8 +82,7 @@ namespace MenuUI::ProfilerRecordingUI
 					if (const auto* cell = player->GetParentCell())
 						result.cell = cell->GetFormID();
 				}
-#ifdef ENABLE_SKYRIM_VR
-				if (globals::game::isVR) {
+				{
 					bool fault = false;
 					auto* compositor = Util::OpenVRFrameTiming::TryResolveCompositor(&fault);
 					std::array<vr::Compositor_FrameTiming, Util::VRFrameTiming::kMaxCatchUpFrames + Util::VRFrameTiming::kCompletionLagFrames> history{};
@@ -167,7 +163,6 @@ namespace MenuUI::ProfilerRecordingUI
 						{ "eligibilityBasis", "frame-context snapshots spanning the update" }, { "eligibilityUnknown", engineEligibilityUnknown },
 						{ "lostUpdates", lost }, { "updates", std::move(engineUpdates) } };
 				}
-#endif
 				if (globals::game::quitGame.load(std::memory_order_relaxed))
 					recorder.Stop("game_shutdown");
 				return result;
@@ -308,7 +303,6 @@ namespace MenuUI::ProfilerRecordingUI
 				return { { "error", "Recording clock unavailable" } };
 			session.frequency = frequency.QuadPart;
 			session.previous = 0;
-#ifdef ENABLE_SKYRIM_VR
 			session.cursor.Reset();
 			session.nativeCpuJump.Reset();
 			session.nativeGpuJump.Reset();
@@ -318,7 +312,6 @@ namespace MenuUI::ProfilerRecordingUI
 			session.engineLost = session.engineEligibilityUnknown = session.nativeIndexGaps = session.nativeUnavailableFrames = 0;
 			session.nativeEpoch = 0;
 			session.nativeLastFrame = 0;
-#endif
 			const auto previousStatus = session.recorder.Status();
 			const auto previous = previousStatus.value("path", std::string{});
 			if (HasCurrentReport(previousStatus))
@@ -337,8 +330,8 @@ namespace MenuUI::ProfilerRecordingUI
 			GetSystemTimeAsFileTime(&utc);
 			Json header{ { "producer", BuildProvenance::GetProducer() }, { "processId", GetCurrentProcessId() }, { "qpcFrequency", session.frequency },
 				{ "clockAnchor", { { "qpc", anchor.QuadPart }, { "utcFileTime", (uint64_t(utc.dwHighDateTime) << 32) | utc.dwLowDateTime } } },
-				{ "vr", globals::game::isVR }, { "started", PerformanceResults::Timestamp() }, { "presentation", CaptureReportPresentation(*globals::menu) } };
-			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(globals::game::isVR, session.settings.worldDetail);
+				{ "vr", true }, { "started", PerformanceResults::Timestamp() }, { "presentation", CaptureReportPresentation(*globals::menu) } };
+			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(session.settings.worldDetail);
 			if (session.recorder.Start(path, session.settings, std::move(header), [&session, recordingSettings = session.settings](uint32_t frame) { return session.Context(frame, recordingSettings); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); }, [](const auto& destination, std::string_view contents) {
 					std::string error;
 					if (!Util::FileHelpers::WriteTextFileAtomic(destination, contents, error, false, false))
@@ -485,10 +478,9 @@ namespace MenuUI::ProfilerRecordingUI
 			Util::Widgets::Checkbox("Advanced jump thresholds", &session.settings.advanced);
 			Util::AddTooltip("Set separate jump thresholds for each timing source instead of shared CPU and GPU thresholds. Each source uses its own recent baseline and needs at least 10 valid samples.");
 			if (session.settings.advanced) {
-				slider(globals::game::isVR ? "OpenVR CPU jump (ms)" : "Present CPU jump (ms)", session.settings.frameCpuJumpMs, "Record when this CPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
-				slider(globals::game::isVR ? "OpenVR GPU jump (ms)" : "Present GPU jump (ms)", session.settings.frameGpuJumpMs, "Record when this GPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
-				if (globals::game::isVR)
-					slider("Engine update CPU jump (ms)", session.settings.engineCpuJumpMs, "Record when the main engine update's elapsed time, including waits, increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider("OpenVR CPU jump (ms)", session.settings.frameCpuJumpMs, "Record when this CPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider("OpenVR GPU jump (ms)", session.settings.frameGpuJumpMs, "Record when this GPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider("Engine update CPU jump (ms)", session.settings.engineCpuJumpMs, "Record when the main engine update's elapsed time, including waits, increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
 				slider("CSX CPU pass jump (ms)", session.settings.csxCpuJumpMs, "Record when the total CPU time in instrumented CSX passes increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
 				slider("CSX GPU pass jump (ms)", session.settings.csxGpuJumpMs, "Record when the total GPU time in instrumented CSX passes increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
 			} else {
@@ -527,7 +519,7 @@ namespace MenuUI::ProfilerRecordingUI
 																										  recordingIntent.Pending() ? "Restart pending" :
 																																	  "Stopped",
 				static_cast<unsigned long long>(status["frames"].get<uint64_t>()), static_cast<unsigned long long>(status["incidents"].get<uint64_t>()), static_cast<unsigned long long>(status["droppedPackets"].get<uint64_t>()));
-			if (globals::game::isVR && status["engineUpdateLost"].get<uint64_t>() != 0)
+			if (status["engineUpdateLost"].get<uint64_t>() != 0)
 				ImGui::Text("%llu engine updates dropped", static_cast<unsigned long long>(status["engineUpdateLost"].get<uint64_t>()));
 			if (status["worldDetailSkippedScopes"].get<uint64_t>() != 0)
 				ImGui::Text("%llu world detail scopes skipped", static_cast<unsigned long long>(status["worldDetailSkippedScopes"].get<uint64_t>()));

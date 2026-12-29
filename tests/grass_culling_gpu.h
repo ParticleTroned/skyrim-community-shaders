@@ -1,19 +1,18 @@
 // Included after the shader compiler helpers in grass_batch_shader_test.cpp.
-void RunCullingShader(bool vr, bool reversed = false)
+void RunCullingShader(bool reversed = false)
 {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 		D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()));
 	std::vector<D3D_SHADER_MACRO> defines{ { "GRASS_DIAGNOSTICS", "1" } };
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	if (reversed)
 		defines.push_back({ "REVERSE_Z", "1" });
 	auto code = Compile(L"features/Grass Optimizations/Shaders/GrassOptimizations/GrassCullingCS.hlsl", "cs_5_0", defines);
 	ComPtr<ID3D11ShaderReflection> reflection;
 	Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
-	ValidateWindLayout(reflection.Get(), "NativeGeometry", vr);
+	ValidateWindLayout(reflection.Get(), "NativeGeometry");
 	ComPtr<ID3D11ComputeShader> shader;
 	Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
 	Util::SetResourceName(shader.Get(), "GrassTest::CullCS");
@@ -40,7 +39,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	D3D11_SHADER_VARIABLE_DESC tightnessLayout{};
 	Check(parameterReflection->GetVariableByName("OcclusionTightness")->GetDesc(&tightnessLayout));
 	Require(tightnessLayout.StartOffset == 248 && tightnessLayout.Size == sizeof(float), "Occlusion tightness changed the CPU parameter layout");
-	const UINT eyes = vr ? 2 : 1, capacity = 128;
+	const UINT eyes = 2, capacity = 128;
 	constexpr UINT extraBytes = sizeof(GrassPolicy::SurvivorExtra), extraWords = extraBytes / sizeof(uint32_t);
 	using Record = std::array<uint32_t, 8>;
 	const std::array<Record, 3> records{ Record{ 0, 0x3c003800, 0x3c00, 0, 0x3c000000, 0x3c000000, 0, 0 },
@@ -109,9 +108,8 @@ void RunCullingShader(bool vr, bool reversed = false)
 	depthDesc.SampleDesc.Count = 1;
 	depthDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 	std::vector<float> depth(depthDesc.Width * 4, reversed ? .8f : .2f);
-	if (vr)
-		for (UINT y = 0; y < 4; ++y)
-			for (UINT x = 4; x < 8; ++x) depth[y * 8 + x] = reversed ? 0.f : 1.f;
+	for (UINT y = 0; y < 4; ++y)
+		for (UINT x = 4; x < 8; ++x) depth[y * 8 + x] = reversed ? 0.f : 1.f;
 	D3D11_SUBRESOURCE_DATA depthData{ depth.data(), depthDesc.Width * 4, 0 };
 	ComPtr<ID3D11Texture2D> depthTexture;
 	ComPtr<ID3D11ShaderResourceView> depthSRV;
@@ -140,24 +138,14 @@ void RunCullingShader(bool vr, bool reversed = false)
 		}
 		params.SetVariable("ProjectionAsymptote", asymptotes);
 		params.SetVariable("ProjectionModes", modes);
-		if (vr)
-			native.SetVariable("WorldViewProj", value);
-		else {
-			std::array<float, 16> single{};
-			std::copy_n(value.begin(), 16, single.begin());
-			native.SetVariable("WorldViewProj", single);
-		}
+		native.SetVariable("WorldViewProj", value);
 	};
 	setProjection(projections);
-	if (vr) {
+	{
 		native.SetVariable("World", matrices);
-	} else {
-		std::array<float, 16> single{};
-		std::copy_n(matrices.begin(), 16, single.begin());
-		native.SetVariable("World", single);
 	}
 	std::unique_ptr<D3D11ShaderTest::ConstantBuffer> stereo;
-	if (vr) {
+	{
 		stereo = std::make_unique<D3D11ShaderTest::ConstantBuffer>(device.Get(), reflection.Get(), "StereoParameters");
 		stereo->SetVariable("StereoEnabled", 1.0f);
 		stereo->SetVariable("EyeOffsetScale", std::array<float, 2>{ -.5f, .5f });
@@ -347,9 +335,9 @@ void RunCullingShader(bool vr, bool reversed = false)
 					std::memcpy(out + 108, &flags, 4);
 					std::memcpy(out + 112, native.bytes.data(), eyes * 64);
 					std::memcpy(out + 112 + 128, native.bytes.data() + eyes * 128, eyes * 64);
-					const auto wind = GrassPolicy::WindVectorOffset(vr) * 4;
+					const auto wind = GrassPolicy::WindVectorOffset() * 4;
 					std::memcpy(out + 112 + 256, native.bytes.data() + wind, 16);
-					std::memcpy(out + 112 + 272, native.bytes.data() + (vr ? 148 : 84) * 4, 12);
+					std::memcpy(out + 112 + 272, native.bytes.data() + 148 * 4, 12);
 					std::memcpy(out + 112 + 284, native.bytes.data() + wind + 28, 4);
 					std::memcpy(out + 112 + 288, native.bytes.data() + wind + 44, 4);
 					std::memcpy(out + 112 + 292, native.bytes.data() + wind + 60, 4);
@@ -529,8 +517,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 		auto finer = dispatch(false, false, true, false);
 		Require(coarse[4] == 3 && finer[4] == 1 && read(counters.Get())[21] == 2,
 			"Finer depth checks did not reject the two hidden instances");
-		if (vr)
-			Require(coarse[12] == 3 && finer[12] == 3, "Refinement crossed the stereo depth boundary");
+		Require(coarse[12] == 3 && finer[12] == 3, "Refinement crossed the stereo depth boundary");
 		// A clear texel inside the fine footprint must retain the overlapping instance.
 		levels[0][3 * eyes * 8 + 3] = farDepth;
 		context->UpdateSubresource(refinedDepth.Get(), 0, nullptr, levels[0].data(), eyes * 32, 0);
@@ -570,13 +557,11 @@ void RunCullingShader(bool vr, bool reversed = false)
 	Require(counts[0] == 3 * eyes && counts[1] == eyes, "Frustum diagnostics do not reconcile");
 	values = dispatch(true, false, true, false);
 	Require(values[4] == 0, "Occluded grass survived");
-	if (vr)
-		Require(values[12] == 2, "Grass Hi-Z crossed the eye seam");
+	Require(values[12] == 2, "Grass Hi-Z crossed the eye seam");
 	counts = read(counters.Get());
 	Require(counts[3] == 2, "Hi-Z diagnostics do not reconcile");
 	Require(counts[10] == 2 * eyes && counts[11] == 0 && counts[18] > 0, "Hi-Z eligible and depth-cell diagnostics do not reconcile");
-	if (vr)
-		Require(counts[16] == 2, "Uncovered VR eye depth was not classified");
+	Require(counts[16] == 2, "Uncovered VR eye depth was not classified");
 	{
 		constexpr float nearPlane = 5, farPlane = 100000;
 		const float a = reversed ? -nearPlane / (farPlane - nearPlane) : farPlane / (farPlane - nearPlane);
@@ -716,7 +701,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	counts = read(counters.Get());
 	Require(counts[0] == 3 * eyes && counts[8] == eyes && counts[2] == 2 * eyes,
 		"Early distance rejection lost diagnostic totals when density and frustum also reject");
-	if (vr) {
+	{
 		auto separatedEyes = matrices;
 		separatedEyes[16 + 3] = -4;
 		native.SetVariable("World", separatedEyes);
@@ -774,7 +759,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	frustum.SetVariable("CullingPlanesValid", 1u);
 	frustum.Bind(context.Get());
 	values = dispatch(true, false, false, false);
-	Require(values[4] == 2 && (!vr || values[12] == 2), "Shared per-eye planes changed visibility");
+	Require(values[4] == 2 && (values[12] == 2), "Shared per-eye planes changed visibility");
 	compacted = read(output.Get());
 	const auto contains = [&](UINT eye, const Record& record) {
 		for (UINT instance = 0; instance < values[eye * 8 + 4]; ++instance)
@@ -783,8 +768,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 		return false;
 	};
 	Require(contains(0, records[1]) && !contains(0, records[2]), "Left eye did not use its shared frustum");
-	if (vr)
-		Require(!contains(1, records[1]) && contains(1, records[2]), "Right eye used the left frustum");
+	Require(!contains(1, records[1]) && contains(1, records[2]), "Right eye used the left frustum");
 	frustum.SetVariable("CullingPlanesValid", 0u);
 	frustum.Bind(context.Get());
 	std::array<Slice, 3> sparse{ Slice{}, Slice{ 2, 1, 1, 0, { 0, 0, 0, .625f } }, Slice{} };
@@ -846,7 +830,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	context->UpdateSubresource(table.Get(), 0, nullptr, slices.data(), 0, 0);
 	params.SetVariable("SliceCount", 2u);
 	params.SetVariable("InstanceCount", 3u);
-	if (vr) {
+	{
 		params.SetVariable("ModelBound", std::array<float, 4>{ 0, 0, 0, .05f });
 		stereo->SetVariable("StereoEnabled", 0.0f);
 		stereo->Bind(context.Get());
@@ -872,8 +856,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 			"Equal-depth grass changed LOD with its lateral distance from the eye");
 	for (bool diagnostic : { false, true }) {
 		std::vector<D3D_SHADER_MACRO> policyDefines;
-		if (vr)
-			policyDefines.push_back({ "VR", "1" });
+		policyDefines.push_back({ "VR", "1" });
 		if (diagnostic)
 			policyDefines.push_back({ "GRASS_DIAGNOSTICS", "1" });
 		auto policyCode = Compile(L"features/Grass Optimizations/Shaders/GrassOptimizations/GrassCullingCS.hlsl", "cs_5_0", policyDefines);
@@ -1011,8 +994,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 		};
 		for (bool diagnostic : { true, false }) {
 			std::vector<D3D_SHADER_MACRO> boundaryDefines;
-			if (vr)
-				boundaryDefines.push_back({ "VR", "1" });
+			boundaryDefines.push_back({ "VR", "1" });
 			if (reversed)
 				boundaryDefines.push_back({ "REVERSE_Z", "1" });
 			if (diagnostic)
@@ -1083,7 +1065,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	}
 }
 
-void RunDepthReduction(bool vr, UINT reduction = 2, bool reversed = false, bool nearMask = false)
+void RunDepthReduction(UINT reduction = 2, bool reversed = false, bool nearMask = false)
 {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -1097,11 +1079,10 @@ void RunDepthReduction(bool vr, UINT reduction = 2, bool reversed = false, bool 
 	ComPtr<ID3D11ComputeShader> shader;
 	Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
 	Util::SetResourceName(shader.Get(), "GrassTest::DepthCS");
-	const UINT eyes = vr ? 2 : 1, extent = reduction + 1;
+	const UINT eyes = 2, extent = reduction + 1;
 	std::vector<float> pixels(extent * eyes * extent, .2f);
-	if (vr)
-		for (UINT y = 0; y < extent; ++y)
-			for (UINT x = extent; x < 2 * extent; ++x) pixels[y * 2 * extent + x] = .7f;
+	for (UINT y = 0; y < extent; ++y)
+		for (UINT x = extent; x < 2 * extent; ++x) pixels[y * 2 * extent + x] = .7f;
 	if (nearMask)
 		pixels[0] = reversed ? 1.0f : 0.0f;
 	const auto texture = [&](UINT width, UINT height, UINT bind, const void* data, UINT pitch, const char* name) {

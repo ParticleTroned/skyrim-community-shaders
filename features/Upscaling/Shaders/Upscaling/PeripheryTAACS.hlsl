@@ -210,22 +210,6 @@ bool TryGetCurrentCachePos(int2 pos, out int2 cachePos)
 	return all(cachePos >= int2(0, 0)) && all(cachePos < int2((int)kCurrentCacheDim, (int)kCurrentCacheDim));
 }
 
-float LoadCachedDepthClamped(int2 pos)
-{
-	int2 cachePos = int2(0, 0);
-	if (TryGetCurrentCachePos(pos, cachePos))
-		return gCurrentDepthCache[FlattenCurrentCachePos(cachePos)];
-	return LoadDepthClamped(pos);
-}
-
-float3 LoadCachedCurrentColorClamped(int2 pos)
-{
-	int2 cachePos = int2(0, 0);
-	if (TryGetCurrentCachePos(pos, cachePos))
-		return gCurrentColorCache[FlattenCurrentCachePos(cachePos)].rgb;
-	return LoadCurrentColorClamped(pos);
-}
-
 struct NeighborhoodStats
 {
 	float depth;
@@ -250,13 +234,22 @@ NeighborhoodStats GatherNeighborhoodStats3x3(float2 inputUV)
 	[unroll] for (uint i = 0; i < 9; ++i)
 	{
 		int2 samplePos = int2(inputPos) + kOffsets3x3[i];
-		float sampleDepth = LoadCachedDepthClamped(samplePos);
+		int2 cachePos;
+		float sampleDepth;
+		float3 sampleColor;
+		if (TryGetCurrentCachePos(samplePos, cachePos)) {
+			uint index = FlattenCurrentCachePos(cachePos);
+			sampleDepth = gCurrentDepthCache[index];
+			sampleColor = gCurrentColorCache[index];
+		} else {
+			sampleDepth = LoadDepthClamped(samplePos);
+			sampleColor = LoadCurrentColorClamped(samplePos);
+		}
 		if (DepthOrder::IsNearer(sampleDepth, minDepth)) {
 			minDepth = sampleDepth;
 			minPos = samplePos;
 		}
 
-		float3 sampleColor = LoadCachedCurrentColorClamped(samplePos);
 		meanColor += sampleColor;
 		meanSquare += sampleColor * sampleColor;
 		minColor = min(minColor, sampleColor);
@@ -430,9 +423,7 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 			if (outerMinDistance > 1.0 + 1e-4) {
 				fastPathMode = kTileFastPathOutsideTAA;
 				// Tile-list failure keeps the same protection in the rectangular fallback.
-				if (!tileDispatch && discardExterior && FoveatedOutsideProtectedSupport(
-					(float2(tileOrigin) + 0.5) * InvOutputDim, (float2(tileMax) - 0.5) * InvOutputDim,
-					taaOuterScale, 0.0, centerHorizontalScale, CenterOffset, BlendTuning.z * InvOutputDim))
+				if (!tileDispatch && discardExterior && FoveatedOutsideProtectedSupport((float2(tileOrigin) + 0.5) * InvOutputDim, (float2(tileMax) - 0.5) * InvOutputDim, taaOuterScale, 0.0, centerHorizontalScale, CenterOffset, BlendTuning.z * InvOutputDim))
 					fastPathMode = kTileFastPathExteriorFill;
 			} else {
 				float centerMaxDistance = FoveatedTileMaxDistance(tileOrigin, tileMax, centerScale, centerHorizontalScale);

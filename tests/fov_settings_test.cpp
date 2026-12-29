@@ -22,15 +22,6 @@ struct float2
 	float x = 0.0f, y = 0.0f;
 };
 
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = true;
-		static bool IsVR() { return vr; }
-	};
-}
-
 #include "fov_defaults.h"
 
 struct State
@@ -189,11 +180,7 @@ namespace globals
 	inline Menu ui;
 	inline State* state = &storage;
 	inline Menu* menu = &ui;
-	namespace game
-	{
-		inline bool isVR = false;
-	}
-	namespace features
+		namespace features
 	{
 		inline Upscaling upscaling;
 		inline ScreenSpaceGI screenSpaceGI;
@@ -265,10 +252,7 @@ void TestTransitions()
 	auto& up = globals::features::upscaling;
 	auto& gi = globals::features::screenSpaceGI;
 	auto& shadows = globals::features::screenSpaceShadows;
-	Require(!globals::game::isVR && gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated, "Defaults must not depend on cached VR initialization");
-	REL::Module::vr = false;
-	Require(!ScreenSpaceGIFovDefault() && !ScreenSpaceShadowsFovDefault(), "Flat runtimes must not default to FOV");
-	REL::Module::vr = globals::game::isVR = true;
+	Require(gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated, "VR FOV must default on");
 	gi.settings.EnableFoveated = false;
 	shadows.bendSettings.EnableFoveated = 0;
 	Require(up.SetFoveatedUpscalingEnabled(true), "VR enable rejected");
@@ -289,8 +273,7 @@ void TestTransitions()
 	Require(gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated, "Re-enable must restore defaults");
 	Require(up.SetFoveatedUpscalingEnabled(false), "Second disable rejected");
 	Require(gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated, "Disable must preserve selections");
-	for (int unavailable = 0; unavailable < 4; ++unavailable) {
-		REL::Module::vr = globals::game::isVR = unavailable != 0;
+	for (int unavailable = 1; unavailable < 4; ++unavailable) {
 		up.loaded = unavailable != 1;
 		globals::state = unavailable == 2 ? nullptr : &globals::storage;
 		up.method = unavailable == 3 ? 0 : 2;
@@ -298,7 +281,7 @@ void TestTransitions()
 		Require(!up.SetFoveatedUpscalingEnabled(true), "Unavailable enable must fail");
 		Require(!up.settings.foveatedVendorDispatch && gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated && up.invalidations == before, "Rejected enable must not mutate settings");
 	}
-	REL::Module::vr = globals::game::isVR = up.loaded = true;
+	up.loaded = true;
 	globals::state = &globals::storage;
 	up.settings.foveatedVendorDispatch = true;
 	Require(up.SetFoveatedUpscalingEnabled(false), "Must allow disabling after switching to None/TAA");
@@ -539,7 +522,7 @@ void TestBlendCurve()
 {
 	auto& up = globals::features::upscaling;
 	Require(!foveatedBlendCurveEnabledDefault() && foveatedBlendFalloffDefault() == 1.0f, "Old configs must keep legacy feathering");
-	globals::game::isVR = true;
+
 	globals::state = &globals::storage;
 	up = {};
 	up.loaded = true;
@@ -585,9 +568,6 @@ void TestBlendCurve()
 	up.settings.periphery_taa_enable = up.settings.foveatedVendorDispatch = up.taaPathAvailable = true;
 	up.settings.periphery_taa_center_area = .3f;
 	Require(up.GetFoveatedBlendFalloff() == 2.0f, "Reactivating an inner transition must restore the remembered curve");
-	globals::game::isVR = false;
-	Require(!up.SetFoveatedBlendCurve(false, 0.5f) && up.GetFoveatedBlendFalloff() == 1.0f && up.settings.foveatedBlendFalloff == 2.0f, "SE/AE must remain neutral and reject mutation");
-	globals::game::isVR = true;
 	up.loaded = false;
 	const unsigned unloadedLookups = up.runtimeMethodQueries;
 	Require(!up.SetFoveatedBlendCurve(false, 0.5f) && up.GetFoveatedBlendFalloff() == 1.0f &&
@@ -606,7 +586,7 @@ void TestSsgiMaskSnapshot()
 {
 	auto& up = globals::features::upscaling;
 	auto& gi = globals::features::screenSpaceGI;
-	REL::Module::vr = globals::game::isVR = true;
+
 	up.loaded = true;
 	up.settings.foveatedVendorDispatch = true;
 	up.method = 2;
@@ -669,7 +649,7 @@ void TestSharedFeather()
 	auto& up = globals::features::upscaling;
 	auto& gi = globals::features::screenSpaceGI;
 	auto& shadows = globals::features::screenSpaceShadows;
-	REL::Module::vr = globals::game::isVR = true;
+
 	up.loaded = true;
 	up.settings.foveatedVendorDispatch = true;
 	up.testProfile = { true, .5f };
@@ -696,9 +676,6 @@ void TestSharedFeather()
 				"SSGI must refresh cached dispatch bounds when only the feather changes");
 		}
 	}
-	REL::Module::vr = globals::game::isVR = false;
-	Require(!ResolveFoveatedShadowState(shadows.bendSettings, shadows.enableStereoSync).active && !ResolveSharedMask(gi.settings).status.IsActive(),
-		"Shared FOV feather consumers must remain disabled on flat runtimes");
 }
 
 void TestShadowStereoCoverage()
@@ -710,7 +687,7 @@ void TestShadowStereoCoverage()
 	shadows.loaded = true;
 	shadows.enableStereoSync = shadows.useStereoReproject = false;
 	shadows.shadowDispatchFailed.store(false, std::memory_order_relaxed);
-	REL::Module::vr = globals::game::isVR = true;
+
 	up.settings.foveatedVendorDispatch = true;
 	up.testProfile = { true, .8f, 0.0f, 1.0f, { float2{ -.12f, .03f }, float2{ .12f, -.02f } } };
 	shadows.bendSettings.Enable = 1;
@@ -802,10 +779,6 @@ void TestShadowStereoCoverage()
 		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
 			"An opted-out shadow pass must remain ordinary");
 		shadows.bendSettings.EnableFoveated = 1;
-		REL::Module::vr = globals::game::isVR = false;
-		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
-			"SE and AE must remain independent of shadow FOV and stereo preferences");
-		REL::Module::vr = globals::game::isVR = true;
 	}
 }
 

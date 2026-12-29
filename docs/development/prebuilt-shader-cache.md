@@ -23,7 +23,7 @@ It is not a GPU-driver cache,
 so it is not tied to a particular GPU vendor. It is tied to all of the
 following:
 
--   the SE/AE or VR shader runtime;
+-   the Skyrim VR shader runtime;
 -   the explicit global and feature shader ABI contracts;
 -   enabled feature states that affect compilation;
 -   the shipped shader source and recursive includes;
@@ -35,10 +35,10 @@ runtime keys, compiler flags and macro serialization. Its inventory covers
 Dynamic Cubemaps, lighting, Basic/Advanced grass collision, grass culling, skylighting, terrain,
 subsurface scattering, volumetric shadows, sharpening, deferred composition and shared
 depth/menu helpers. SSGI includes all three resolutions and AO/GI resource
-modes with temporal denoising and adaptive sampling both on and off in SE/AE
-and VR. The cache holds both families regardless of the runtime's active GPU
+modes with temporal denoising and adaptive sampling both on and off.
+The cache holds both families regardless of the runtime's active GPU
 resource profile; it does not allocate GI textures. VR defaults to AO-only
-resources and SE/AE to full AO+GI resources. Resource changes take effect after
+resources. Resource changes take effect after
 saving settings and restarting, including across render-target rebuilds. AO
 effect presets retain the resource choice; Automatic respects an explicit
 AO-only choice. Explicit GI presets request full resources. Matching cached
@@ -51,8 +51,8 @@ rebuilds or ordinary settings edits. Disabled cache reuse and experimental varia
 Startup preparation skips disabled reuse, validates bytecode stage/model without
 creating device shader objects, and retains the existing asynchronous persistence
 policy. A write failure still leaves the normal compile-on-miss fallback. Screen-space
-shadow coverage includes VR per-eye sample counts 1–128 and desktop counts
-8–256 in steps of eight. Custom settings outside this inventory, experimental
+shadow coverage includes VR per-eye sample counts 1–128.
+Custom settings outside this inventory, experimental
 SSGI variants, custom defines and developer shaders compile on demand.
 
 Utility point-light shadow clipping geometry shaders are derived from the
@@ -60,7 +60,7 @@ filtered engine inventory, using the same admission rules as the native
 paraboloid path. The helper inventory also covers grass batch culling and
 the fullscreen, encoding, underwater-mask and VR periphery/submit shaders
 used by upscaling. It excludes DevBench-only variants.
-Both underwater depth-of-field fog-input stages are included for SE/AE and VR.
+Both underwater depth-of-field fog-input stages are included for VR.
 
 The builder derives active features from each cache's `Info.ini`, verifies
 source/include content, and puts the additional records in the existing
@@ -74,11 +74,10 @@ Do not relabel these files or substitute the engine descriptor-key scheme.
 ### Portable collected requests
 
 The [portable request compendium](../../config/shader-cache-captures/README.md)
-retains production compiler inputs for SE/AE and VR without private capture
+retains production compiler inputs for VR without private capture
 metadata. It includes both collected depth conditions in one depth-neutral
 inventory per runtime. The first release shader-cache FOMOD covers VR with
 Reverse Z off and on, built from the same frozen source and production policy.
-The retained SE/AE inventory is available for a later release-cache build.
 
 These files supplement the normal validation YAML and helper inventory. Pass
 `--capture-manifest config/shader-cache-captures/VR.json` for a VR release build
@@ -110,7 +109,7 @@ The builder checks that combined limit, source availability, compiler flags
 and the Windows command-length limit before launching FXC. Duplicate JSON
 fields are rejected rather than silently selecting one compiler input.
 
-The builder selects SE/AE or VR records from their `VR` macro and includes
+The builder selects records with the `VR` macro and includes
 them only when Terrain Tessellation is loaded in that cache profile.
 It projects the selected depth convention by removing recorded
 `REVERSE_Z` definitions and adding the runtime value for the on condition:
@@ -125,7 +124,7 @@ stage count before compilation.
 After collection is complete, the combined installer build uses:
 
 ```powershell
-& $cachePython tools/build-shader-cache.py --runtime both --both-depth-conventions `
+& $cachePython tools/build-shader-cache.py --runtime VR --both-depth-conventions `
     --terrain-prewarm <first-export.json> --terrain-prewarm <second-export.json> --package
 ```
 
@@ -137,8 +136,8 @@ exports without invoking FXC or packaging, load them with the same parser:
 ```
 
 Hull/domain records use the existing managed packs, manifests and resume
-checkpoints. The FOMOD choices are No prebuilt shader cache, Skyrim SE/AE
-and Skyrim VR, in that order. Each runtime choice installs one managed
+checkpoints. The FOMOD offers **No prebuilt shader cache**
+and **Skyrim VR**, in that order. The latter installs one managed
 cache containing both depth conventions when built with the command above;
 there is no separate Reverse Z installer choice. No runtime prewarm JSON
 is needed to consume the compiled records. Use the normal FOMOD assembler
@@ -157,7 +156,7 @@ The builder projects both selected depth modes, reuses existing helper tasks
 and separates colliding engine descriptors into additional compile batches.
 Distinct macro identities remain records in the existing managed packs,
 allowing startup and later draw variants in one installable cache. Inputs
-are bounded and runtime-specific; SE captures are not imported into VR.
+are bounded and require VR compile inputs.
 
 ### Engine stage normalization
 
@@ -191,20 +190,18 @@ The default `shipped` release profile:
 
 -   merges `package/Shaders` and feature `Shaders` trees;
 -   excludes every `Tests` directory;
--   mirrors the AIO hidden-feature contract for SE;
 -   enables `UNIFIED_WATER` globally;
 -   defaults Reverse Z compiler inputs to off for every cache profile,
     independently of the loaded feature's metadata and shader ABI;
 -   removes captured global occurrences of file-scoped defines before enabling
     `WETTERNESS` only for `Lighting.hlsl`, `Water.hlsl` and `RunGrass.hlsl`;
--   filters obsolete defines such as `VANILLA_FRESNEL` and `HDR_OUTPUT` from
-    older captures;
--   omits the VR feature metadata from an SE cache;
+-   removes obsolete captured `VANILLA_FRESNEL`, `HDR_OUTPUT` and
+    `WETNESS_EFFECTS` defines;
 -   compiles release bytecode using the runtime's family policy, without
     developer/debug defines.
 
 Engine shaders use FXC `/Ges` and `/Vd` under the default production
-configuration in SE/AE and VR. Lighting pixel shaders use `/Od`; other engine
+configuration in VR. Lighting pixel shaders use `/Od`; other engine
 stages use `/O3`. The driver still optimizes the resulting bytecode.
 Standalone helpers retain their own runtime flags. Developer/RenderDoc,
 partial-precision and avoid-flow-control overrides retain their existing
@@ -231,14 +228,9 @@ with an empty macro value in packaged compiler tasks. The validation YAML
 must list it in both compiler-consumed stage lists. Profiles that disable
 Skin remove it; other shader families do not receive it.
 
-`SE` names the shared desktop shader cache for both Special Edition and
-Anniversary Edition. AE uses the SE permutation inventory and cache slot; VR
-uses its own inventory and `VR` compile state. Shared HLSL/include changes
-require rebuilding both caches; desktop-only shader changes require rebuilding
-the SE/AE cache. The compatibility and recovery rules below apply to all three
-game runtimes.
+Skyrim VR uses the VR inventory and `VR` compile state. Rebuild the cache after changing any shader source or shared include.
 
-Every shipped SE/AE and VR build compiles one input per selected depth
+Every shipped VR build compiles one input per selected depth
 convention into a managed `ShaderCache`. Built-in Water Horizon support is
 part of the core shader sources and requires no compatibility variant.
 
@@ -284,15 +276,15 @@ all source requests through equivalent keys and defines; it is not a new
 runtime capture. Regenerating from a fresh capture replaces this metadata.
 Lighting pixel inventories omit the specular, soft, rim and back lighting bits
 outside LOD techniques, matching `State::ModifyShaderLookup`; these flags
-remain available to shaders through the per-draw descriptor. Rebuild both
-runtime caches when changing this mapping.
+remain available to shaders through the per-draw descriptor. Rebuild the
+VR cache when changing this mapping.
 The builder also pairs every captured deferred pixel permutation with its
 Neural Rendering category-output variant for Lighting, Grass, DistantTree,
 Sky and Effect. It reads the reserved descriptor bits from
 `ShaderCache::GetCharacterCategoryFlag` and scopes `CHARACTER_CATEGORY` to
 those additional pixel entries. Both layouts remain available when Neural
-Rendering is disabled or enabled. The overlay applies to SE/AE and VR,
-preserves captured-count metadata, and rejects conflicting descriptor or
+Rendering is disabled or enabled. The overlay
+preserves captured-count metadata and rejects conflicting descriptor or
 macro inputs. Rebuild the cache after changing the supported category layout;
 a new trace is unnecessary when its base permutations are already captured.
 
@@ -301,7 +293,7 @@ When Detail Maps is loaded, eligible Lighting pixels also receive matching
 techniques from `DetailMapsPolicy.h`, including its forward-enabled startup
 prewarm path, and rejects unsupported policy changes. These entries combine
 with forward/deferred rendering and category layouts. The shared inventory
-also includes unskinned eye, hair and decal pixel variants for both SE/AE and VR.
+also includes unskinned eye, hair and decal pixel variants for VR.
 Captured provenance and vertex entries remain unchanged.
 When startup precompilation is enabled, it applies the Detail Maps eligibility policy
 to generated True PBR permutations when the feature and content directories
@@ -312,18 +304,13 @@ Both bundled profiles apply `PBR_GRASS=1` and the empty
 `GRASS_OPTIMIZATIONS` macro to RunGrass vertex and pixel stages only. Macro
 values must match the native factory: empty `PBR_GRASS` is a different cache
 identity from `PBR_GRASS=1`, even when both enable the same conditional code.
-The SE release build then adds the small, reviewed
-`CROSS_MODLIST_SHADER_VARIANTS` overlay. It contains RunGrass permutations
-observed on SE which a single clean modlist may not exercise; the overlay
-itself is not applied to VR or named profiles.
 The VR inventory separately includes observed grass, utility, lighting and
 volumetric-compute requests that were absent from the earlier capture.
 
-The compiler-identity tests also compare generated SE macro tasks with
-preserved runtime requests and verify that Lighting and Water both track
-changes to the Wetterness rain shader on SE and VR. Pack integrity and
-matching top-level metadata alone do not prove that the runtime can reuse
-individual records.
+The compiler-identity tests compare generated VR macro tasks with
+preserved runtime requests and verify that both Lighting and Water track
+changes to the Wetterness rain shader. Pack integrity and matching top-level metadata
+alone do not prove that the runtime can reuse individual records.
 Trace/debug logging selects
 the separate developer cache, so release-cache reuse must be tested at Info
 level or above.
@@ -372,7 +359,6 @@ the supplied cache.
 | Local build, staging, validation, and packaging | `tools/build-shader-cache.py`                       |
 | Named cache profiles                            | `CACHE_PROFILES` in `tools/build-shader-cache.py`   |
 | Python dependencies and pinned hlslkit revision | `tools/shader-cache-requirements.txt`               |
-| SE permutation inventory                        | `.github/configs/shader-validation.yaml`            |
 | VR permutation inventory                        | `.github/configs/shader-validation-vr.yaml`         |
 | Runtime content digest                          | `src/Utils/ContentHash.h` and `src/ShaderCache.cpp` |
 | Runtime macro serialization                     | `src/Utils/ShaderDefines.h`                         |
@@ -433,7 +419,7 @@ and compiler threads.
 Schema 1, missing, damaged, and unverified loose manifests require source
 compilation; timestamps cannot establish macro compatibility. Managed packs
 retain their storage format and older records, but records with the previous
-content fingerprint miss and recompile on demand. Rebuild distributed SE/AE
+content fingerprint miss and recompile on demand. Rebuild distributed
 and VR caches with the matching builder to avoid that first-use compilation.
 With `Skip Unchanged Shaders` disabled, disk reads are skipped while successful
 compiles still update the cache. In-memory reuse remains available.
@@ -537,7 +523,7 @@ if ($auditExit -ne 0) {
 Review suggested bumps before using `--apply-bumps`; that option edits feature
 INI files. After any bump, inspect the diff and rerun the audit.
 
-## Build both release caches
+## Build the VR release cache
 
 Choose a release label for archive filenames. This is separate from the plugin
 versions written to `Info.ini`.
@@ -546,7 +532,7 @@ versions written to `Info.ini`.
 $releaseLabel = "v1.7.0"
 
 & $cachePython tools/build-shader-cache.py `
-    --runtime both `
+    --runtime VR --both-depth-conventions `
     --package `
     --package-label $releaseLabel
 
@@ -559,7 +545,7 @@ This compiles HLSL but does not build the C++ plugin. The builder:
 
 1. assembles the release shader tree in an isolated temporary directory;
 2. applies the selected cache profile (`shipped` by default);
-3. compiles one input for each selected runtime and profile with pinned
+3. compiles a VR input for the selected profile with pinned
    hlslkit; repeats the input for both
    depth settings when `--both-depth-conventions` is selected;
 4. remaps runtime ImageSpace directories;
@@ -577,8 +563,8 @@ This compiles HLSL but does not build the C++ plugin. The builder:
 
 An existing runtime output is replaced only when it has the expected,
 non-link cache layout and a readable `[Cache] PluginVersion` ownership field.
-The tool refuses to replace arbitrary directories. When both runtimes are
-requested, it validates every runtime and archive destination before replacing
+The tool refuses to replace arbitrary directories. It validates the cache
+and archive destinations before replacing
 any of them. It also preserves the old runtime directory if publishing its
 replacement fails. If both publication and restoration fail, the validated
 candidate remains in `.<runtime>.publishing` and the old cache remains in
@@ -594,14 +580,6 @@ Expected output:
 
 ```text
 dist/shader-cache/
-|-- SE/
-|   |-- ShaderCache/
-|   |   |-- Info.ini
-|   |   |-- PackManifest.json
-|   |   |-- Optimized.A.csxpack
-|   |   |-- Optimized.B.csxpack
-|   |   |-- Developer.A.csxpack
-|   |   `-- Developer.B.csxpack
 |-- VR/
 |   |-- ShaderCache/
 |   |   |-- Info.ini
@@ -610,7 +588,6 @@ dist/shader-cache/
 |   |   |-- Optimized.B.csxpack
 |   |   |-- Developer.A.csxpack
 |   |   `-- Developer.B.csxpack
-|-- ShaderCache-SE-v1.7.0.7z
 `-- ShaderCache-VR-v1.7.0.7z
 ```
 
@@ -633,7 +610,7 @@ zero before exiting. Preserve the completed `CSX.log`, then run:
     -Force
 ```
 
-Use `shader-validation.yaml` for an SE capture. Always use the wrapper rather
+Always use the wrapper rather
 than calling `hlslkit-generate` directly. It normalizes current and legacy
 logger prefixes in a temporary copy and requires a zero-remaining queue
 record after the last compilation. Missing queue evidence, an active queue
@@ -659,25 +636,6 @@ their separate startup paths. Existing warnings from Effect, Light Limit
 Fix, terrain shadows and skylighting remain; none are grass/Hi-Z compile
 failures. Hook installation and compilation do not establish visual quality,
 batching performance or live LOD coverage.
-
-The captured SE inventory describes one clean runtime profile. Release builds
-supplement it with the known SE-only permutations in
-`CROSS_MODLIST_SHADER_VARIANTS`, currently RunGrass Pixel descriptors `1` and
-`10006` and Vertex descriptors `5` and `7`. Keep this overlay separately
-reviewed so regenerating a capture cannot make the release cache specific to
-one modlist or import VR-only descriptors.
-
-### Build one runtime
-
-```powershell
-& $cachePython tools/build-shader-cache.py `
-    --runtime SE `
-    --package `
-    --package-label "v1.7.0"
-```
-
-Use `VR` instead of `SE` for a VR-only cache. Do not distribute an SE cache as
-VR or combine the two archives.
 
 ### Build the Patka tester profile
 
@@ -725,7 +683,7 @@ any cache-contract field, update the named profile and rebuild it; never edit
 
 ```powershell
 & $cachePython tools/build-shader-cache.py `
-    --runtime both `
+    --runtime VR `
     --package `
     --package-label "v1.7.0" `
     --fxc "<Windows-SDK>/bin/<sdk-version>\x64\fxc.exe" `
@@ -736,38 +694,18 @@ any cache-contract field, update the named profile and rebuild it; never edit
 
 ### Override plugin versions
 
-Normally, do not override these values. Official releases ship one
-multi-runtime core from the `ALL`/`ALL-VS2022` preset, so the builder derives
-both cache version labels from that same preset. A cache's SE/VR permutation
-inventory remains runtime-specific, while its `Info.ini` plugin version
-identifies the compatible core. Use an override only when deliberately pairing
-a cache with an independently built runtime-specific core. In particular, an
-SE/AE cache can legitimately carry the shared core's `-VR` version label.
-`PackManifest.json.runtime` identifies its cache slot; the display-version
-suffix does not.
-
-For one runtime:
+The builder derives the numeric plugin version from the `VR` preset and
+`version/local-build.json`. Override this value only for a separately built core.
 
 ```powershell
 & $cachePython tools/build-shader-cache.py `
-    --runtime SE `
-    --plugin-version "CSX 3.15.0-SE" `
+    --runtime VR --both-depth-conventions `
+    --plugin-version "CSX 3.22.0-VR" `
     --package `
     --package-label "v1.7.0"
 ```
 
-For both runtimes:
-
-```powershell
-& $cachePython tools/build-shader-cache.py `
-    --runtime both `
-    --plugin-version-se "CSX 3.15.0-SE" `
-    --plugin-version-vr "CSX 3.22.0-VR" `
-    --package `
-    --package-label "v1.7.0"
-```
-
-`--plugin-version` cannot be used with `--runtime both`. Use the DLL's
+Use the DLL's
 `Plugin::VERSION_LABEL` for `Info.ini` and the release tag for `--package-label`.
 The runtime checks packed records against the shader ABI, source, compile
 state, and applicable external compatibility requirements. Changing only
@@ -833,7 +771,6 @@ synthetic structural fixtures and do not compile or execute shaders.
 Optional operator checks:
 
 ```powershell
-cmake -E tar tf "dist/shader-cache/ShaderCache-SE-v1.7.0.7z"
 cmake -E tar tf "dist/shader-cache/ShaderCache-VR-v1.7.0.7z"
 
 Get-FileHash "dist/shader-cache/ShaderCache-*-v1.7.0.7z" -Algorithm SHA256
@@ -842,48 +779,46 @@ Get-FileHash "dist/shader-cache/ShaderCache-*-v1.7.0.7z" -Algorithm SHA256
 Inspect the pack metadata and confirm the optimized/developer record counts:
 
 ```powershell
-foreach ($runtime in @("SE", "VR")) {
-    $cacheRoot = Join-Path "dist/shader-cache" "$runtime\ShaderCache"
-    Get-Content (Join-Path $cacheRoot "Info.ini")
+$runtime = "VR"
+$cacheRoot = Join-Path "dist/shader-cache" "$runtime\ShaderCache"
+Get-Content (Join-Path $cacheRoot "Info.ini")
 
-    $manifest = Get-Content (Join-Path $cacheRoot "PackManifest.json") -Raw |
-        ConvertFrom-Json
-    $packs = Get-ChildItem $cacheRoot -File -Filter "*.csxpack"
-    if ($manifest.schemaVersion -ne 2 -or $packs.Count -ne 4 -or
-        $manifest.optimizedRecordCount -le 0) {
-        throw "$runtime manifest validation failed."
-    }
+$manifest = Get-Content (Join-Path $cacheRoot "PackManifest.json") -Raw |
+    ConvertFrom-Json
+$packs = Get-ChildItem $cacheRoot -File -Filter "*.csxpack"
+if ($manifest.schemaVersion -ne 2 -or $packs.Count -ne 4 -or
+    $manifest.optimizedRecordCount -le 0) {
+    throw "$runtime manifest validation failed."
 }
 ```
 
-Do not “repair” a failed artifact by deleting manifest entries, copying blobs
-between runtimes, renaming descriptors, or changing timestamps. Fix the source
+Do not “repair” a failed artifact by deleting manifest entries, copying
+blobs, renaming descriptors, or changing timestamps. Fix the source
 contract and rerun the supported builder.
 
 ## Install and ship
 
-The standalone SE and VR archives are validated internal workflow artifacts,
+The standalone VR archive is a validated internal workflow artifact,
 available to maintainers for manual installation. Public CSX releases attach
 only the complete AIO. Each internal cache archive contains a managed `ShaderCache`
 directory. Its optimized pack contains the selected depth conventions;
 runtime compile identity selects the exact record.
 
-For manual installation, copy the matching runtime's `ShaderCache` directory
-to `<Skyrim>\Data\ShaderCache`. Never merge the SE/AE and VR caches.
+For manual installation, copy the archive's `ShaderCache` directory
+to `<Skyrim VR>\Data\ShaderCache`.
 
-The normal release path bundles the AIO and both runtime caches into one FOMOD.
-Its only selection page offers **Skyrim VR**, **Skyrim SE/AE**, or
+The normal release path bundles the AIO and VR cache into one FOMOD.
+Its only selection page offers **Skyrim VR** or
 **No prebuilt shader cache**. It performs no automatic game, DLL, marker,
-settings, load-order, or mod-manager detection. The selected runtime maps
-exactly one staged source to `Data/ShaderCache`:
+settings, load-order, or mod-manager detection. Selecting the cache installs
+this staged source to `Data/ShaderCache`:
 
 ```text
 ShaderCache-VR/ShaderCache
-ShaderCache-SE-AE/ShaderCache
 ```
 
-Assembly requires each cache pack to identify the runtime slot it is assigned
-to and to declare the same shader-cache ABI as the core AIO's
+Assembly requires a VR-only core build. The cache pack must identify Skyrim VR
+and declare the same shader-cache ABI as the core AIO's
 `SKSE/Plugins/CSX.BuildManifest.json`. A disagreement fails the release before
 the FOMOD archive can replace the plain AIO.
 
@@ -901,9 +836,8 @@ Ship the caches, DLL, shaders, compatibility manifest, and feature metadata from
 the same ref. Do not package a cache from one commit with the AIO from another.
 
 For a smoke test, use a clean mod-manager profile, move any existing
-`ShaderCache` aside so it can be restored, and test the VR, SE/AE, and
-no-cache installer paths. Cover SE and AE separately even though they share the
-desktop cache. For each runtime, test with the companion DLL absent, present
+`ShaderCache` aside so it can be restored. Test both cache and
+no-cache installation. Test with the companion DLL absent, present
 with the CSX feature enabled, and present with the CSX feature disabled; inspect
 `CSX.log` for pack validation,
 compatibility selection, fallback compilation, and unexpected invalidation.
@@ -915,51 +849,31 @@ matching CSX build. This mode does not compile or include an AIO or DLL:
 
 ```powershell
 & $cachePython tools/build-fomod-package.py `
-    --cache-only --vr-cache dist/shader-cache/VR --no-include-se-ae `
+    --cache-only --vr-cache dist/shader-cache/VR `
     --output dist/fomod-vr-cache --version "VR-cache-test"
 ```
 
 The assembler checks the cache against the checkout's shader ABI, includes
 unchanged project and bundled shader notices, and rejects unexpected payloads.
-A single-runtime package installs that cache directly; a two-runtime package
-asks which runtime to install. Reverse Z selection remains automatic when the
+The package installs the VR cache directly. Reverse Z selection remains automatic when the
 compiled cache contains both depth conventions. Supply a fresh output directory.
 `--core` and `--no-shader-cache` cannot be combined with `--cache-only`.
 
 ### Generate a VR-only development FOMOD
 
-The assembler includes SE/AE by default. For a VR development or test package,
-pass `--no-include-se-ae` and omit `--se-cache`:
+Stage a VR development package with the following command.
 
 ```powershell
 & $cachePython tools/build-fomod-package.py `
-    --core build/ALL/aio `
+    --core build/VR/aio `
     --vr-cache dist/shader-cache/VR `
-    --no-include-se-ae `
     --output dist/fomod-vr-test `
     --version "VR-test"
 ```
 
 Use an existing matching AIO Core and managed VR cache, and choose a new output
 directory. The command stages `Core`, `ShaderCache-VR`, and `fomod`; the
-installer offers **Skyrim VR** and **No prebuilt shader cache**. It does not
-build or require an SE/AE cache and does not change the universal Core DLL.
-
-To generate that cache alone, use `tools/build-shader-cache.py --runtime VR`.
-For the normal two-runtime FOMOD, omit the exclusion flag (or pass
-`--include-se-ae`) and supply both `--se-cache` and `--vr-cache`.
-`--no-include-se-ae` together with `--se-cache` is an argument error.
-
-For an SE/AE-only cache installer, pass `--no-include-vr`, omit
-`--vr-cache`, and supply `--se-cache`. This stages `Core`,
-`ShaderCache-SE-AE`, and `fomod`. At least one runtime must be included;
-supplying a cache for an excluded runtime is an argument error.
-
-In a manual **Release: Build Artifacts** workflow run, clear `include-se-ae`
-to build and package only the VR cache. This skips the SE/AE compilation job,
-archive download, and FOMOD payload. The workflow's existing tag and release
-publication rules still apply. Automatic tag/release runs always include
-both runtimes; manual runs include both by default.
+installer offers **Skyrim VR** and **No prebuilt shader cache**.
 
 ## CI and release workflow
 
@@ -967,8 +881,8 @@ both runtimes; manual runs include both by default.
 
 Dispatch `Release: Semantic Version` on `main-VR` with `release_type=stable`
 and `expected_version` set to the next patch or the first release of the
-next minor line, for example `3.22.0` after `csx3.21.3`. The pipeline checks
-the requested version against the universal core's major/minor line and
+next minor line, for example `3.22.0` after `csx3.21.2`. The pipeline checks
+the requested version against the VR core's major/minor line and
 the latest reachable stable CSX baseline. It requires a clean checkout,
 the exact current remote head, and an unused release tag. It never rewrites
 tags or force-pushes a branch. The dev/hotfix release path remains separate.
@@ -983,14 +897,14 @@ on that existing tag; do not allocate or replace the tag again.
 
 The shared build passes the validated tag version as `CSX_RELEASE_VERSION`.
 For `csx3.22.0`, the project version is `3.22.0`, the Windows file version
-is `3.22.0.0`, and the AIO is `CSX_AIO-3.22.0-VR.7z`. The universal core
-and both shader caches use `CSX 3.22.0-VR` as the plugin version.
+is `3.22.0.0`, and the AIO is `CSX_AIO-3.22.0-VR.7z`. The VR core
+and the VR shader cache use `CSX 3.22.0-VR` as the plugin version.
 The compatibility line is `3.22-VR`. A release version cannot be combined
 with a test-build identity.
 
 Production explicitly disables DevBench and Tracy. The release build runs
-controller tests, shader validation and shader tests, builds both runtime
-caches for the selected depth conventions, validates the FOMOD and
+controller tests, shader validation and shader tests, builds the VR
+cache for the selected depth conventions, validates the FOMOD and
 attaches the archives to the draft. Publishing the draft remains a separate
 release action. Local allocation/version validation is
 `python tests/csx_release_test.py`; packaging coverage remains in
@@ -1000,7 +914,6 @@ release action. Local allocation/version validation is
 and pinned requirements from the selected target ref, and creates fixed GitHub
 artifact names:
 
--   `ShaderCache-SE`
 -   `ShaderCache-VR`
 
 The files inside those artifacts retain the ref/tag label in their filenames.
@@ -1010,8 +923,7 @@ Run it manually in GitHub Actions, or with GitHub CLI:
 ```powershell
 gh workflow run shader-cache.yaml `
     --ref <branch-containing-the-workflow> `
-    -f target_ref=<commit-or-tag> `
-    -f runtime=both
+    -f target_ref=<commit-or-tag>
 
 $runId = gh run list `
     --workflow shader-cache.yaml `
@@ -1019,14 +931,13 @@ $runId = gh run list `
     --json databaseId `
     --jq ".[0].databaseId"
 gh run watch $runId
-gh run download $runId -n ShaderCache-SE -D dist/downloaded-cache
 gh run download $runId -n ShaderCache-VR -D dist/downloaded-cache
 ```
 
 For normal releases, `.github/workflows/release-build.yaml` calls the reusable
-cache workflow for both runtimes. The release job is gated on cache success,
-downloads both artifacts into `dist`, and extracts them beside the plain AIO.
-`tools/build-fomod-package.py` validates and stages both managed runtime caches,
+cache workflow. The release job is gated on cache success,
+downloads the VR artifact into `dist`, and extracts it beside the plain AIO.
+`tools/build-fomod-package.py` validates and stages the managed VR cache,
 writes the one-page manual FOMOD, and replaces the plain AIO archive only after
 the replacement is nonempty and contains every required payload. Artifact
 attestation and draft-release publication happen after that replacement. The
@@ -1043,16 +954,15 @@ Core/
 fomod/ModuleConfig.xml
 fomod/info.xml
 ShaderCache-VR/ShaderCache/
-ShaderCache-SE-AE/ShaderCache/
 ```
 
 ## When a cache rebuild is required
 
 | Change                                                                                       | Required action                                                                                   |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Shipped `.hlsl` or `.hlsli` content                                                          | Audit/bump the owning feature version as required; rebuild affected SE and VR caches              |
+| Shipped `.hlsl` or `.hlsli` content                                                          | Audit/bump the owning feature version as required; rebuild the affected VR cache                  |
 | Feature `[Info] Version` or shipped enabled profile                                          | Rebuild and verify generated `Info.ini`                                                           |
-| SE/VR validation YAML or permutation inventory                                               | Rebuild that runtime; rebuild both if shared assumptions changed                                  |
+| VR validation YAML or permutation inventory                                                  | Rebuild the VR cache                                                                              |
 | Selected profile constants, excluded packages, or ImageSpace mapping in the builder          | Rebuild every affected profile/runtime                                                            |
 | Plugin version label                                                                         | [Update the version inputs](#updating-the-plugin-version) and verify release cache metadata       |
 | Compiler flags, macro ordering, cache filename/key, descriptor mapping, or source resolution | Coordinate runtime and builder changes, then rebuild                                              |
@@ -1066,17 +976,16 @@ ShaderCache-SE-AE/ShaderCache/
 2. Run `tools/feature_version_audit.py`.
 3. Review and make any required version change in the canonical
    `features/<Feature>/Shaders/Features/<ShortName>.ini`.
-4. Ensure the SE and VR validation YAMLs still enumerate every intended
+4. Ensure the VR validation YAML still enumerates every intended
    permutation.
 5. If a cache profile changed, update its profile constants in
    `tools/build-shader-cache.py`.
-6. Build and validate both runtime caches.
+6. Build and validate the VR runtime cache.
 7. Smoke-test the exact packaged source, plugin, and cache together.
 
 When adding a feature, explicitly decide:
 
 -   whether it is included in the shipped cache profile;
--   whether it applies to SE, VR, or both;
 -   which global/file-specific defines it needs;
 -   which canonical feature INI supplies its version;
 -   which validation-config entries enumerate its permutations;
@@ -1095,7 +1004,7 @@ check to a warning.
    matches the release DLL's build manifest.
 3. Generate release caches from the release sources. Use the release tag
    only as `--package-label`.
-4. Verify `PluginVersion` in both generated `Info.ini` files against the
+4. Verify `PluginVersion` in the generated `Info.ini` file against the
    DLL's plugin version before publishing.
 
 ## Updating hlslkit or the manifest contract
@@ -1119,7 +1028,7 @@ Before changing the pin:
    `src/Utils/ShaderCacheManifest.h`. Update the expected hlslkit source
    schema only when the pinned source-closure contract changes.
 5. Update this runbook if prerequisites or commands changed.
-6. Perform static checks, then an authorized SE+VR build and runtime smoke
+6. Perform static checks, then an authorized VR build and runtime smoke
    test.
 
 For a focused compile-input regression check, build the
@@ -1127,13 +1036,13 @@ For a focused compile-input regression check, build the
 that has `tools/shader-cache-requirements.txt` installed:
 
 ```powershell
-python -B tests/shader_compile_identity_test.py build/ALL/Release/shader_compile_identity_test.exe
+python -B tests/shader_compile_identity_test.py build/VR/Release/shader_compile_identity_test.exe
 python -B tests/shader_cache_packaging_test.py
 python -B tests/shader_cache_depth_variants_test.py
-python -B tests/shader_cache_pack_builder_test.py build/ALL/Release/shader_cache_pack_test.exe
+python -B tests/shader_cache_pack_builder_test.py build/VR/Release/shader_cache_pack_test.exe
 ```
 
-The first command checks macro-only invalidation, the shipped SE/VR inventories,
+The first command checks macro-only invalidation, the shipped VR inventory,
 ImageSpace remapping, stage/value distinctions, legacy-manifest rejection,
 C++/Python digest parity, ambiguous-value separation, large macro lists,
 atomic manifest failure behavior, complete task coverage, and identical DXBC
@@ -1215,8 +1124,8 @@ DevBench's `communityshaders.shader_api` snapshot exposes the same boot
 diagnosis in `diskCache.installation` without initiating pack admission:
 `issue` is `not_checked` until admission finishes, then remains `none`,
 `wrong_runtime`, or `invalid_pack` for the process lifetime.
-`cachedRuntime` is `SE` or `VR` for a known runtime mismatch
-and otherwise null; `requiredRuntime` is `SE` (including AE) or `VR`; and
+`requiredRuntime` is `VR`. The reported cache metadata describes
+the installation selected at startup. The flag
 `repairRequired` identifies installations that cannot be rebuilt in place.
 The installation object is null when the shader cache service is unavailable.
 Rebuild preflight and execution reject these installations with

@@ -45,59 +45,59 @@ class BuildProvenanceTests(unittest.TestCase):
                 '$version | Select-Object FileVersion, ProductVersion | ConvertTo-Json -Compress\n',
                 encoding="utf-8",
             )
-            for runtime in ("SE", "VR"):
-                for dirty, append_commit in itertools.product((False, True), repeat=2):
-                    with self.subTest(runtime=runtime, dirty=dirty, append_commit=append_commit):
-                        commit = ("b" if dirty else "a") * 40
-                        build_id = PROVENANCE.sha256_bytes(f"{runtime}:{dirty}".encode())
-                        manifest = {
-                            "buildId": build_id,
-                            "identity": {
-                                "source": {"commit": commit, "dirty": dirty},
-                                "shaderCache": {"abiId": "c" * 64},
-                                "build": {"configuration": "Release", "options": {
-                                    "CSX_APPEND_COMMIT": "1" if append_commit else "0",
-                                }},
-                            },
-                            "sourceDisplay": {"describe": f"test-{commit}"},
-                        }
-                        PROVENANCE.write_if_changed(
-                            root / "BuildProvenance.generated.h", PROVENANCE.render_header(manifest)
-                        )
-                        resource = template
-                        for key, value in {
-                            "PROJECT_VERSION_MAJOR": "3", "PROJECT_VERSION_MINOR": "21",
-                            "PROJECT_VERSION_PATCH": "0", "PROJECT_VERSION": "3.21.0",
-                            "PROJECT_NAME": "CommunityShaders", "PROJECT_DESCRIPTION": "CSX",
-                            "CSX_BUILD_LABEL": f"CSX 3.21.0-{runtime}",
-                        }.items():
-                            resource = resource.replace(f"@{key}@", value)
-                        self.assertNotIn("@", resource)
-                        (root / "version.rc").write_text(resource, encoding="utf-8")
-                        run_tool("rc.exe", "/nologo", "/i", str(root), "/fo", str(root / "version.res"), str(root / "version.rc"))
-                        artifact = root / "version.dll"
-                        run_tool("link.exe", "/nologo", "/dll", "/noentry", "/machine:x64", f"/out:{artifact}", str(root / "version.res"))
+            runtime = "VR"
+            for dirty, append_commit in itertools.product((False, True), repeat=2):
+                with self.subTest(runtime=runtime, dirty=dirty, append_commit=append_commit):
+                    commit = ("b" if dirty else "a") * 40
+                    build_id = PROVENANCE.sha256_bytes(f"{runtime}:{dirty}".encode())
+                    manifest = {
+                        "buildId": build_id,
+                        "identity": {
+                            "source": {"commit": commit, "dirty": dirty},
+                            "shaderCache": {"abiId": "c" * 64},
+                            "build": {"configuration": "Release", "options": {
+                                "CSX_APPEND_COMMIT": "1" if append_commit else "0",
+                            }},
+                        },
+                        "sourceDisplay": {"describe": f"test-{commit}"},
+                    }
+                    PROVENANCE.write_if_changed(
+                        root / "BuildProvenance.generated.h", PROVENANCE.render_header(manifest)
+                    )
+                    resource = template
+                    for key, value in {
+                        "PROJECT_VERSION_MAJOR": "3", "PROJECT_VERSION_MINOR": "21",
+                        "PROJECT_VERSION_PATCH": "0", "PROJECT_VERSION": "3.21.0",
+                        "PROJECT_NAME": "CommunityShaders", "PROJECT_DESCRIPTION": "CSX",
+                        "CSX_BUILD_LABEL": f"CSX 3.21.0-{runtime}",
+                    }.items():
+                        resource = resource.replace(f"@{key}@", value)
+                    self.assertNotIn("@", resource)
+                    (root / "version.rc").write_text(resource, encoding="utf-8")
+                    run_tool("rc.exe", "/nologo", "/i", str(root), "/fo", str(root / "version.res"), str(root / "version.rc"))
+                    artifact = root / "version.dll"
+                    run_tool("link.exe", "/nologo", "/dll", "/noentry", "/machine:x64", f"/out:{artifact}", str(root / "version.res"))
 
-                        metadata = json.loads(run_tool("pwsh", "-NoProfile", "-File", str(readback), str(artifact)))
-                        self.assertEqual(PROVENANCE.windows_file_version(artifact), "3.21.0.0")
-                        suffix = f" ({commit[:11]}{'-dirty' if dirty else ''})" if append_commit else ""
-                        self.assertEqual(metadata["ProductVersion"], f"CSX 3.21.0-{runtime}{suffix}")
-                        self.assertEqual(
-                            metadata["FileVersion"],
-                            f"3.21.0.0 [CSX commit={commit}; Build ID={build_id}; "
-                            f"source={'dirty' if dirty else 'clean'}]",
-                        )
-                        source = root / "header.cpp"
-                        source.write_text(
-                            '#include "BuildProvenance.generated.h"\n'
-                            'using namespace std::literals;\n'
-                            f'static_assert("CSX" CSX_BUILD_COMMIT_SUFFIX ""sv == "CSX{suffix}");\n'
-                            f'static_assert(CSX::EmbeddedBuildProvenance::BUILD_ID == "{build_id}");\n'
-                            f'static_assert(CSX::EmbeddedBuildProvenance::SOURCE_COMMIT == "{commit}");\n'
-                            f'static_assert(CSX::EmbeddedBuildProvenance::SOURCE_DIRTY == {str(dirty).lower()});\n',
-                            encoding="utf-8",
-                        )
-                        run_tool("cl.exe", "/nologo", "/std:c++20", "/WX", "/c", f"/Fo{root / 'header.obj'}", str(source))
+                    metadata = json.loads(run_tool("pwsh", "-NoProfile", "-File", str(readback), str(artifact)))
+                    self.assertEqual(PROVENANCE.windows_file_version(artifact), "3.21.0.0")
+                    suffix = f" ({commit[:11]}{'-dirty' if dirty else ''})" if append_commit else ""
+                    self.assertEqual(metadata["ProductVersion"], f"CSX 3.21.0-{runtime}{suffix}")
+                    self.assertEqual(
+                        metadata["FileVersion"],
+                        f"3.21.0.0 [CSX commit={commit}; Build ID={build_id}; "
+                        f"source={'dirty' if dirty else 'clean'}]",
+                    )
+                    source = root / "header.cpp"
+                    source.write_text(
+                        '#include "BuildProvenance.generated.h"\n'
+                        'using namespace std::literals;\n'
+                        f'static_assert("CSX" CSX_BUILD_COMMIT_SUFFIX ""sv == "CSX{suffix}");\n'
+                        f'static_assert(CSX::EmbeddedBuildProvenance::BUILD_ID == "{build_id}");\n'
+                        f'static_assert(CSX::EmbeddedBuildProvenance::SOURCE_COMMIT == "{commit}");\n'
+                        f'static_assert(CSX::EmbeddedBuildProvenance::SOURCE_DIRTY == {str(dirty).lower()});\n',
+                        encoding="utf-8",
+                    )
+                    run_tool("cl.exe", "/nologo", "/std:c++20", "/WX", "/c", f"/Fo{root / 'header.obj'}", str(source))
 
     @unittest.skipUnless(os.name == "nt", "Windows executable version metadata")
     def test_executable_version_is_read_from_file(self) -> None:

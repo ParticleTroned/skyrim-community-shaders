@@ -9,9 +9,8 @@
 #include "Features/Upscaling/Detail/Texture.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/Upscaling/Detail/VRMenu.h"
-#include "Features/Upscaling/Detail/VRMenuTrace.h"
 #include "Features/Upscaling/Detail/VRMenuComposition.h"
-#include "Features/Upscaling/VRMenuNames.h"
+#include "Features/Upscaling/Detail/VRMenuTrace.h"
 #include "Features/Upscaling/Detail/VRPolicy.h"
 #include "Features/Upscaling/Detail/VRRelatch.h"
 #include "Features/Upscaling/Detail/VRStabilizer.h"
@@ -21,6 +20,7 @@
 #include "Features/Upscaling/FSRHostLifecyclePolicy.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Features/Upscaling/NeuralRendering/FramebufferTransaction.h"
+#include "Features/Upscaling/VRMenuNames.h"
 #include "Features/Upscaling/VRMenuPointerShader.h"
 #include "Features/Upscaling/VRRenderScaleModePolicy.h"
 #include "Features/VR.h"
@@ -442,11 +442,6 @@ namespace UpscalingDetail
 		return a_predicate(texture);
 	}
 
-	bool IsCurrentRenderTargetVRNativeLayoutSubmitProtectedTexture()
-	{
-		return IsCurrentRenderTargetTextureMatch(IsVRNativeLayoutSubmitProtectedRenderTargetTexture);
-	}
-
 	bool IsCurrentRenderTargetVRObservedMenuPresentationSeedTexture()
 	{
 		return IsCurrentRenderTargetTextureMatch(IsVRObservedMenuPresentationSeedRenderTargetTexture);
@@ -535,14 +530,11 @@ namespace UpscalingDetail
 		return true;
 	}
 
-
 	bool AreVRMenuBridgeScopesClosed() noexcept
 	{
 		return g_vrMenuSemanticEpochDepth == 0 &&
 		       AreVRMenuBridgeDrawScopesClosed();
 	}
-
-
 
 	bool IsLoadingMenuContextActive()
 	{
@@ -586,7 +578,7 @@ namespace UpscalingDetail
 		// A delivered VR close overrides the previous frame's cached open state.
 		auto* state = globals::state;
 		return eventState == VRMapMenuEventState::Open ||
-		       ((eventState != VRMapMenuEventState::Closed || !globals::game::isVR) &&
+		       ((eventState != VRMapMenuEventState::Closed) &&
 				   state && state->isMapMenuOpen);
 	}
 
@@ -653,9 +645,6 @@ namespace UpscalingDetail
 
 	bool IsVRRenderScaleTransitionSafetyRelevant(const Upscaling& a_upscaling, Upscaling::UpscaleMethod a_upscaleMethod)
 	{
-		if (!globals::game::isVR)
-			return false;
-
 		const bool renderScaleLatched = a_upscaling.IsVRRenderScaleModeLatched();
 		const bool requestedMethodEligible = IsRenderScaleMethodEligible(a_upscaleMethod);
 		const bool runtimeMethodEligible =
@@ -911,7 +900,7 @@ namespace UpscalingDetail
 
 	bool IsVRRenderScaleRelatchSubmitProtectionTailActive(const Upscaling& a_upscaling, const State* a_state)
 	{
-		if (!globals::game::isVR || !a_state)
+		if (!a_state)
 			return false;
 
 		if (!IsLoadingTransitionTailActive(a_state))
@@ -926,7 +915,7 @@ namespace UpscalingDetail
 
 	bool IsVRLoadingSubmitProtectionContextActive(const Upscaling& a_upscaling, const State* a_state)
 	{
-		if (!globals::game::isVR || !a_state)
+		if (!a_state)
 			return false;
 
 		// Loading presentation owns only the real LoadingMenu/tail interval. A
@@ -963,7 +952,7 @@ namespace UpscalingDetail
 
 	bool IsVRRenderScaleRelatchSensitiveContextActive(const State* a_state)
 	{
-		if (!globals::game::isVR || !a_state)
+		if (!a_state)
 			return false;
 
 		auto* ui = globals::game::ui;
@@ -1049,7 +1038,7 @@ namespace UpscalingDetail
 			.completedWorldFrameAfterDestinationObservation =
 				destination.completedAfterObservation,
 			.identityFallbackElapsed =
-				globals::game::isVR && observed.close.frame != 0 &&
+				observed.close.frame != 0 &&
 				frame >= observed.close.frame &&
 				frame - observed.close.frame >= kVRFpsStabilizerIdentitySyncFallbackFrames,
 		});
@@ -1117,7 +1106,7 @@ namespace UpscalingDetail
 		const State* a_state,
 		bool a_activationTarget)
 	{
-		if (!a_activationTarget || !globals::game::isVR || !a_state)
+		if (!a_activationTarget || !a_state)
 			return false;
 
 		if (!HasCompletedVRWorldFrameAfterLatestLoad(a_state))
@@ -1135,7 +1124,6 @@ namespace UpscalingDetail
 		const auto* state = globals::state;
 		return VRVendorRelatchPolicy::CanPresentRenderScaleRuntime({
 			.loaded = a_upscaling.loaded,
-			.isVR = globals::game::isVR,
 			.establishedPhysicalContract = a_upscaling.IsVRRenderScaleModeLatched(),
 			.unresolvedProfileSync = HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(a_upscaling),
 			.completedWorldFrame = HasCompletedVRWorldFrameAfterLatestLoad(state),
@@ -1173,9 +1161,6 @@ namespace UpscalingDetail
 
 	bool ShouldQueueDeferredVRRenderScaleActivation(const Upscaling& a_upscaling)
 	{
-		if (!globals::game::isVR)
-			return false;
-
 		if (!CanStartVRRenderScaleRuntime(a_upscaling))
 			return false;
 
@@ -1227,9 +1212,6 @@ namespace UpscalingDetail
 
 	bool IsVRRenderScalePhysicalMaskHandoffActive(const Upscaling& a_upscaling)
 	{
-		if (!globals::game::isVR)
-			return false;
-
 		// Cover the narrow publish-before-cooldown interval without reordering the
 		// established relatch commit sequence.
 		if (a_upscaling.IsPerfModeRenderTargetRecreateInProgress())
@@ -1251,8 +1233,7 @@ namespace UpscalingDetail
 
 	bool IsVRFixedVendorRuntimeStableForPostLoad(const Upscaling& a_upscaling)
 	{
-		if (!globals::game::isVR ||
-			IsVRRenderScaleCurrentOrTargetRelevant(a_upscaling) ||
+		if (IsVRRenderScaleCurrentOrTargetRelevant(a_upscaling) ||
 			a_upscaling.HasPendingVRUpscalingTransition() ||
 			a_upscaling.IsVRRelatchQueued() ||
 			a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
@@ -1328,8 +1309,7 @@ namespace UpscalingDetail
 
 	bool IsVRNativeVendorDirectMenuPresentationContextActive(const Upscaling& a_upscaling, const State* a_state)
 	{
-		if (!globals::game::isVR ||
-			!IsVendorUpscalingMethod(a_upscaling.GetRuntimeUpscaleMethod()) ||
+		if (!IsVendorUpscalingMethod(a_upscaling.GetRuntimeUpscaleMethod()) ||
 			a_upscaling.IsVRRenderScaleModeLatched() ||
 			!IsRenderScaleQualityMode(a_upscaling.GetRuntimeQualityMode())) {
 			return false;
@@ -1370,7 +1350,7 @@ namespace UpscalingDetail
 	bool IsVRActivationPromptContextActive()
 	{
 		auto* ui = globals::game::ui;
-		if (!globals::game::isVR || !ui)
+		if (!ui)
 			return false;
 		static const RE::BSFixedString menuName{ kVRActivationPromptMenuName };
 		return Util::IsMenuOpen(ui, menuName);
@@ -1378,7 +1358,7 @@ namespace UpscalingDetail
 
 	void TrackVRFastTravelInteractionMenuLifecycle(const RE::MenuOpenCloseEvent* a_event)
 	{
-		if (!a_event || !globals::game::isVR || !globals::state)
+		if (!a_event || !globals::state)
 			return;
 
 		const uint32_t currentFrame = std::max(globals::state->frameCount, 1u);
@@ -1505,25 +1485,23 @@ namespace UpscalingDetail
 
 	bool IsVRMenuPresentationTailActive(const State* a_state)
 	{
-		return globals::game::isVR &&
-		       (IsFrameTailActive(a_state, g_vrMenuPresentationTailEndFrame) || HasPendingVRLoadingMenuTail(a_state));
+		return IsFrameTailActive(a_state, g_vrMenuPresentationTailEndFrame) || HasPendingVRLoadingMenuTail(a_state);
 	}
 
 	bool IsVRObservedProjectedMenuTailActive(const State* a_state)
 	{
-		return globals::game::isVR && IsFrameTailActive(a_state, g_vrObservedProjectedMenuTailEndFrame);
+		return IsFrameTailActive(a_state, g_vrObservedProjectedMenuTailEndFrame);
 	}
 
 	bool IsVRRaceSexMenuPresentationTailActive(const State* a_state)
 	{
-		return globals::game::isVR && IsFrameTailActive(a_state, g_vrRaceSexMenuPresentationTailEndFrame);
+		return IsFrameTailActive(a_state, g_vrRaceSexMenuPresentationTailEndFrame);
 	}
 
 	bool IsVRRaceSexMenuEventContextActive(const State* a_state)
 	{
-		return globals::game::isVR &&
-		       (g_vrRaceSexMenuOpenFromEvent.load(std::memory_order_acquire) ||
-				   IsVRRaceSexMenuPresentationTailActive(a_state));
+		return (g_vrRaceSexMenuOpenFromEvent.load(std::memory_order_acquire) ||
+				IsVRRaceSexMenuPresentationTailActive(a_state));
 	}
 
 	VRStartupLoadKind GetVRStartupLoadKind()
@@ -1565,9 +1543,6 @@ namespace UpscalingDetail
 
 	void TraceVRRaceSexStartupSignal(const char* a_source, bool a_forceLog)
 	{
-		if (!globals::game::isVR)
-			return;
-
 		const auto* state = globals::state;
 		if (!state || !ShouldEmitUpscalingDiagLogs())
 			return;
@@ -1663,12 +1638,12 @@ namespace UpscalingDetail
 
 	bool IsVRMenuBridgeTraceTailActive(const State* a_state)
 	{
-		return globals::game::isVR && IsFrameTailActive(a_state, g_vrMenuBridgeTraceTailEndFrame);
+		return IsFrameTailActive(a_state, g_vrMenuBridgeTraceTailEndFrame);
 	}
 
 	bool IsVRSubmitStageUnderwaterMaskRefreshRelevant(const State* a_state)
 	{
-		if (!globals::game::isVR || !a_state)
+		if (!a_state)
 			return false;
 
 		const uint32_t currentFrame = std::max(a_state->frameCount, 1u);
@@ -1693,13 +1668,12 @@ namespace UpscalingDetail
 
 	bool IsVRMenuPresentationContextActive()
 	{
-		return globals::game::isVR &&
-		       (IsKnownGameMenuContextActive() || IsVRMenuPresentationTailActive(globals::state));
+		return (IsKnownGameMenuContextActive() || IsVRMenuPresentationTailActive(globals::state));
 	}
 
 	void ExtendVRMenuPresentationTail(uint32_t a_tailFrames, const RE::MenuOpenCloseEvent* a_event = nullptr)
 	{
-		if (!globals::game::isVR)
+		if (!globals::state)
 			return;
 
 		// Finishing LoadingMenu early must never consume another menu's tail.
@@ -1714,7 +1688,7 @@ namespace UpscalingDetail
 
 	void ExtendVRRaceSexMenuPresentationTail(uint32_t a_tailFrames = kVRMenuPresentationTailFrames)
 	{
-		if (!globals::game::isVR || !globals::state)
+		if (!globals::state)
 			return;
 
 		ExtendFrameTail(g_vrRaceSexMenuPresentationTailEndFrame, a_tailFrames);
@@ -1722,7 +1696,7 @@ namespace UpscalingDetail
 
 	void ExtendVRObservedProjectedMenuTail(uint32_t a_tailFrames = kVRObservedMenuPresentationTailFrames)
 	{
-		if (!globals::game::isVR || !globals::state)
+		if (!globals::state)
 			return;
 
 		ExtendFrameTail(g_vrObservedProjectedMenuTailEndFrame, a_tailFrames);
@@ -1751,7 +1725,7 @@ namespace UpscalingDetail
 
 	void ExtendVRMenuBridgeTraceTail(uint32_t a_tailFrames = kVRObservedMenuPresentationTailFrames)
 	{
-		if (!globals::game::isVR || !globals::state)
+		if (!globals::state)
 			return;
 
 		ExtendFrameTail(g_vrMenuBridgeTraceTailEndFrame, a_tailFrames);
@@ -1799,9 +1773,6 @@ namespace UpscalingDetail
 		const Upscaling& a_upscaling,
 		const State* a_state)
 	{
-		if (!globals::game::isVR)
-			return false;
-
 		return IsMainMenuContextActive() ||
 		       IsVRLoadingPresentationContextActive(a_state) ||
 		       IsSaveLoadTransitionContextActive(a_state) ||
@@ -1811,8 +1782,7 @@ namespace UpscalingDetail
 	bool IsExplicitVRMenuPresentationContextActive()
 	{
 		// Activation prompts own an overlay while gameplay and its temporal rendering continue.
-		return globals::game::isVR &&
-		       (IsKnownGameMenuContextActive() || IsVRActivationPromptContextActive());
+		return (IsKnownGameMenuContextActive() || IsVRActivationPromptContextActive());
 	}
 
 	uint64_t EncodeVRMenuBridgeTraceState(uint32_t a_frame, bool a_active)
@@ -1822,7 +1792,7 @@ namespace UpscalingDetail
 
 	bool IsVRMenuBridgeTraceContextActive(const State* a_state)
 	{
-		if (!globals::game::isVR || !a_state)
+		if (!a_state)
 			return false;
 
 		auto& upscaling = globals::features::upscaling;
@@ -1847,7 +1817,6 @@ namespace UpscalingDetail
 			std::memory_order_relaxed);
 	}
 
-
 	bool IsVRNewGameStartupLoad() noexcept
 	{
 		return GetVRStartupLoadKind() == VRStartupLoadKind::NewGame;
@@ -1867,10 +1836,6 @@ namespace UpscalingDetail
 		g_vrMenuBridgeTraceCachedState.store(0, std::memory_order_relaxed);
 	}
 
-	bool IsGameMenuContextActive()
-	{
-		return IsKnownGameMenuContextActive();
-	}
 }
 
 bool Upscaling::IsVRMenuParallelBridgeDrawInProgress() const noexcept
@@ -1880,8 +1845,7 @@ bool Upscaling::IsVRMenuParallelBridgeDrawInProgress() const noexcept
 
 bool Upscaling::IsVRMenuTransportContractPresent() const
 {
-	if (!globals::game::isVR ||
-		!IsVRRenderScaleModeLatched() ||
+	if (!IsVRRenderScaleModeLatched() ||
 		IsOpenCompositeUpscalingBlocked() ||
 		IsRenderDocUpscalingBlocked()) {
 		return false;
@@ -1895,7 +1859,7 @@ bool Upscaling::IsVRMenuTransportContractPresent() const
 
 bool Upscaling::IsVRMenuSemanticAdapterEligible() const
 {
-	if (!globals::game::isVR || !globals::state || IsSubmitStageDeviceLost() || IsCommunityShadersMenuOpen())
+	if (!globals::state || IsSubmitStageDeviceLost() || IsCommunityShadersMenuOpen())
 		return false;
 	if (vrMenuAdapterPreflightFailureFrame == globals::state->frameCount)
 		return false;
@@ -1922,13 +1886,12 @@ bool Upscaling::IsVRMenuSemanticAdapterEligible() const
 
 bool Upscaling::IsVRMapMenuPresentationActive() const
 {
-	return globals::game::isVR && IsMapMenuContextActive();
+	return IsMapMenuContextActive();
 }
 
 bool Upscaling::EnsureVRMapMenuUISupersampling()
 {
-	if (!globals::game::isVR ||
-		!globals::d3d::device ||
+	if (!globals::d3d::device ||
 		!globals::d3d::context ||
 		!globals::game::renderer ||
 		!IsVRMapMenuPresentationActive() ||
@@ -2438,9 +2401,6 @@ bool Upscaling::BeginVRMenuSemanticEpoch(
 	int a_groupIndex,
 	uint32_t a_renderMode)
 {
-	if (!globals::game::isVR)
-		return false;
-
 	if (g_vrMenuSemanticEpochDepth >= g_vrMenuSemanticEpochStack.size()) {
 		PoisonVRMenuFrameTransaction("semantic-epoch-stack-overflow");
 		++g_vrMenuSemanticEpochOverflowDepth;
@@ -2589,7 +2549,7 @@ void Upscaling::BeginVRMenuFinalCompositeFrame(uint32_t a_frame)
 										   "menu-context-ended");
 		}
 		if (!explicitMenuPresentationContextActive && hasUnsealedMenuWork() &&
-			!(globals::game::isVR && IsVRMenuPresentationTailActive(globals::state))) {
+			!(IsVRMenuPresentationTailActive(globals::state))) {
 			PoisonVRMenuFrameTransaction("menu-context-ended-during-transaction");
 		}
 	}
@@ -2746,7 +2706,7 @@ void Upscaling::ConsumeVRMenuPresentationContextChange(uint32_t a_frame)
 		!vrMenuParallelBridgeDrawInProgress) {
 		ReleaseVRMapMenuUISupersampling();
 	}
-	if (!globals::game::isVR || !globals::state) {
+	if (!globals::state) {
 		vrMenuPresentationContextChangeConsumedSequence = publishedSequence;
 		return;
 	}
@@ -2832,8 +2792,7 @@ bool Upscaling::CanPresentVRMenuCommittedLayer(uint32_t a_frame) const
 {
 	// Retained pixels are a fallback for owned work, never an overlay over
 	// untouched native UI, whose text and world-space projection may have changed.
-	return globals::game::isVR &&
-	       vrMenuFrameTransaction.frame == a_frame &&
+	return vrMenuFrameTransaction.frame == a_frame &&
 	       vrMenuFrameTransaction.OwnsPresentationWork() &&
 	       vrMenuCommittedLayerValid &&
 	       vrMenuCommittedCompositeLayer &&
@@ -2874,8 +2833,6 @@ bool Upscaling::CanContinueVRDialogueFoveation(bool a_lateMenuCompositeReady) co
 
 void Upscaling::BeginVRMenuDrawInterface()
 {
-	if (!globals::game::isVR)
-		return;
 	const uint32_t frame = globals::state ? globals::state->frameCount : 0u;
 	if (vrMenuDrawInterfaceDepth == 0) {
 		EnsureRuntimeResolutionStateCurrent();
@@ -2919,8 +2876,6 @@ void Upscaling::BeginVRMenuDrawInterface()
 
 void Upscaling::EndVRMenuDrawInterface()
 {
-	if (!globals::game::isVR)
-		return;
 	if (vrMenuDrawInterfaceDepth == 0) {
 		if (vrMenuFrameTransaction.suppressedOperations != 0)
 			PoisonVRMenuFrameTransaction("draw-interface-depth-underflow");
@@ -3261,8 +3216,7 @@ bool Upscaling::EnsureVRMenuFinalCompositeLayer(uint32_t a_width, uint32_t a_hei
 
 bool Upscaling::PrewarmVRMenuFinalCompositeResources(DXGI_FORMAT a_layerFormat)
 {
-	if (!globals::game::isVR ||
-		!globals::state ||
+	if (!globals::state ||
 		!globals::game::renderer ||
 		!globals::d3d::device) {
 		return false;
@@ -3479,8 +3433,6 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 		*a_decisionReason = "not-evaluated";
 	(void)a_callerRva;
 
-	if (!globals::game::isVR)
-		return decide("not-vr", false);
 	if (!a_context)
 		return decide("null-context", false);
 	if (vrMenuParallelBridgeDrawInProgress)
@@ -3803,7 +3755,7 @@ namespace
 bool Upscaling::TryCaptureVRMenuPointerDraw(ID3D11DeviceContext* a_context, UINT a_indexCount, UINT a_instanceCount,
 	UINT a_startIndexLocation, INT a_baseVertexLocation, UINT a_startInstanceLocation, bool a_instanced)
 {
-	if (!globals::game::isVR || !globals::state || !a_context || a_context != globals::d3d::context ||
+	if (!globals::state || !a_context || a_context != globals::d3d::context ||
 		!a_indexCount || !a_instanceCount)
 		return false;
 	auto& upscaling = globals::features::upscaling;
@@ -3841,7 +3793,7 @@ ID3D11ShaderResourceView* Upscaling::GetCurrentVRMenuPointerOverlay(uint32_t a_f
 	vrMenuPointerPresentationVisible = false;
 	if (!layer)
 		return nullptr;
-	if (!globals::game::isVR || !IsVRRenderScaleModeLatched() || !IsExplicitVRMenuPresentationContextActive())
+	if (!IsVRRenderScaleModeLatched() || !IsExplicitVRMenuPresentationContextActive())
 		return nullptr;
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto* nodes = player ? player->GetVRNodeData() : nullptr;
@@ -3864,8 +3816,6 @@ bool Upscaling::ShouldTraceVRMenuBridgeDrawOperation(const char** a_decisionReas
 		*a_decisionReason = "not-evaluated";
 
 	auto* state = globals::state;
-	if (!globals::game::isVR)
-		return decide("not-vr", false);
 	if (!state)
 		return decide("missing-state", false);
 
@@ -3931,8 +3881,6 @@ bool Upscaling::ShouldTraceVRMenuBridgeDirectDrawCandidate(
 	if (a_decisionReason)
 		*a_decisionReason = "not-evaluated";
 
-	if (!globals::game::isVR)
-		return decide("not-vr", false);
 	if (!IsVRMenuBridgeHigherHookInstalled())
 		return decide("higher-hook-not-installed", false);
 	if (!IsVRMenuBridgeHigherCallActive())
@@ -4383,7 +4331,7 @@ RE::BSEventNotifyControl Upscaling::MenuOpenCloseEventHandler::ProcessEvent(
 		ExtendVRMenuBridgeTraceTail();
 		globals::features::upscaling.NotifyVRMenuPresentationContextChange(
 			a_event->opening ? "menu-open" : "menu-close");
-	} else if (a_event && globals::game::isVR && a_event->menuName == kVRActivationPromptMenuName) {
+	} else if (a_event && a_event->menuName == kVRActivationPromptMenuName) {
 		ExtendVRMenuBridgeTraceTail();
 		globals::features::upscaling.NotifyVRMenuPresentationContextChange(
 			a_event->opening ? "activation-prompt-open" : "activation-prompt-close");
@@ -4594,7 +4542,7 @@ bool Upscaling::CanActivateVRRenderScaleDuringStartupGrace(uint64_t a_transition
 
 void Upscaling::NotifyGamePreLoadStarted(bool a_initialProcessSaveLoad)
 {
-	if (!globals::game::isVR || IsOpenCompositeUpscalingBlocked())
+	if (IsOpenCompositeUpscalingBlocked())
 		return;
 
 	GetVRLoadingState().InvalidateRetainedPresentation();
@@ -4674,7 +4622,7 @@ void Upscaling::NotifyGameLoadStarted(
 		NotifyVRPostLoadCompositorLoadingMenuClosed(
 			GetVRLoadingState().Serial());
 	}
-	if (a_initialProcessSaveLoad && !a_newGame && globals::game::isVR) {
+	if (a_initialProcessSaveLoad && !a_newGame) {
 		// Bind the saved request and cover together. Neither a later edit nor a new hold may inherit it.
 		const std::scoped_lock lock(vrPostLoadCompositorHoldMutex, pendingVRRenderScaleRequestMutex);
 		vrInitialSaveLoadHold = IsVRInitialLoadPresentationProtectionActive() &&
@@ -4738,9 +4686,6 @@ void Upscaling::FaderMenuAdvanceMovieHook::thunk(
 
 uint32_t Upscaling::GetVRUpscalingApplyBlockReasonsForAPI() const
 {
-	if (!globals::game::isVR)
-		return 0;
-
 	const auto* state = globals::state;
 	uint32_t reasons = 0;
 	const bool raceSexMenuActive =
@@ -4801,8 +4746,7 @@ uint32_t Upscaling::GetVRUpscalingApplyBlockReasonsForAPI() const
 
 uint64_t Upscaling::CanBufferVRFpsStabilizerAPITransitionProfile(uint32_t a_blockReasons)
 {
-	if (!globals::game::isVR ||
-		!IsVRFpsStabilizerSyncActive()) {
+	if (!IsVRFpsStabilizerSyncActive()) {
 		return 0;
 	}
 
@@ -5001,9 +4945,6 @@ bool Upscaling::IsVRUpscalingTransitionProfileNoOp(
 	uint32_t a_qualityMode,
 	uint32_t a_dlssPreset) const
 {
-	if (!globals::game::isVR)
-		return false;
-
 	const uint32_t qualityMode = std::min(a_qualityMode, kQualityModeMaxIndex);
 	const auto targetRenderScale = VRRenderScaleModePolicy::Resolve(
 		IsRenderScaleMethodEligible(a_targetMethod),
@@ -5319,8 +5260,6 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 	auto& upscaling = globals::features::upscaling;
 	upscaling.PostDisplay();
 	// VR interface texture production is not the headset scene-output boundary.
-	if (!globals::game::isVR)
-		upscaling.ApplyMainFinalLdrNeuralStereo();
 	upscaling.BeginVRMenuDrawInterface();
 	const auto presentationTrace = BeginVRMenuDrawInterfaceTrace(a1);
 	{
@@ -5332,7 +5271,7 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 		});
 		func(a1);
 	}
-	if (globals::game::isVR && upscaling.IsVRRenderScaleModeLatched() && IsKnownGameMenuContextActive()) {
+	if (upscaling.IsVRRenderScaleModeLatched() && IsKnownGameMenuContextActive()) {
 		const bool observedProjectedMenu = IsCurrentRenderTargetVRObservedMenuPresentationSeedTexture();
 		if (observedProjectedMenu) {
 			ExtendVRObservedProjectedMenuTail();

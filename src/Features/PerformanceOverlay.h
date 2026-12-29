@@ -109,7 +109,6 @@ struct PerformanceOverlay : OverlayFeature
 	// ============================================================================
 	std::string GetName() override { return "Performance Overlay"; }
 	std::string GetShortName() override { return "PerformanceOverlay"; }
-	virtual bool SupportsVR() override { return true; }
 	virtual bool IsCore() const override { return true; }
 	virtual bool IsInMenu() const override { return true; }
 	bool IsOverlayVisible() const override { return settings.ShowInOverlay; }
@@ -149,7 +148,6 @@ struct PerformanceOverlay : OverlayFeature
 	void UpdateGraphValues();
 	void DrawFPS();
 	void DrawVRAM();
-	void DrawPostFGFrameTimeGraph();
 
 	// ============================================================================
 	// A/B TESTING FUNCTIONS
@@ -196,11 +194,7 @@ struct PerformanceOverlay : OverlayFeature
 	{
 		// Frame time history buffers
 		CircularBuffer<float> frameTimeHistory;
-		CircularBuffer<float> postFGFrameTimeHistory;
 		Util::GraphSampleGate graphSampleGate;
-
-		// State flags
-		bool isFrameGenerationActive = false;
 
 		// Performance counters
 		int64_t frequency = 0;
@@ -208,15 +202,10 @@ struct PerformanceOverlay : OverlayFeature
 
 		// Current frame metrics
 		float frameTimeMs = 0.0f;
-		float fps = 0.0f;
-		float postFGFrameTimeMs = 0.0f;
-		float postFGFps = 0.0f;
 
 		// Smoothed metrics
 		float smoothFps = 0.0f;
 		float smoothFrameTimeMs = 0.0f;
-		float postFGSmoothFps = 0.0f;
-		float postFGSmoothFrameTimeMs = 0.0f;
 
 		// Frequency shared with the manual A/B result age display.
 		LARGE_INTEGER overlayTimingFrequency = { 0 };
@@ -245,7 +234,6 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr float kGraphSpreadMultiplier = 2.0f;        // Standard deviation multiplier for graph range
 		static constexpr float kGraphMinSpread = 2.0f;               // ms - Minimum graph spread
 		static constexpr float kGraphMaxSpread = 20.0f;              // ms - Maximum graph spread
-		static constexpr float kFrameGenerationMultiplier = 2.0f;    // Estimated displayed frames per game frame
 		static constexpr float kMinUpdateInterval = 0.001f;          // seconds - Minimum smoothing time
 		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum smoothing time
 		static constexpr float kDefaultWindowPadding = 10.0f;        // pixels - Default window padding
@@ -264,8 +252,7 @@ struct PerformanceOverlay : OverlayFeature
 		bool ShowRenderTargets = false;
 		bool ShowVRAM = true;
 		bool ShowFPS = true;
-		bool ShowPreFGFrameTimeGraph = true;
-		bool ShowPostFGFrameTimeGraph = true;
+		bool ShowPreFGFrameTimeGraph = true;  // Serialized VR graph preference.
 		float UpdateInterval = 0.5f;
 		int FrameHistorySize = 600;  // 10s @ 60fps, 2.5s @ 240fps
 		float TextSize = 1.0f;

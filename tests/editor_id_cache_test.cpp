@@ -1,7 +1,6 @@
 #include "Utils/EditorIDCache.h"
 
 #include <atomic>
-#include <cstring>
 #include <iostream>
 #include <mutex>
 #include <shared_mutex>
@@ -15,12 +14,6 @@
 
 namespace logger
 {
-	inline int warnings = 0;
-	template <class... Args>
-	void warn(const char*, Args&&...)
-	{
-		++warnings;
-	}
 	template <class... Args>
 	void error(const char*, Args&&...)
 	{}
@@ -37,13 +30,6 @@ namespace RE
 		std::uint32_t id;
 		bool IsDynamicForm() const { return (id >> 24) == 0xFF; }
 		std::uint32_t GetFormID() const { return id; }
-	};
-	struct TESFile
-	{
-		struct
-		{
-			std::uint32_t formID;
-		} currentform;
 	};
 }
 namespace REL
@@ -84,21 +70,6 @@ static void CheckHooks()
 	SetFormEditorID<First>::thunk(&dynamic, "dynamic");
 	SetFormEditorID<First>::thunk(&form, nullptr);
 	Require(!Util::EditorIDCache::Find(dynamic.id) && Util::EditorIDCache::Find(20) == "second", "dynamic or null names must not overwrite captures");
-	static bool readSuccess = true;
-	static int readCalls = 0;
-	TESWeather_Load_ReadEditorID::func.target = [](RE::TESFile*, void*, std::uint32_t) { ++readCalls; return readSuccess; };
-	RE::TESFile file{ { 21 } };
-	char valid[] = "weather";
-	Require(TESWeather_Load_ReadEditorID::thunk(&file, valid, sizeof(valid)), "weather reader result must be retained");
-	Require(Util::EditorIDCache::Find(21) == "weather", "bounded weather ID must be captured");
-	readSuccess = false;
-	Require(!TESWeather_Load_ReadEditorID::thunk(&file, nullptr, 0) && Util::EditorIDCache::Find(21) == "weather", "failed reads must not publish data");
-	readSuccess = true;
-	char unterminated[] = { 'b', 'a', 'd', '\0' };
-	TESWeather_Load_ReadEditorID::thunk(&file, unterminated, 3);
-	Require(Util::EditorIDCache::Find(21) == "", "terminators outside the read must not be consumed");
-	TESWeather_Load_ReadEditorID::thunk(&file, nullptr, 0);
-	Require(logger::warnings == 1 && readCalls == 4, "invalid reads must warn once and retain every original call");
 }
 
 int main()

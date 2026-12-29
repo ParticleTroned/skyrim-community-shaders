@@ -154,9 +154,9 @@ class PreparedSelectionContract(unittest.TestCase):
         vendor = read("src/Features/Upscaling/FoveatedVendorDispatch.cpp")
         self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", vendor)
         self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", source)
-        self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected(") + vendor.count("EnsureReducedResolutionNeuralSelected("), 5)
+        self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected(") + vendor.count("EnsureReducedResolutionNeuralSelected("), 4)
         self.assertIn("neuralOutputHeight, validateStagedResources, &colorDescription)", vendor)
-        self.assertIn("EnsureReducedResolutionNeuralSelected(0, color, width, height)", source)
+        self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected(eye, args.colorInput, args.outputWidth, args.outputHeight)"), 2)
 
     def test_fused_selection_diagnostics_match_the_registered_schema(self):
         import json
@@ -319,7 +319,7 @@ class PreparedSelectionContract(unittest.TestCase):
         upscaling = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         self.assertIn("a_args.reset = a_args.reset || result.resetHistory;", upscaling)
         self.assertIn("a_batchArgs[eye].reset = a_batchArgs[eye].reset || maskResults[eye].resetHistory;", upscaling)
-        self.assertIn("globals::game::isVR && !a_results[0].bypassed && !a_results[1].bypassed", upscaling)
+        self.assertIn("!a_results[0].bypassed && !a_results[1].bypassed", upscaling)
 
     def test_transaction_capture_and_budget_boundaries(self):
         source = read("src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp")

@@ -18,9 +18,7 @@ struct VS_INPUT
 #	endif
 
 	float4 Color: COLOR0;
-#	if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR
 };
 #endif
 
@@ -50,11 +48,9 @@ struct VS_OUTPUT
 
 	float4 WorldPosition: POSITION1;
 	float4 PreviousWorldPosition: POSITION2;
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
 	uint EyeIndex: EYEIDX0;
-#endif  // VR
 };
 
 #ifdef VSHADER
@@ -62,15 +58,6 @@ struct VS_OUTPUT
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	row_major float4x4 WorldViewProj[1] : packoffset(c0);
-	row_major float4x4 World[1] : packoffset(c4);
-	row_major float4x4 PreviousWorld[1] : packoffset(c8);
-	float3 EyePosition[1] : packoffset(c12);
-	float VParams : packoffset(c12.w);
-	float4 BlendColor[3] : packoffset(c13);
-	float2 TexCoordOff : packoffset(c16);
-#	else
 	row_major float4x4 WorldViewProj[2] : packoffset(c0);
 	row_major float4x4 World[2] : packoffset(c8);
 	row_major float4x4 PreviousWorld[2] : packoffset(c16);
@@ -78,16 +65,13 @@ cbuffer PerGeometry : register(b2)
 	float VParams : packoffset(c25.w);
 	float4 BlendColor[3] : packoffset(c26);
 	float2 TexCoordOff : packoffset(c29);
-#	endif  // !VR
 };
 
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
 		input.InstanceID
-#	endif
 	);
 
 	float4 inputPosition = float4(input.Position.xyz, 1.0);
@@ -153,13 +137,11 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.WorldPosition = mul(World[eyeIndex], inputPosition);
 	vsout.PreviousWorldPosition = mul(PreviousWorld[eyeIndex], inputPosition);
 
-#	ifdef VR
 	vsout.EyeIndex = eyeIndex;
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.Position, eyeIndex);
 	vsout.Position = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 	return vsout;
 }
 #endif
@@ -202,13 +184,6 @@ cbuffer PerGeometry : register(b2)
 	float2 PParams : packoffset(c0);
 };
 
-#	if !defined(VR)
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif
-
 #	include "Common/MotionBlur.hlsli"
 #	include "Common/SharedData.hlsli"
 
@@ -236,11 +211,7 @@ PS_OUTPUT main(PS_INPUT input)
 	PS_OUTPUT psout;
 	float3 skyOffset = PParams.yyy;
 	const bool composeAuthoredSky = Color::UseLinearLightingColorAdjustments();
-#	if !defined(VR)
-	uint eyeIndex = 0;
-#	else
 	uint eyeIndex = input.EyeIndex;
-#	endif  // !VR
 
 #	ifndef OCCLUSION
 #		ifndef TEXLERP
@@ -274,17 +245,15 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 
 #		if defined(DITHER)
-#			if defined(VR) && defined(TEX)
+#			if defined(TEX)
 	// Keep VR sun glare free of noise amplified by its authored colour transform.
 	psout.Color.xyz = ComposeSkyColor(input.Color.xyz, baseColor.xyz, skyOffset, composeAuthoredSky) * skyBrightnessMultiplier;
 	psout.Color.w = baseColor.w * input.Color.w;
 #			else
 	float2 noiseGradPosition = input.Position.xy;
-#				if defined(VR)
 	// Align the dither between eyes using the active viewport, including render scaling.
 	if (StereoEnabled != 0)
 		noiseGradPosition = Stereo::EyeStableNoiseCoord(noiseGradPosition, SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
-#				endif
 	float2 noiseGradUv = float2(0.125, 0.125) * noiseGradPosition;
 	// The 8x8 engine dither texture stores 0..63, so center it without shifting the weather color.
 	const float noiseGradCenter = 31.5 / 255.0;
@@ -306,7 +275,7 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Color.xyz = lerp(additiveDither, multiplicativeDither, ditherBlend) * skyBrightnessMultiplier;
 	psout.Color.w = input.Color.w;
 #				endif  // TEX
-#			endif      // VR && TEX
+#			endif      // TEX
 
 #		elif defined(MOONMASK)
 	psout.Color.xyzw = baseColor;

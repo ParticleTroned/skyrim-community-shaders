@@ -98,12 +98,11 @@ namespace
 		ComPtr<ID3D11UnorderedAccessView> uav;
 		std::unique_ptr<ConstantBuffer> feature, inputs, permutation, frame, geometry;
 
-		Fixture(ID3D11Device* device, bool vr, ShaderMode mode = ShaderMode::Scene, const std::vector<const char*>& extraDefines = {}, uint32_t referenceFlags = 0)
+		Fixture(ID3D11Device* device, ShaderMode mode = ShaderMode::Scene, const std::vector<const char*>& extraDefines = {}, uint32_t referenceFlags = 0)
 		{
 			const bool lights = mode == ShaderMode::PointLights || mode == ShaderMode::SceneLights || mode == ShaderMode::ZeroAttenuation;
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (lights)
 				defines.push_back({ "POINT_LIGHT_SATURATION_TEST", "1" });
 			if (mode == ShaderMode::PointLights)
@@ -302,11 +301,11 @@ namespace
 
 #include "zero_attenuation_cases.h"
 
-	unsigned VerifyMappedEmission(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyMappedEmission(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		unsigned checked = 0;
 		for (bool pbr : { false, true }) {
-			Fixture fixture(device, vr, ShaderMode::MappedEmission, pbr ? std::vector<const char*>{ "TRUE_PBR" } : std::vector<const char*>{});
+			Fixture fixture(device, ShaderMode::MappedEmission, pbr ? std::vector<const char*>{ "TRUE_PBR" } : std::vector<const char*>{});
 			auto glowColors = samples;
 			auto vertexColors = samples;
 			for (size_t i = 0; i < samples.size(); ++i) {
@@ -360,9 +359,9 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyEmissive(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyEmissive(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, ShaderMode::Emissive);
+		Fixture fixture(device, ShaderMode::Emissive);
 		constexpr float emissiveBrightness = 1.3f;
 		fixture.feature->SetMember("SharedData::linearLightingSettings", "emitColorMult", emissiveBrightness);
 		const auto draw = [&](float gain) {
@@ -509,7 +508,7 @@ namespace
 		return result;
 	}
 
-	unsigned VerifyPointLightCurves(Fixture& fixture, ID3D11DeviceContext* context, bool vr, bool linearLighting,
+	unsigned VerifyPointLightCurves(Fixture& fixture, ID3D11DeviceContext* context, bool linearLighting,
 		bool linearLight, uint32_t kind, bool preserveHDRIntensity)
 	{
 		unsigned checkedSamples = 0;
@@ -522,7 +521,7 @@ namespace
 				for (size_t i = 0; i < curved.size(); ++i) {
 					for (size_t c = 0; c < 3; ++c) {
 						if (!std::isfinite(curved[i][c]) || !Close(curved[i][c], std::min(expected[i][c], 65504.0f))) {
-							std::cerr << "Point curve VR=" << vr << " LL=" << linearLighting << " linear=" << linearLight
+							std::cerr << "Point curve LL=" << linearLighting << " linear=" << linearLight
 									  << " kind=" << kind << " preserveHDR=" << preserveHDRIntensity << " curve=" << curve
 									  << " saturation=" << saturation << " sample=" << i << " channel=" << c
 									  << " expected=" << expected[i][c] << " actual=" << curved[i][c] << '\n';
@@ -544,9 +543,9 @@ namespace
 		return checkedSamples;
 	}
 
-	unsigned VerifyLightModes(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyLightModes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, ShaderMode::PointLights);
+		Fixture fixture(device, ShaderMode::PointLights);
 		Pixels extreme;
 		extreme.fill({ 65504, 32752, 0, 1 });
 		for (bool linear : { false, true }) {
@@ -576,7 +575,7 @@ namespace
 						const auto saturated = fixture.DrawLights(context, linearLighting, linearLight, kind, preserveHDRIntensity, 2);
 						VerifyPointLights(neutral, gray, saturated);
 						checkedSamples += 3 * unsigned(samples.size());
-						checkedSamples += VerifyPointLightCurves(fixture, context, vr, linearLighting, linearLight, kind, preserveHDRIntensity);
+						checkedSamples += VerifyPointLightCurves(fixture, context, linearLighting, linearLight, kind, preserveHDRIntensity);
 					}
 				}
 			}
@@ -641,9 +640,9 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyMoonAppearance(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyMoonAppearance(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, ShaderMode::Appearance);
+		Fixture fixture(device, ShaderMode::Appearance);
 		auto authored = pointLightColors;
 		for (size_t i = 0; i < authored.size(); ++i)
 			authored[i][3] = float(i) / 8.0f;
@@ -680,7 +679,7 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyAuroraAppearance(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyAuroraAppearance(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		struct AuroraCase
 		{
@@ -698,7 +697,7 @@ namespace
 		authored[3] = { 65504, -65504, 32752, 1 };
 		unsigned checked = 0;
 		for (const auto& shaderCase : cases) {
-			Fixture fixture(device, vr, ShaderMode::Appearance, shaderCase.pixelDefines);
+			Fixture fixture(device, ShaderMode::Appearance, shaderCase.pixelDefines);
 			// SkyObject is a vertex descriptor bit; the paired pixel shader has no SKY_OBJECT define.
 			fixture.permutation->SetVariable("Permutation::VertexShaderDescriptor", shaderCase.vertexDescriptor);
 			for (bool linear : { false, true })
@@ -970,12 +969,12 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyLightDrawScopes(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyLightDrawScopes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		unsigned checked = 0;
 		for (bool objectDraw : { true, false }) {
 			for (bool pbr : { false, true }) {
-				Fixture fixture(device, vr, objectDraw ? ShaderMode::PointLights : ShaderMode::SceneLights,
+				Fixture fixture(device, objectDraw ? ShaderMode::PointLights : ShaderMode::SceneLights,
 					pbr ? std::vector<const char*>{ "TRUE_PBR" } : std::vector<const char*>{});
 				for (bool linearLighting : { false, true }) {
 					for (bool linearLight : { false, true }) {
@@ -991,7 +990,7 @@ namespace
 										checked += VerifyLightIntensities(fixture, context, linearLighting, linearLight, scene, route,
 											preserveHDRIntensity, sceneDraw);
 									} catch (...) {
-										std::cerr << "Light scope VR=" << vr << " object=" << objectDraw << " PBR=" << pbr
+										std::cerr << "Light scope object=" << objectDraw << " PBR=" << pbr
 												  << " LL=" << linearLighting << " linear=" << linearLight << " scene=" << scene
 												  << " route=" << route << " preserveHDR=" << preserveHDRIntensity << '\n';
 										throw;
@@ -1006,9 +1005,9 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyAppearanceModes(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyAppearanceModes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, ShaderMode::Appearance);
+		Fixture fixture(device, ShaderMode::Appearance);
 		unsigned checked = 0;
 		for (bool linear : { false, true }) {
 			for (uint32_t scene : { 0u, 1u, 2u }) {
@@ -1019,7 +1018,7 @@ namespace
 					checked += VerifyFogAppearance(fixture, context, linear, scene);
 					checked += VerifyShadowContinuity(fixture, context, linear, scene);
 				} catch (...) {
-					std::cerr << "Appearance VR=" << vr << " LL=" << linear << " scene=" << scene << '\n';
+					std::cerr << "Appearance LL=" << linear << " scene=" << scene << '\n';
 					throw;
 				}
 			}
@@ -1027,7 +1026,7 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyReflectionComposition(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyReflectionComposition(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		Pixels bases;
 		for (size_t i = 0; i < bases.size(); ++i) {
@@ -1048,7 +1047,7 @@ namespace
 								 { dynamic, "DYNAMIC_CUBEMAPS" }, { wet, "WETTERNESS" } })
 							if (enabled)
 								defines.push_back(name);
-						Fixture fixture(device, vr, ShaderMode::ReflectionComposition, defines);
+						Fixture fixture(device, ShaderMode::ReflectionComposition, defines);
 						auto appearance = AdaptiveBalanceTest::NeutralAppearance();
 						appearance[49] = eye ? 2.0f : 1.0f;
 						appearance[50] = eye ? 1.5f : 1.0f;
@@ -1089,7 +1088,7 @@ namespace
 												if (!linearAdjustments && !pbr && !eye && !sky && dynamic && !wet && direct == 0 && weights[0] == 1)
 													Require(Close(actual[2][0], 0.08200233f), "Forward reflection dark-base regression");
 											} catch (...) {
-												std::cerr << "Composition VR=" << vr << " material=" << material << " sky=" << sky << " dynamic=" << dynamic
+												std::cerr << "Composition material=" << material << " sky=" << sky << " dynamic=" << dynamic
 														  << " wet=" << wet << " LL=" << linear << " sceneFlags=" << sceneFlags << " direct=" << direct << " roughness=" << roughness << '\n';
 												throw;
 											}
@@ -1106,9 +1105,9 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyFogComposition(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyFogComposition(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, ShaderMode::ReflectionComposition, { "FORWARD_FOG_TEST" });
+		Fixture fixture(device, ShaderMode::ReflectionComposition, { "FORWARD_FOG_TEST" });
 		constexpr Pixels bases{ Pixel{ 0, 0, 0, 0 }, Pixel{ 0.01f, 0.02f, 0.03f, 0.25f },
 			Pixel{ 0.3f, 0.2f, 0.1f, 0.5f }, Pixel{ 2, 4, 8, 1 } };
 		fixture.inputs->SetVariable("colors", bases);
@@ -1143,10 +1142,10 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyUtilityControls(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reference = false)
+	unsigned VerifyUtilityControls(ID3D11Device* device, ID3D11DeviceContext* context, bool reference = false)
 	{
-		Fixture appearance(device, vr, ShaderMode::Appearance);
-		Fixture lights(device, vr, ShaderMode::PointLights, {}, reference ? CSX_PERF_POINT_LIGHT_COMPOSITION : 0);
+		Fixture appearance(device, ShaderMode::Appearance);
+		Fixture lights(device, ShaderMode::PointLights, {}, reference ? CSX_PERF_POINT_LIGHT_COMPOSITION : 0);
 		struct LightControl
 		{
 			size_t saturation;
@@ -1263,11 +1262,11 @@ namespace
 		return checked;
 	}
 
-	unsigned VerifyEyeAppearance(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyEyeAppearance(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		unsigned checked = 0;
 		for (bool eye : { false, true }) {
-			Fixture fixture(device, vr, ShaderMode::Appearance, eye ? std::vector<const char*>{ "EYE" } : std::vector<const char*>{});
+			Fixture fixture(device, ShaderMode::Appearance, eye ? std::vector<const char*>{ "EYE" } : std::vector<const char*>{});
 			for (bool linear : { false, true }) {
 				for (uint32_t scene : { 0u, 1u, 2u }) {
 					for (float shine : { 0.0f, 0.5f, 1.0f, 5.0f }) {
@@ -1393,7 +1392,7 @@ namespace
 		return checkedSamples;
 	}
 
-	unsigned VerifyFireModes(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	unsigned VerifyFireModes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		enum class Detection
 		{
@@ -1435,7 +1434,7 @@ namespace
 		unsigned checkedSamples = 0;
 		for (size_t index = 0; index < cases.size(); ++index) {
 			const auto& test = cases[index];
-			Fixture fixture(device, vr, ShaderMode::Fire, test.defines);
+			Fixture fixture(device, ShaderMode::Fire, test.defines);
 			for (bool linearLighting : { false, true }) {
 				for (uint32_t palette : { 0u, grayscaleColor, grayscaleAlpha, bothPaletteFlags, ignoreTextureAlpha }) {
 					const bool fire = test.detection == Detection::Always || (test.detection == Detection::Palette && palette == bothPaletteFlags);
@@ -1451,7 +1450,7 @@ namespace
 							if (fire && scene != 0)
 								Require(!IdenticalRGB(result[4], fireColors[4]), "Fire controls did not reach the matched scene draw");
 						} catch (...) {
-							std::cerr << "Fire case=" << index << " VR=" << vr << " LL=" << linearLighting
+							std::cerr << "Fire case=" << index << " LL=" << linearLighting
 									  << " palette=" << palette << " scene=" << scene << '\n';
 							ReportFirePixels(result);
 							throw;
@@ -1520,14 +1519,13 @@ namespace
 		std::unique_ptr<ConstantBuffer> geometry, frame, feature;
 		Texture output, staging, scene, bloom, average;
 
-		BlendFixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool adaptive, bool fade) :
+		BlendFixture(ID3D11Device* device, ID3D11DeviceContext* context, bool adaptive, bool fade) :
 			context(context), output(device, "BlendOutput", D3D11_BIND_RENDER_TARGET),
 			staging(device, "BlendReadback", 0), scene(device, "Scene", D3D11_BIND_SHADER_RESOURCE),
 			bloom(device, "Bloom", D3D11_BIND_SHADER_RESOURCE), average(device, "Average", D3D11_BIND_SHADER_RESOURCE)
 		{
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "BLEND", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (adaptive)
 				defines.push_back({ "ADAPTIVE_BALANCE", "1" });
 			if (fade)
@@ -1603,10 +1601,10 @@ namespace
 		}
 	};
 
-	void VerifyBlend(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool fade)
+	void VerifyBlend(ID3D11Device* device, ID3D11DeviceContext* context, bool fade)
 	{
-		BlendFixture baseline(device, context, vr, false, fade);
-		BlendFixture graded(device, context, vr, true, fade);
+		BlendFixture baseline(device, context, false, fade);
+		BlendFixture graded(device, context, true, fade);
 		for (bool linear : { false, true }) {
 			for (bool dark : { false, true }) {
 				for (bool alternateTonemap : { false, true }) {
@@ -1629,10 +1627,10 @@ namespace
 		}
 	}
 
-	void VerifyTint(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool fade)
+	void VerifyTint(ID3D11Device* device, ID3D11DeviceContext* context, bool fade)
 	{
-		BlendFixture baseline(device, context, vr, false, fade);
-		BlendFixture graded(device, context, vr, true, fade);
+		BlendFixture baseline(device, context, false, fade);
+		BlendFixture graded(device, context, true, fade);
 		const Pixel authored{ 127.0f / 255, 148.0f / 255, 115.0f / 255, 0.5f };
 		for (bool linear : { false, true })
 			for (bool alternateTonemap : { false, true })
@@ -1666,25 +1664,23 @@ int main(int argc, char** argv)
 		}
 		if (mappedEmissionOnly) {
 			unsigned checked = 0;
-			for (bool vr : { false, true })
-				checked += VerifyMappedEmission(device.Get(), context.Get(), vr);
-			std::cout << checked << " production mapped-emission samples passed on WARP (SE/AE and VR).\n";
+			checked += VerifyMappedEmission(device.Get(), context.Get());
+			std::cout << checked << " production mapped-emission samples passed on WARP (VR).\n";
 			return 0;
 		}
 		if (reflectionsOnly || fogOnly) {
 			unsigned checked = 0;
-			for (bool vr : { false, true })
-				checked += fogOnly ? VerifyFogComposition(device.Get(), context.Get(), vr) : VerifyReflectionComposition(device.Get(), context.Get(), vr);
-			std::cout << checked << " production forward " << (fogOnly ? "fog" : "reflection") << " samples passed on WARP (SE/AE and VR).\n";
+			checked += fogOnly ? VerifyFogComposition(device.Get(), context.Get()) : VerifyReflectionComposition(device.Get(), context.Get());
+			std::cout << checked << " production forward " << (fogOnly ? "fog" : "reflection") << " samples passed on WARP (VR).\n";
 			return 0;
 		}
 		unsigned lightSamples = 0;
 		unsigned fireSamples = 0;
 		unsigned appearanceSamples = 0;
 		unsigned emissiveSamples = 0;
-		for (bool vr : { false, true }) {
-			std::cerr << "Creating " << (vr ? "VR" : "SE/AE") << " fixture\n";
-			Fixture fixture(device.Get(), vr);
+		{
+			std::cerr << "Creating " << "VR fixture\n";
+			Fixture fixture(device.Get());
 			std::cerr << "Running color samples\n";
 			for (float contrast : { 0.5f, 1.0f, 2.0f }) {
 				for (float saturation : { 0.0f, 1.0f, 2.0f }) {
@@ -1697,23 +1693,23 @@ int main(int argc, char** argv)
 							Require(Close(linear[i][c], gamma[i][c]), "Linear Lighting paths disagree");
 				}
 			}
-			lightSamples += VerifyLightModes(device.Get(), context.Get(), vr);
-			lightSamples += VerifyLightDrawScopes(device.Get(), context.Get(), vr);
-			appearanceSamples += VerifyAppearanceModes(device.Get(), context.Get(), vr);
-			appearanceSamples += VerifyUtilityControls(device.Get(), context.Get(), vr);
-			appearanceSamples += VerifyUtilityControls(device.Get(), context.Get(), vr, true);
-			appearanceSamples += VerifyEyeAppearance(device.Get(), context.Get(), vr);
-			appearanceSamples += VerifyAuroraAppearance(device.Get(), context.Get(), vr);
-			appearanceSamples += VerifyMoonAppearance(device.Get(), context.Get(), vr);
-			emissiveSamples += VerifyEmissive(device.Get(), context.Get(), vr);
-			fireSamples += VerifyFireModes(device.Get(), context.Get(), vr);
+			lightSamples += VerifyLightModes(device.Get(), context.Get());
+			lightSamples += VerifyLightDrawScopes(device.Get(), context.Get());
+			appearanceSamples += VerifyAppearanceModes(device.Get(), context.Get());
+			appearanceSamples += VerifyUtilityControls(device.Get(), context.Get());
+			appearanceSamples += VerifyUtilityControls(device.Get(), context.Get(), true);
+			appearanceSamples += VerifyEyeAppearance(device.Get(), context.Get());
+			appearanceSamples += VerifyAuroraAppearance(device.Get(), context.Get());
+			appearanceSamples += VerifyMoonAppearance(device.Get(), context.Get());
+			emissiveSamples += VerifyEmissive(device.Get(), context.Get());
+			fireSamples += VerifyFireModes(device.Get(), context.Get());
 			for (bool fade : { false, true }) {
-				VerifyBlend(device.Get(), context.Get(), vr, fade);
-				VerifyTint(device.Get(), context.Get(), vr, fade);
+				VerifyBlend(device.Get(), context.Get(), fade);
+				VerifyTint(device.Get(), context.Get(), fade);
 			}
 		}
 		std::cout << "288 color samples, 384 HDR blend draws, 384 image-space tint draws, and " << lightSamples
-				  << " light samples, " << fireSamples << " fire samples, " << appearanceSamples << " appearance samples, and " << emissiveSamples << " emissive samples passed on WARP (SE/AE and VR).\n";
+				  << " light samples, " << fireSamples << " fire samples, " << appearanceSamples << " appearance samples, and " << emissiveSamples << " emissive samples passed on WARP (VR).\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -15,11 +15,7 @@
 
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = true;
-	}
-	struct State
+		struct State
 	{
 		uint32_t frameCount = 42;
 	};
@@ -290,8 +286,8 @@ int main()
 	using Rejection = Upscaling::UpscalingTransitionApplyRejection;
 	using Queue = Upscaling::VRRenderScaleRequestQueueDisposition;
 	unsigned cases = 0;
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (uint32_t quality = 0; quality <= Upscaling::kQualityModeMaxIndex; ++quality) {
 			for (bool renderScale : { false, true }) {
 				if (quality == 0 && renderScale)
@@ -311,7 +307,7 @@ int main()
 						if (before == after) {
 							Require(result.disposition == Disposition::NoChange && up.queueCalls == 0,
 								"Reselecting the current profile must not rebuild its provider");
-						} else if (vr) {
+						} else {
 							Require(result.disposition == Disposition::Queued && up.queueCalls == 1,
 								"VR profile-only edits must reach the provider transition queue");
 							Require(up.queued.dlssPreset == after && up.queued.qualityMode == quality &&
@@ -342,10 +338,6 @@ int main()
 							up.controller.applied.dlssPreset = after;
 							Require(up.CanSkipPhysicalRelatch(),
 								"An already matching DLSS provider must retain no-op reuse");
-						} else {
-							Require(result.disposition == Disposition::AppliedSynchronously && up.queueCalls == 0 &&
-										up.settings.dlssPreset == after && up.historyResets == 1,
-								"SE/AE must retain synchronous preset updates and temporal history reset");
 						}
 						++cases;
 					}
@@ -353,7 +345,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	for (auto disposition : { Queue::Rejected, Queue::Deferred, Queue::Coalesced }) {
 		Upscaling up;
 		up.queueDisposition = disposition;

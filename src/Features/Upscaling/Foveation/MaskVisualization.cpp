@@ -28,7 +28,7 @@ void Upscaling::EndFoveatedMaskVisualization()
 
 bool Upscaling::IsFoveatedMaskVisualizationEnabled(UpscaleMethod a_upscaleMethod) const
 {
-	return globals::game::isVR && IsFoveatedVendorDispatchRequested(settings, a_upscaleMethod) &&
+	return IsFoveatedVendorDispatchRequested(settings, a_upscaleMethod) &&
 	       settings.foveatedPeripheryMaskVisualization && globals::state &&
 	       !globals::state->pendingPostLoadRuntimeReset &&
 	       !IsMainMenuContextActive() && !IsLoadingMenuContextActive() &&
@@ -38,7 +38,7 @@ bool Upscaling::IsFoveatedMaskVisualizationEnabled(UpscaleMethod a_upscaleMethod
 bool Upscaling::DispatchFoveatedMaskVisualization(uint32_t a_eyeIndex, uint32_t a_inputWidth, uint32_t a_inputHeight)
 {
 	auto* context = globals::d3d::context;
-	if (!globals::game::isVR || a_eyeIndex >= std::size(vrIntermediateColorOut) ||
+	if (a_eyeIndex >= std::size(vrIntermediateColorOut) ||
 		!context || !settings.foveatedPeripheryMaskVisualization || IsSubmitStageDeviceLost())
 		return false;
 	const auto& input = vrIntermediateColorIn[a_eyeIndex];

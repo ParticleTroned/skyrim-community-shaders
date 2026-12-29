@@ -3,7 +3,6 @@
 
 #include "Common/VR.hlsli"
 
-#if defined(VR)
 namespace VRStereoEffects
 {
 	/** Clamps a dynamic-resolution SBS UV to a horizontal texel center within the selected eye. */
@@ -45,6 +44,5 @@ namespace VRStereoEffects
 		return Stereo::ClampToEyeUV(stereoUV, eyeIndex, uint2(width, height));
 	}
 }
-#endif
 
 #endif

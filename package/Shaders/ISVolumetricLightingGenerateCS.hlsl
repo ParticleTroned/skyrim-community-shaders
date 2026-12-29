@@ -33,23 +33,6 @@ RWTexture3D<float> DensityRW : register(u0);
 
 cbuffer PerTechnique : register(b0)
 {
-#	ifndef VR
-	row_major float4x4 CameraViewProj[1] : packoffset(c0);
-	row_major float4x4 CameraViewProjInverse[1] : packoffset(c4);
-	float4x3 ShadowMapProj[1][3] : packoffset(c8);
-	float3 EndSplitDistances : packoffset(c17.x);
-	float ShadowMapCount : packoffset(c17.w);
-	float EnableShadowCasting : packoffset(c18);
-	float3 DirLightDirection : packoffset(c19);
-	float3 TextureDimensions : packoffset(c20);
-	float3 WindInput[1] : packoffset(c21);
-	float InverseDensityScale : packoffset(c21.w);
-	float3 PosAdjust[1] : packoffset(c22);
-	float IterationIndex : packoffset(c22.w);
-	float PhaseContribution : packoffset(c23.x);
-	float PhaseScattering : packoffset(c23.y);
-	float DensityContribution : packoffset(c23.z);
-#	else
 	row_major float4x4 CameraViewProj[2] : packoffset(c0);
 	row_major float4x4 CameraViewProjInverse[2] : packoffset(c8);
 	float4x3 ShadowMapProj[2][3] : packoffset(c16);
@@ -65,7 +48,6 @@ cbuffer PerTechnique : register(b0)
 	float PhaseContribution : packoffset(c42.x);
 	float PhaseScattering : packoffset(c42.y);
 	float DensityContribution : packoffset(c42.z);
-#	endif
 }
 
 [numthreads(32, 32, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
@@ -123,11 +105,7 @@ cbuffer PerTechnique : register(b0)
 	float densityFactor = noise * (1 - 0.75 * smoothstep(0, 1, saturate(2 * positionWS.z / 300)));
 	float densityContribution = lerp(1, densityFactor, DensityContribution);
 
-#	if defined(VR)
 	float3 viewDirection = normalize(FrameBuffer::ViewToWorld(float3(0.0, 0.0, 0.0), true, eyeIndex) - positionWS.xyz);
-#	else
-	float3 viewDirection = normalize(-positionWS.xyz);
-#	endif
 	float LdotN = dot(viewDirection, DirLightDirection);
 	float phaseFactor = (1 - PhaseScattering * PhaseScattering) * rcp(4 * Math::PI * (1 - LdotN * PhaseScattering));
 	float phaseContribution = lerp(1, phaseFactor, PhaseContribution);

@@ -20,9 +20,7 @@ struct VS_INPUT
 	float4 InstanceData2: TEXCOORD5;
 	float4 InstanceData3: TEXCOORD6;
 	float4 InstanceData4: TEXCOORD7;
-#	if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR
 };
 #endif
 
@@ -39,11 +37,9 @@ struct VS_OUTPUT
 #endif  // RENDER_DEPTH
 	float4 ViewPosition: POSITION3;
 
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
 	uint EyeIndex: EYEIDX0;
-#endif  // VR
 };
 
 #ifdef VSHADER
@@ -54,24 +50,16 @@ cbuffer PerTechnique : register(b0)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	row_major float4x4 WorldViewProj[1] : packoffset(c0);
-	row_major float4x4 World[1] : packoffset(c4);
-	row_major float4x4 PreviousWorld[1] : packoffset(c8);
-#	else
 	row_major float4x4 WorldViewProj[2] : packoffset(c0);
 	row_major float4x4 World[2] : packoffset(c8);
 	row_major float4x4 PreviousWorld[2] : packoffset(c16);
-#	endif  // !VR
 };
 
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
 		input.InstanceID
-#	endif  // VR
 	);
 
 	float3 scaledModelPosition = input.InstanceData1.www * input.Position.xyz;
@@ -94,13 +82,11 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.Position = viewPosition;
 	vsout.TexCoord = float3(input.TexCoord0.xy, FogParam.z);
 
-#	ifdef VR
 	vsout.EyeIndex = eyeIndex;
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.Position, eyeIndex);
 	vsout.Position = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 
 	return vsout;
 }
@@ -129,13 +115,6 @@ struct PS_OUTPUT
 SamplerState SampDiffuse : register(s0);
 
 Texture2D<float4> TexDiffuse : register(t0);
-
-#	if !defined(VR)
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif  // !VR
 
 cbuffer PerFrame : register(b12)
 {
@@ -199,11 +178,7 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
-#	if !defined(VR)
-	uint eyeIndex = 0;
-#	else
 	uint eyeIndex = input.EyeIndex;
-#	endif  // !VR
 
 #	if defined(RENDER_DEPTH)
 	uint2 temp = uint2(input.Position.xy);

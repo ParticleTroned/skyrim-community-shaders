@@ -6,13 +6,11 @@
 #include "Common/VR.hlsli"
 #include "Common/VRReproject.hlsli"
 
-#ifdef VR
-
-#	if defined(TERRAIN_BLENDING) || defined(REVERSE_Z)
+#if defined(TERRAIN_BLENDING) || defined(REVERSE_Z)
 Texture2D<float> SrcDepthTexture : register(t0);
-#	else
+#else
 Texture2D<unorm float> SrcDepthTexture : register(t0);
-#	endif
+#endif
 Texture2D<unorm float> SrcShadowTexture : register(t1);
 
 RWTexture2D<unorm float> OutShadowTexture : register(u0);
@@ -70,5 +68,3 @@ static const bool kUseUnjitteredStereoReprojection = true;
 	result = SrcShadowTexture[reprojection.otherPx];
 	OutShadowTexture[dtid] = result;
 }
-
-#endif  // VR

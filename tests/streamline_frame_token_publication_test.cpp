@@ -308,26 +308,6 @@ namespace
 	{
 		using namespace CSX::NvidiaPipelinePolicy;
 
-		InteropFenceSequence fences;
-		const auto firstProducer = fences.Next();
-		const auto firstConsumer = fences.Next();
-		if (!firstProducer || *firstProducer != 1u ||
-			!firstConsumer || *firstConsumer != 2u)
-			return false;
-		fences.Reset();
-		if (fences.Next() != 1u)
-			return false;
-
-		if (ResolveBackendBufferCount(0u, 1u) != 2u ||
-			ResolveBackendBufferCount(1u, 1u) != 2u ||
-			ResolveBackendBufferCount(2u, 1u))
-			return false;
-
-		if (!CanContinueBasePresentation(true, false) ||
-			!CanContinueBasePresentation(false, true) ||
-			CanContinueBasePresentation(false, false))
-			return false;
-
 		if (MustRetainModuleAfterShutdown(false, false) ||
 			MustRetainModuleAfterShutdown(true, true) ||
 			!MustRetainModuleAfterShutdown(true, false))
@@ -339,78 +319,6 @@ namespace
 		return dlssOnly.core && dlssOnly.dlss && !dlssOnly.reflex && !dlssOnly.pcl &&
 		       reflexOnly.core && !reflexOnly.dlss && reflexOnly.reflex && !reflexOnly.pcl &&
 		       !noCore.core && !noCore.dlss && !noCore.reflex && !noCore.pcl;
-	}
-
-	bool TestProxyLifecycleAndPublicContracts()
-	{
-		using namespace CSX::NvidiaPipelinePolicy;
-
-		std::atomic_bool quarantinedActive{ false };
-		ProxyLifecycleGate quarantined;
-		if (!quarantined.TryBeginConstruction())
-			return false;
-		auto competingConstruction = std::async(std::launch::async, [&]() {
-			return quarantined.TryBeginConstruction();
-		});
-		if (competingConstruction.get() || !quarantined.Publish(quarantinedActive) ||
-			!quarantined.BeginRetirement())
-			return false;
-		auto duringRetirement = std::async(std::launch::async, [&]() {
-			return quarantined.TryBeginConstruction();
-		});
-		quarantined.CompleteRetirement(false, quarantinedActive);
-		if (duringRetirement.get() ||
-			quarantinedActive.load(std::memory_order_acquire) ||
-			quarantined.GetState() != ProxyLifecycleState::TeardownQuarantined ||
-			quarantined.TryBeginConstruction())
-			return false;
-
-		std::atomic_bool reusableActive{ false };
-		ProxyLifecycleGate reusable;
-		if (!reusable.TryBeginConstruction() || !reusable.Publish(reusableActive) ||
-			!reusable.BeginRetirement())
-			return false;
-		reusable.CompleteRetirement(true, reusableActive);
-		if (reusable.GetState() != ProxyLifecycleState::Available ||
-			reusableActive.load(std::memory_order_acquire) ||
-			!reusable.TryBeginConstruction())
-			return false;
-		reusable.CancelConstruction(true, reusableActive);
-		ProxyLifecycleGate failedCandidate;
-		std::atomic_bool failedCandidateActive{ false };
-		if (!failedCandidate.TryBeginConstruction())
-			return false;
-		failedCandidate.CancelConstruction(false, failedCandidateActive);
-		if (failedCandidate.GetState() != ProxyLifecycleState::TeardownQuarantined ||
-			failedCandidate.TryBeginConstruction())
-			return false;
-
-		const PublicSwapChainContract supported{
-			.bufferCount = 1,
-			.sampleCount = 1,
-			.sampleQuality = 0,
-			.format = 28,
-			.windowed = true,
-			.hasOutputWindow = true,
-			.usage = kRenderTargetOutputUsage,
-		};
-		auto unsupported = supported;
-		unsupported.sampleCount = 4;
-		auto unsupportedUsage = supported;
-		unsupportedUsage.usage |= 0x10;
-		if (!IsPublicSwapChainContractSupported(supported) ||
-			IsPublicSwapChainContractSupported(unsupported) ||
-			IsPublicSwapChainContractSupported(unsupportedUsage))
-			return false;
-
-		if (ClassifyPresentResult(false, false) != PresentResultDisposition::Presented ||
-			ClassifyPresentResult(true, true) != PresentResultDisposition::Retryable ||
-			ClassifyPresentResult(true, false) != PresentResultDisposition::Fatal)
-			return false;
-
-		return ClassifyBoundedCopy(true, true) == BoundedCopyResult::Complete &&
-		       ClassifyBoundedCopy(true, false) == BoundedCopyResult::Truncated &&
-		       ClassifyBoundedCopy(false, false) == BoundedCopyResult::Unreadable;
 	}
 
 	bool TestComIdentityPolicy()
@@ -465,7 +373,6 @@ int main()
 	               TestLifecycleResetCannotReopenStaleFrame() &&
 	               TestFrameCounterWrapRemainsMonotonic() &&
 	               TestOptionalPipelinePolicies() &&
-	               TestProxyLifecycleAndPublicContracts() &&
 	               TestComIdentityPolicy() &&
 	               TestBoundedLogCopy() ?
 	           0 :

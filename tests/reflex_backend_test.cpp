@@ -238,7 +238,7 @@ namespace
 		const auto& disabled = native.writes.back();
 		Check(!disabled.bLowLatencyMode && !disabled.bLowLatencyBoost &&
 				  !disabled.bUseMarkersToOptimize && !disabled.minimumIntervalUs,
-			"Frame Generation disable must clear every active native field");
+			"Reflex disable must clear every active native field");
 	}
 
 	void DisableAndDeviceLifetime(ID3D11Device* a_device, ID3D11Device* a_other)
@@ -255,7 +255,7 @@ namespace
 		native.settingsResult = NVAPI_ERROR;
 		auto result = backend.Disable(2);
 		Check(!result.disabled && result.status.pending && result.status.accepted == kOn,
-			"Failed native disable must reject Frame Generation");
+			"Failed native disable must report failure");
 		native.settingsResult = NVAPI_OK;
 		Check(backend.Disable(102).disabled, "Disable can recover only with native acceptance");
 		const auto generation = backend.GetStatus().deviceGeneration;

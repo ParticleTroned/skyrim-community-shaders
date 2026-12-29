@@ -69,10 +69,10 @@ def parse_version(value: str) -> tuple[int, int, int]:
 
 def core_line() -> tuple[int, int]:
     presets = json.loads(Path("CMakePresets.json").read_text(encoding="utf-8"))
-    label = next(p for p in presets["configurePresets"] if p["name"] == "ALL")["cacheVariables"]["CSX_VERSION"]
+    label = next(p for p in presets["configurePresets"] if p["name"] == "VR")["cacheVariables"]["CSX_VERSION"]
     match = re.fullmatch(r"([0-9]+)\.([0-9]+)-VR", label)
     if not match:
-        raise ValueError("The universal release preset must identify the VR line")
+        raise ValueError("The VR release preset must identify the VR line")
     return int(match[1]), int(match[2])
 
 
@@ -92,7 +92,7 @@ def previous_tag(version: tuple[int, int, int]) -> str:
 def plan(expected: str) -> dict[str, str]:
     version = parse_version(expected)
     if version[:2] != core_line():
-        raise ValueError("Release version does not match the universal core line")
+        raise ValueError("Release version does not match the VR core line")
     if git("status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("Release preparation requires a clean checkout")
     base = previous_tag(version)
@@ -139,9 +139,8 @@ def main() -> None:
                 "features are bundled, including Visuals, Performance Tuning,\n"
                 "Wetterness, Unified Water, Hair Specular and the terrain features.\n"
                 "Separate feature or shader-cache downloads are not required.\n\n"
-                "Production universal SE/AE/VR core, DevBench and Tracy disabled.\n"
-                "The FOMOD offers VR, SE/AE, or no prebuilt cache. Both runtime\n"
-                "caches include Water, DOF and reflection shaders.\n",
+                "Production Skyrim VR core, DevBench and Tracy disabled.\n"
+                "The optional prebuilt VR cache includes Water, DOF and reflection shaders.\n",
                 encoding="utf-8",
             )
     elif args.action == "build-version":
@@ -149,7 +148,7 @@ def main() -> None:
         if args.tag.startswith("csx"):
             value = args.tag[3:]
             if parse_version(value)[:2] != core_line():
-                raise ValueError("Tag and universal core release lines disagree")
+                raise ValueError("Tag and VR core release lines disagree")
         result = {"release_version": value}
     elif args.action == "strip-audit":
         args.notes.write_text(strip_feature_audit(args.notes.read_text(encoding="utf-8")) + "\n", encoding="utf-8")

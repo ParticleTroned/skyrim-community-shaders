@@ -5,10 +5,10 @@ file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Menu/ProfilingRenderer.cpp" source)
 extract_between("${source}"
-    "static constexpr float kGraphHeadroomScale" "#ifdef ENABLE_SKYRIM_VR"
+    "static constexpr float kGraphHeadroomScale" "static constexpr auto kOpenVRTimingRetryDelay"
     "profiling_constants.h")
 extract_between("${source}"
-    "static bool IsPositiveFinite" "struct TimingAverage"
+    "static bool IsPositiveFinite" "struct OpenVRGameTimingCache"
     "profiling_validity.h")
 extract_between("${source}"
     "static int ScaleToUiInt" "void ProfilingRenderer::RenderTimingModeToggle"

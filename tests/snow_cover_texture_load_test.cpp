@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -150,7 +151,7 @@ struct SnowCover
 		uint32_t LandscapeSnowColorMask = 0;
 	} wsettings;
 	std::array<std::string, 2> landscapeSnowColorPaths;
-	std::array<std::string, 2> landscapeSnowColorKeys;
+	std::optional<std::array<RE::BSFixedString, 2>> landscapeSnowColorKeys;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 7> views;
 	Util::HeightMap snowMap;
 	bool LoadTextures();
@@ -163,6 +164,7 @@ int main()
 		Reset();
 		AddSet("textures/snow/main");
 		SnowCover same;
+		Require(!same.landscapeSnowColorKeys, "A query-only host must never own game string keys");
 		same.mainTexture = "textures/snow/main";
 		same.alternateTexture = "TEXTURES/SNOW/MAIN";
 		Require(same.LoadTextures(), "Alias textures failed to load");
@@ -197,12 +199,12 @@ int main()
 			Require(assets.at(Key("textures/snow/color.dds")).reads == (mixedInterpretation ? 2u : 1u),
 				"Identical landscape colors repeated the DDS read");
 			Require(landscape.wsettings.LandscapeSnowColorMask == (mixedInterpretation ? 7u : 15u), "Sharing changed landscape color flags");
-			Require(landscape.landscapeSnowColorKeys[0] == Util::NormalizeTexturePath("textures/snow/color.dds") &&
-						landscape.landscapeSnowColorKeys[0] == landscape.landscapeSnowColorKeys[1],
+			const auto& keys = landscape.landscapeSnowColorKeys.value();
+			Require(keys[0] == Util::NormalizeTexturePath("textures/snow/color.dds") && keys[0] == keys[1],
 				"Terrain keys must retain the loaded normalized source identity");
 			landscape.useLandscapeSnowColor = false;
 			Require(landscape.LoadTextures() && landscape.wsettings.LandscapeSnowColorMask == 0 &&
-						landscape.landscapeSnowColorKeys[0].empty() && landscape.landscapeSnowColorKeys[1].empty(),
+						!landscape.landscapeSnowColorKeys,
 				"Turning matching off retained stale terrain correction");
 		}
 
@@ -214,18 +216,18 @@ int main()
 		SnowCover refreshed;
 		refreshed.useLandscapeSnowColor = true;
 		Require(refreshed.LoadTextures() && refreshed.wsettings.LandscapeSnowColorMask == 3u, "Initial landscape source load failed");
-		const auto staleKey = refreshed.landscapeSnowColorKeys[0];
+		const auto staleKey = refreshed.landscapeSnowColorKeys.value()[0];
 		assets.erase(Key("textures/snow/main.dds"));
 		Require(refreshed.LoadTextures() && refreshed.wsettings.LandscapeSnowColorMask == 2u &&
-					refreshed.landscapeSnowColorKeys[0].empty() && refreshed.landscapeSnowColorPaths[0].empty(),
+					refreshed.landscapeSnowColorKeys.value()[0].empty() && refreshed.landscapeSnowColorPaths[0].empty(),
 			"Failed source reload retained a matching identity or disabled the valid alternate");
-		Require(!SnowSourceColor::MatchesLegacy(staleKey, refreshed.landscapeSnowColorKeys, refreshed.wsettings.LandscapeSnowColorMask),
+		Require(!SnowSourceColor::MatchesLegacy(staleKey, refreshed.landscapeSnowColorKeys.value(), refreshed.wsettings.LandscapeSnowColorMask),
 			"A failed source inherited matching from the remaining alternate");
 		assets.emplace(Key("textures/snow/winter.dds"), Asset{});
 		landscapeSources[0].path = "textures/snow/winter.dds";
 		Require(refreshed.LoadTextures() && refreshed.wsettings.LandscapeSnowColorMask == 3u &&
-					!SnowSourceColor::MatchesLegacy(staleKey, refreshed.landscapeSnowColorKeys, refreshed.wsettings.LandscapeSnowColorMask) &&
-					SnowSourceColor::MatchesLegacy(Util::NormalizeTexturePath("textures/snow/winter.dds"), refreshed.landscapeSnowColorKeys, refreshed.wsettings.LandscapeSnowColorMask),
+					!SnowSourceColor::MatchesLegacy(staleKey, refreshed.landscapeSnowColorKeys.value(), refreshed.wsettings.LandscapeSnowColorMask) &&
+					SnowSourceColor::MatchesLegacy(Util::NormalizeTexturePath("textures/snow/winter.dds"), refreshed.landscapeSnowColorKeys.value(), refreshed.wsettings.LandscapeSnowColorMask),
 			"A seasonal reload retained an old terrain identity or failed to publish the replacement");
 
 		Reset();

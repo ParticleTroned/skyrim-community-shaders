@@ -124,9 +124,9 @@ add_custom_target(
 # Incremental local validation: compile only the shaders affected by the
 # current working-tree diff (vs HEAD). Mirrors the CI incremental path but
 # derives the change set from git instead of a precomputed list. Override
-# the config with -DVALIDATE_CHANGED_CONFIG=... (defaults to Flatrim).
+# the config with -DVALIDATE_CHANGED_CONFIG=... (defaults to Skyrim VR).
 set(VALIDATE_CHANGED_CONFIG
-    "${CMAKE_SOURCE_DIR}/.github/configs/shader-validation.yaml"
+    "${CMAKE_SOURCE_DIR}/.github/configs/shader-validation-vr.yaml"
     CACHE FILEPATH
     "hlslkit config used by the validate_changed target"
 )

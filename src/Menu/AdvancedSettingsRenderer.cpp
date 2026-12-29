@@ -44,7 +44,7 @@ void AdvancedSettingsRenderer::RenderRenderDocSettings(const std::function<void(
 void AdvancedSettingsRenderer::RenderPage(const std::function<void()>& a_renderDoc)
 {
 	const MenuUI::FeatureScope builtinScope(nullptr);
-	MenuUI::SettingsPage page("DevTools", { { "renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", "RenderDoc capture and files" }, { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Stutters", "Record stutters and prepare test scenes.", "Stutter recording and scene preparation" }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state", globals::game::isVR } }, "Dev Tools", "Capture RenderDoc frames, manage shaders and caches, or inspect and test rendering.");
+	MenuUI::SettingsPage page("DevTools", { { "renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", "RenderDoc capture and files" }, { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Stutters", "Record stutters and prepare test scenes.", "Stutter recording and scene preparation" }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state" } }, "Dev Tools", "Capture RenderDoc frames, manage shaders and caches, or inspect and test rendering.");
 	if (a_renderDoc) {
 		if (page.Is("renderdoc")) {
 			const MenuUI::SettingsSearch::PageScope searchScope("DevTools");
@@ -103,18 +103,14 @@ void AdvancedSettingsRenderer::RenderShaderCacheStatus()
 		} else {
 			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Wrong Shader Cache Installed");
-			Util::Text::WrappedWarning(installationIssue == InstallationIssue::FlatCacheInVR ?
-										   "This shader cache was built for Skyrim SE/AE, but you are running Skyrim VR." :
-										   "This shader cache was built for Skyrim VR, but you are running Skyrim SE/AE.");
+			Util::Text::WrappedWarning("This shader cache is incompatible with Skyrim VR.");
 		}
 		ImGui::TextWrapped("%s", "Shaders compiled in this session cannot be saved. They will need to compile again after restarting until the cache installation is repaired.");
 		ImGui::Spacing();
 		if (installationIssue == InstallationIssue::InvalidPack) {
 			ImGui::TextWrapped("%s", "Check CSX.log for the cause. Resolve any file-access or compatibility issue, or reinstall the matching shader cache from the CSX installer, then restart the game.");
 		} else {
-			ImGui::TextWrapped("%s", installationIssue == InstallationIssue::FlatCacheInVR ?
-										 "Reinstall the Skyrim VR shader cache from the CSX installer, then restart the game." :
-										 "Reinstall the Skyrim SE/AE shader cache from the CSX installer, then restart the game.");
+			ImGui::TextWrapped("%s", "Reinstall the Skyrim VR shader cache from the CSX installer, then restart the game.");
 		}
 		return;
 	}
@@ -332,7 +328,7 @@ void AdvancedSettingsRenderer::RenderShaderThreading()
 			"Open the menu immediately; compile shaders in the background at startup. Skips waiting, not compilation. Applies next launch; default off.");
 	}
 
-	if (globals::game::isVR) {
+	{
 		Util::Widgets::Checkbox("Show Compilation HUD in VR", &menuSettings.ShowCompilationHUDInVR);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text(

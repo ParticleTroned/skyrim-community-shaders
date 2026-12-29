@@ -281,8 +281,8 @@ namespace MenuUI::PerformancePage
 		json Resolve(std::string_view a_profile, json* a_settings = nullptr, json* skipped = nullptr)
 		{
 			if (ProfileName(a_profile) != PerformanceProfiles::Names[3])
-				return PerformanceProfiles::BuiltIn(a_profile, REL::Module::IsVR(), PerformancePresets::Hardware()->rendering);
-			auto choices = user.Resolve(REL::Module::IsVR());
+				return PerformanceProfiles::BuiltIn(a_profile, PerformancePresets::Hardware()->rendering);
+			auto choices = user.Resolve();
 			SelectPerformanceSettings(user.settings, { .settings = a_settings, .resolvedPresets = &choices.at("presets"), .skipped = skipped });
 			return choices;
 		}
@@ -297,7 +297,7 @@ namespace MenuUI::PerformancePage
 		json MakeIncludedFeatureChoices(bool a_current)
 		{
 			auto selections = json::object();
-			const auto resolved = user.Resolve(REL::Module::IsVR());
+			const auto resolved = user.Resolve();
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (!IsAvailable(feature) || !IsSelectable(feature))
 					continue;
@@ -849,7 +849,7 @@ namespace MenuUI::PerformancePage
 
 	nlohmann::json SetBase(std::string_view a_profile)
 	{
-		if (a_profile == "Automatic" || PerformanceProfiles::BuiltIn(a_profile, REL::Module::IsVR()).is_null())
+		if (a_profile == "Automatic" || PerformanceProfiles::BuiltIn(a_profile).is_null())
 			return { { "accepted", false }, { "error", "Unknown base profile." } };
 		if (const auto* reason = PrepareProfileMutation())
 			return { { "accepted", false }, { "error", reason } };
@@ -1225,12 +1225,12 @@ namespace MenuUI::PerformancePage
 				candidate["features"][name] = enabled;
 				continue;
 			}
-			auto upscaling = user.Resolve(REL::Module::IsVR()).at("upscaling");
+			auto upscaling = user.Resolve().at("upscaling");
 			if (!enabled.get<bool>()) {
 				upscaling["upscaleMethod"] = 0;
 				upscaling["upscaleMethodNoDLSS"] = 0;
 			} else if (Upscaling::ResolvePerformanceCostMeasurementMethod(upscaling.at("upscaleMethod"), upscaling.at("upscaleMethodNoDLSS")) == Upscaling::UpscaleMethod::kNONE) {
-				upscaling = CurrentUpscalingMethod() != Upscaling::UpscaleMethod::kNONE ? CaptureUpscaling() : PerformanceProfiles::BuiltIn(user.base, REL::Module::IsVR()).at("upscaling");
+				upscaling = CurrentUpscalingMethod() != Upscaling::UpscaleMethod::kNONE ? CaptureUpscaling() : PerformanceProfiles::BuiltIn(user.base).at("upscaling");
 			}
 			candidate["upscaling"] = std::move(upscaling);
 		}

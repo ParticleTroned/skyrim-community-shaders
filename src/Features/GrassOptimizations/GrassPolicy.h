@@ -173,8 +173,8 @@ namespace GrassPolicy
 	{
 		return resident <= budget && replacement <= budget - resident;
 	}
-	/** @brief Float offset of the native wind vector in flat or stereo geometry constants. */
-	constexpr uint32_t WindVectorOffset(bool vr) { return (vr ? 33u : 17u) * 4; }
+	/** @brief Float offset of the native wind vector in stereo geometry constants. */
+	constexpr uint32_t WindVectorOffset() { return 33u * 4; }
 
 	/** @brief Track rendered wind independently of the cell selected to represent a batch. */
 	struct WindHistory

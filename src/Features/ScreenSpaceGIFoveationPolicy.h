@@ -6,7 +6,6 @@ namespace ScreenSpaceGIFoveation
 	enum class BlockReason
 	{
 		None,
-		NotVR,
 		FeatureInactive,
 		OCUSelected,
 		GIRequested,
@@ -21,7 +20,6 @@ namespace ScreenSpaceGIFoveation
 	{
 		switch (a_reason) {
 		case BlockReason::None: return "none";
-		case BlockReason::NotVR: return "not_vr";
 		case BlockReason::FeatureInactive: return "feature_inactive";
 		case BlockReason::OCUSelected: return "ocu_selected";
 		case BlockReason::GIRequested: return "gi_requested";
@@ -52,7 +50,6 @@ namespace ScreenSpaceGIFoveation
 				return "SSGI FOV not selected.";
 			switch (blockReason) {
 			case BlockReason::None: return "SSGI FOV active: fitted-mask AO.";
-			case BlockReason::NotVR: return "SSGI FOV is available only in VR.";
 			case BlockReason::FeatureInactive: return "SSGI FOV requires enabled Screen Space GI.";
 			case BlockReason::OCUSelected: return "OCU peripheral sampling selected; shared-mask AO bypassed.";
 			case BlockReason::GIRequested: return "Regular SSGI selected to preserve GI.";
@@ -67,11 +64,9 @@ namespace ScreenSpaceGIFoveation
 
 	/** The masked route supports full-resolution AO without temporal or stereo history. */
 	template <class Settings>
-	constexpr Status Resolve(const Settings& a_settings, bool a_isVR, bool a_sharedMaskActive, bool a_featureActive = true)
+	constexpr Status Resolve(const Settings& a_settings, bool a_sharedMaskActive, bool a_featureActive = true)
 	{
 		const auto result = [&](BlockReason a_reason) { return Status{ a_settings.EnableFoveated, a_reason }; };
-		if (!a_isVR)
-			return result(BlockReason::NotVR);
 		if (!a_featureActive)
 			return result(BlockReason::FeatureInactive);
 		if (a_settings.ExperimentalOCUEffectFoveation)

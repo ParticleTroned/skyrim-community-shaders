@@ -54,10 +54,6 @@ struct VR
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = false;
-	}
 	struct Menu
 	{
 		int dirtyChecks = 0;
@@ -137,9 +133,6 @@ try {
 		VR::DrawDesktopInterfaceSettings();
 		VR::DrawInterfaceDiagnostics();
 	};
-	drawAll();
-	require(menuDraws + controlDraws + desktopDraws + popupDraws + diagnosticDraws == 0, "SE/AE must not render VR interface controls");
-	globals::game::isVR = true;
 	for (bool loaded : { false, true }) {
 		for (bool renderingEnabled : { false, true }) {
 			auto& vr = globals::features::vr;

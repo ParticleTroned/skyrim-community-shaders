@@ -75,7 +75,7 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
     compile-on-miss behavior. No permutations are added to the live renderer.
     Depth macros follow active depth state, separately from feature loading.
     """
-    if runtime not in {"SE", "VR"}:
+    if runtime != "VR":
         raise ValueError(f"invalid runtime: {runtime}")
     requests = []
 
@@ -83,7 +83,7 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
         if feature is not None and not features.get(feature, False):
             return
         macros = list(defines)
-        if runtime == "VR" and not any(name == "VR" for name, _ in macros):
+        if not any(name == "VR" for name, _ in macros):
             macros.append(("VR", ""))
         macros.extend(((STAGES[profile][0], ""), ("WINPC", ""), ("DX11", "")))
         if reverse_z_enabled and features.get("ReverseZ", False) and not any(name == "REVERSE_Z" for name, _ in macros):
@@ -95,17 +95,16 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             requests.append({"source": validate_source(source), "profile": profile, "entry": "main",
                              "defines": [], "flags": flags, "input_contract": input_contract})
 
-    if runtime == "VR":
-        for source, profile in (
-            ("ReverseZ/OccluderDepthDownscalePS.hlsl", "ps_5_0"),
-            ("ReverseZ/OccluderBoxVS.hlsl", "vs_5_0"),
-            ("ReverseZ/HiddenAreaMeshVS.hlsl", "vs_5_0"),
-        ):
-            add(source, feature="ReverseZ", profile=profile)
-        for source, profile in (("VR/InSceneOverlay.vs.hlsl", "vs_5_0"),
-                                ("VR/InSceneOverlay.ps.hlsl", "ps_5_0")):
-            add_exact(source, profile, EXACT_INPUT_FLAGS, "ExactShaderInputs.v1:standard", feature="VR")
-        add("Upscaling/VRMenuLayerCompositePS.hlsl", feature="Upscaling", profile="ps_5_0")
+    for source, profile in (
+        ("ReverseZ/OccluderDepthDownscalePS.hlsl", "ps_5_0"),
+        ("ReverseZ/OccluderBoxVS.hlsl", "vs_5_0"),
+        ("ReverseZ/HiddenAreaMeshVS.hlsl", "vs_5_0"),
+    ):
+        add(source, feature="ReverseZ", profile=profile)
+    for source, profile in (("VR/InSceneOverlay.vs.hlsl", "vs_5_0"),
+                            ("VR/InSceneOverlay.ps.hlsl", "ps_5_0")):
+        add_exact(source, profile, EXACT_INPUT_FLAGS, "ExactShaderInputs.v1:standard", feature="VR")
+    add("Upscaling/VRMenuLayerCompositePS.hlsl", feature="Upscaling", profile="ps_5_0")
     add_exact("GrassOptimizations/GrassInstanceSignatureVS.hlsl", "vs_5_0",
               EXACT_INPUT_FLAGS | WARNINGS_AS_ERRORS, "ExactShaderInputs.v1:none", feature="GrassOptimizations")
     for source in ("CopyShadowDataCS.hlsl", "Common/DepthPyramidBaseCS.hlsl", "Common/DepthPyramidSPD.hlsl"):
@@ -114,22 +113,16 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
         add("UnderwaterFogToDepthOfField.hlsl", profile=profile)
     add("Common/DepthPyramidBaseCS.hlsl", [("BASE_REDUCTION", "4")])
     add("Common/Glints/noisegen.cs.hlsl")
-    for source, profile, entry in (
-        ("Menu/BackgroundBlurHorizontal.hlsl", "vs_5_0", "VS_Main"),
-        ("Menu/BackgroundBlurHorizontal.hlsl", "ps_5_0", "PS_Main"),
-        ("Menu/BackgroundBlurVertical.hlsl", "ps_5_0", "PS_Main"),
-    ):
-        add(source, profile=profile, entry=entry)
     for source in ("Upscaling/RCAS/RCAS.hlsl", "Upscaling/LumaSharpen/LumaSharpen.hlsl"):
         for macros in ((), (("MOTION_ADAPTIVE", "1"),)):
             add(source, macros, feature="Upscaling")
     add("Upscaling/UpscaleVS.hlsl", feature="Upscaling", profile="vs_5_0")
-    add("Upscaling/UnderwaterMaskUpscalePS.hlsl", feature="Upscaling", profile="ps_5_0")
+    for source in ("DepthRefractionUpscalePS.hlsl", "UnderwaterMaskUpscalePS.hlsl"):
+        add("Upscaling/" + source, feature="Upscaling", profile="ps_5_0")
     for macros in ((), (("DLSS", ""), ("DEPTH_OUTPUT", "")), (("FSR", ""), ("DEPTH_OUTPUT", ""))):
         add("Upscaling/EncodeTexturesCS.hlsl", macros, feature="Upscaling")
-    if runtime == "VR":
-        for source in ("ClearHMDMaskCS.hlsl", "FoveatedPeripheryCS.hlsl", "SubmitStageStretchCS.hlsl"):
-            add("Upscaling/" + source, feature="Upscaling")
+    for source in ("ClearHMDMaskCS.hlsl", "FoveatedPeripheryCS.hlsl", "SubmitStageStretchCS.hlsl"):
+        add("Upscaling/" + source, feature="Upscaling")
     for source, feature in (
         ("GrassCollision/CollisionUpdateCS.hlsl", "GrassCollision"),
         ("GrassCollision/BasicCollisionUpdateCS.hlsl", "GrassCollision"),
@@ -174,19 +167,15 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
                     macros.append((name, None))
             if ao_only:
                 macros.append(("SSGI_AO_ONLY", None))
-            if runtime == "VR":
-                macros.append(("FRAMEBUFFER", None))
+            macros.append(("FRAMEBUFFER", None))
             add("DeferredCompositeCS.hlsl", macros)
-    if runtime == "VR":
-        add("VR/StereoBlendCS.hlsl", [("FRAMEBUFFER", "")], feature="VR")
+    add("VR/StereoBlendCS.hlsl", [("FRAMEBUFFER", "")], feature="VR")
     for terrain in (False, True) if features.get("TerrainBlending") else (False,):
         depth = [("TERRAIN_BLENDING", "")] if terrain else []
-        if runtime == "VR":
-            for name in ("ShadowReprojectCS.hlsl", "StereoSyncCS.hlsl"):
-                add("ScreenSpaceShadows/" + name, [*depth, ("FRAMEBUFFER", "")], feature="ScreenSpaceShadows")
-        # VR uses integer per-eye counts; flat rendering quantizes counts to eight.
-        for count in range(1, 129) if runtime == "VR" else range(8, 257, 8):
-            for right in (False, True) if runtime == "VR" else (False,):
+        for name in ("ShadowReprojectCS.hlsl", "StereoSyncCS.hlsl"):
+            add("ScreenSpaceShadows/" + name, [*depth, ("FRAMEBUFFER", "")], feature="ScreenSpaceShadows")
+        for count in range(1, 129):
+            for right in (False, True):
                 macros = [*depth, ("SAMPLE_COUNT", str(count))] + ([("RIGHT", "")] if right else [])
                 add("ScreenSpaceShadows/RaymarchCS.hlsl", macros, feature="ScreenSpaceShadows")
     # Cover native AO/GI presets and ordinary quality controls independently of
@@ -209,13 +198,12 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
                 ("gi.cs.hlsl", [], True, True, gi_variant, True),
                 ("upsample.cs.hlsl", [], True, gi_variant, gi_variant, False),
             ])
-            if runtime == "VR":
-                gi_macro = [("GI", "")] if gi_variant else []
-                specs.extend([
-                    ("gi.cs.hlsl", [*gi_macro, ("STEREO_EYE0_ONLY", ""), ("FRAMEBUFFER", "")], True, True, False, True),
-                    ("reproject.cs.hlsl", [*gi_macro, ("FRAMEBUFFER", "")], True, False, False, False),
-                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", "")], True, False, gi_variant, False),
-                ])
+            gi_macro = [("GI", "")] if gi_variant else []
+            specs.extend([
+                ("gi.cs.hlsl", [*gi_macro, ("STEREO_EYE0_ONLY", ""), ("FRAMEBUFFER", "")], True, True, False, True),
+                ("reproject.cs.hlsl", [*gi_macro, ("FRAMEBUFFER", "")], True, False, False, False),
+                ("stereoSync.cs.hlsl", [("FRAMEBUFFER", "")], True, False, gi_variant, False),
+            ])
         for name, macros, use_resolution, use_temporal, use_gi, use_adaptive in specs:
             macros = list(macros)
             if use_resolution and resolution:

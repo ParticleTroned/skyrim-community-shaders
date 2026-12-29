@@ -23,7 +23,7 @@ endfunction()
 
 extract_between("${_header}" "static constexpr uint32_t RuntimeAutomaticVersion" "static constexpr std::wstring_view RuntimeUpscalerDllName" "fsr_sdk_versions.h")
 extract_between("${_fidelity}" "bool RuntimeProviderMatchesVersion(" "std::string RuntimeProviderDisplayName(" "fsr_version_under_test.h")
-extract_between("${_upscaling}" "void ApplyLegacyFsr4RuntimeSelectionMigration(" "void ResetVRSpecificUpscalingSettings(" "fsr_migration_under_test.h")
+extract_between("${_upscaling}" "void ApplyLegacyFsr4RuntimeSelectionMigration(" "bool ShouldUseReducedResolutionForUpscaling(" "fsr_migration_under_test.h")
 string(REGEX MATCH "static constexpr [^\n]+ kFsr4RuntimeSelectionSchemaVersion = [^;]+;" _schema "${_settings}")
 if(NOT _schema)
     message(FATAL_ERROR "FSR SDK selection test cannot find migration schema")

@@ -13,14 +13,7 @@ if(DEVBENCH_BRIDGE)
     list(APPEND VCPKG_MANIFEST_FEATURES "devbench-bridge")
 endif()
 
-if(
-    CMAKE_BINARY_DIR MATCHES [[[/\\]build[/\\]AIO-Release$]]
-    OR (DEFINED ENABLE_SKYRIM_VR AND NOT ENABLE_SKYRIM_VR)
-)
-    set(_CSX_VERSION_DEFAULT "3.15-SE")
-else()
-    set(_CSX_VERSION_DEFAULT "3.22-VR")
-endif()
+set(_CSX_VERSION_DEFAULT "3.22-VR")
 
 # Automatic regeneration retains the previous preset. Older local caches
 # with a nonzero patch used the mapped VR line.
@@ -29,7 +22,6 @@ if(
         STREQUAL
         "${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}-VR"
     AND NOT CSX_VERSION STREQUAL _CSX_VERSION_DEFAULT
-    AND _CSX_VERSION_DEFAULT MATCHES "-VR$"
     AND NOT CSX_RELEASE_VERSION
     AND NOT CSX_TEST_BUILD
     AND (
@@ -52,13 +44,10 @@ set(CSX_VERSION
     CACHE STRING
     "Display version for Community Shaders Expanded."
 )
-if(NOT CSX_VERSION MATCHES [[^([0-9]+)\.([0-9]+)-(SE|VR)$]])
-    message(
-        FATAL_ERROR
-        "CSX_VERSION must use the <major>.<minor>-<SE|VR> format."
-    )
+if(NOT CSX_VERSION MATCHES [[^([0-9]+)\.([0-9]+)-VR$]])
+    message(FATAL_ERROR "CSX_VERSION must use the <major>.<minor>-VR format.")
 endif()
-set(CSX_RUNTIME "${CMAKE_MATCH_3}")
+set(CSX_RUNTIME "VR")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/ReleaseVersion.cmake")
 csx_resolve_local_version(
     "${CMAKE_CURRENT_LIST_DIR}/version/local-build.json"
@@ -264,14 +253,6 @@ message("\tCommunity Shaders Expanded version: ${CSX_BUILD_LABEL}")
 # #######################################################################################################################
 include(XSEPlugin)
 
-# CommonLib resolves runtime defaults; every VR-capable DLL includes the guard.
-set(CSX_NVIDIA_BINDING_WORKAROUND
-    "${ENABLE_SKYRIM_VR}"
-    CACHE INTERNAL
-    "Include the verified NVIDIA VR binding workaround"
-    FORCE
-)
-
 # Refresh provenance immediately before every DLL compilation. This is an
 # always-run target by design: configure-time git metadata becomes stale after
 # a checkout, submodule update, or local edit in an existing build directory.
@@ -317,8 +298,8 @@ add_custom_target(
         "TRACY_SUPPORT=${TRACY_SUPPORT}" --build-option
         "NVPERF_SUPPORT=${NVPERF_SUPPORT}" --build-option
         "CSX_GPU_CRASH_LOGGING=${CSX_GPU_CRASH_LOGGING}" --build-option
-        "CSX_NVIDIA_BINDING_WORKAROUND=${CSX_NVIDIA_BINDING_WORKAROUND}"
-        --build-option "ENABLE_SKYRIM_AE=${ENABLE_SKYRIM_AE}" --build-option
+        "CSX_NVIDIA_BINDING_WORKAROUND=ON" --build-option
+        "ENABLE_SKYRIM_AE=${ENABLE_SKYRIM_AE}" --build-option
         "ENABLE_SKYRIM_SE=${ENABLE_SKYRIM_SE}" --build-option
         "ENABLE_SKYRIM_VR=${ENABLE_SKYRIM_VR}" --build-option
         "MSVC_RUNTIME=${CMAKE_MSVC_RUNTIME_LIBRARY}"
@@ -412,18 +393,6 @@ foreach(_dir IN LISTS FEATURE_SHADER_DIRS)
     )
 endforeach()
 
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/extern/AntiLag2-SDK/ffx_antilag2_dx12.h")
-    message(
-        FATAL_ERROR
-        "Anti-Lag 2 SDK missing: git submodule update --init extern/AntiLag2-SDK"
-    )
-endif()
-target_include_directories(
-    ${PROJECT_NAME}
-    SYSTEM
-    PRIVATE "${CMAKE_SOURCE_DIR}/extern/AntiLag2-SDK"
-)
-
 target_include_directories(
     ${PROJECT_NAME}
     BEFORE
@@ -463,53 +432,30 @@ if(DEVBENCH_BRIDGE)
     target_link_libraries(${PROJECT_NAME} PRIVATE DevBench::API advapi32)
     target_compile_definitions(${PROJECT_NAME} PRIVATE DEVBENCH_BRIDGE_ENABLED)
 endif()
-if(CSX_NVIDIA_BINDING_WORKAROUND)
-    target_compile_definitions(
-        ${PROJECT_NAME}
-        PRIVATE CSX_NVIDIA_BINDING_WORKAROUND
-    )
-    enable_testing()
-    add_executable(
-        nvidia_binding_workaround_test
-        EXCLUDE_FROM_ALL
-        tests/nvidia_binding_workaround_test.cpp
-        src/Utils/CryptoHash.cpp
-    )
-    target_include_directories(
-        nvidia_binding_workaround_test
-        PRIVATE src ${DETOURS_INCLUDE_DIRS}
-    )
-    target_compile_features(nvidia_binding_workaround_test PRIVATE cxx_std_23)
-    target_compile_definitions(
-        nvidia_binding_workaround_test
-        PRIVATE CSX_NVIDIA_BINDING_WORKAROUND NOMINMAX
-    )
-    target_link_libraries(
-        nvidia_binding_workaround_test
-        PRIVATE
-            spdlog::spdlog
-            Microsoft::CppWinRT
-            ${DETOURS_LIBRARY}
-            bcrypt
-            d3d11
-            dxgi
-    )
-    add_test(
-        NAME NvidiaBindingWorkaround
-        COMMAND nvidia_binding_workaround_test
-    )
-    add_library(
-        nvidia_binding_workaround_disabled
-        OBJECT
-        EXCLUDE_FROM_ALL
-        src/Utils/NvidiaBindingWorkaround.cpp
-    )
-    target_include_directories(nvidia_binding_workaround_disabled PRIVATE src)
-    target_compile_features(
-        nvidia_binding_workaround_disabled
-        PRIVATE cxx_std_23
-    )
-endif()
+enable_testing()
+add_executable(
+    nvidia_binding_workaround_test
+    EXCLUDE_FROM_ALL
+    tests/nvidia_binding_workaround_test.cpp
+    src/Utils/CryptoHash.cpp
+)
+target_include_directories(
+    nvidia_binding_workaround_test
+    PRIVATE src ${DETOURS_INCLUDE_DIRS}
+)
+target_compile_features(nvidia_binding_workaround_test PRIVATE cxx_std_23)
+target_compile_definitions(nvidia_binding_workaround_test PRIVATE NOMINMAX)
+target_link_libraries(
+    nvidia_binding_workaround_test
+    PRIVATE
+        spdlog::spdlog
+        Microsoft::CppWinRT
+        ${DETOURS_LIBRARY}
+        bcrypt
+        d3d11
+        dxgi
+)
+add_test(NAME NvidiaBindingWorkaround COMMAND nvidia_binding_workaround_test)
 if(CSX_GPU_CRASH_LOGGING)
     set_property(
         SOURCE
@@ -5861,42 +5807,6 @@ if(BUILD_CONTROLLER_TESTS)
         tests/dlss_result_policy_test.cpp
     )
     target_link_libraries(dlss_result_policy_test PRIVATE Streamline)
-    set(_frame_generation_inputs_test_dir
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/frame-generation-inputs"
-    )
-    set(_frame_generation_inputs_test_headers
-        "${_frame_generation_inputs_test_dir}/frame_generation_members.h"
-        "${_frame_generation_inputs_test_dir}/frame_generation_under_test.h"
-    )
-    add_custom_command(
-        OUTPUT ${_frame_generation_inputs_test_headers}
-        COMMAND
-            "${Python3_EXECUTABLE}"
-            "${PROJECT_SOURCE_DIR}/tests/extract_frame_generation_inputs.py"
-            --source-dir "${PROJECT_SOURCE_DIR}" --output-dir
-            "${_frame_generation_inputs_test_dir}"
-        DEPENDS
-            src/Features/Upscaling.cpp
-            src/Features/Upscaling/VRMenuPresentation.cpp
-            src/Features/Upscaling.h
-            src/Features/Upscaling/DX12SwapChain.cpp
-            tests/extract_frame_generation_inputs.py
-            tests/extract_adaptive_balance_toggle.py
-        VERBATIM
-    )
-    add_controller_test(
-        frame_generation_inputs_test
-        FrameGenerationInputs
-        tests/frame_generation_inputs_test.cpp
-    )
-    target_sources(
-        frame_generation_inputs_test
-        PRIVATE ${_frame_generation_inputs_test_headers}
-    )
-    target_include_directories(
-        frame_generation_inputs_test
-        PRIVATE "${_frame_generation_inputs_test_dir}"
-    )
     set(_forced_weather_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/forced-weather"
     )
@@ -6036,20 +5946,6 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(
         VRSubmitInputFreshnessContract
         PROPERTIES LABELS "ControllerTests"
-    )
-    add_controller_test(anti_lag2_test AntiLag2 tests/anti_lag2_test.cpp)
-    target_sources(anti_lag2_test PRIVATE src/Features/Upscaling/AntiLag2.cpp)
-    target_include_directories(
-        anti_lag2_test
-        PRIVATE "${PROJECT_SOURCE_DIR}/extern/AntiLag2-SDK"
-    )
-    target_compile_definitions(
-        anti_lag2_test
-        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-    )
-    target_link_libraries(
-        anti_lag2_test
-        PRIVATE Microsoft::DirectX-Headers dxguid
     )
     add_controller_test(
         reflex_policy_test
@@ -6762,39 +6658,6 @@ if(BUILD_CONTROLLER_TESTS)
     )
     add_controller_test(light_count_production_test LightCountProduction tests/light_count_diagnostics_test.cpp)
 
-    set(_persistent_alpha_dir
-        "${CMAKE_CURRENT_BINARY_DIR}/persistent_alpha_draw_test"
-    )
-    add_custom_command(
-        OUTPUT "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
-        COMMAND
-            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
-            "-DOUTPUT_DIRECTORY=${_persistent_alpha_dir}" -P
-            "${PROJECT_SOURCE_DIR}/tests/extract_persistent_alpha_draw.cmake"
-        DEPENDS
-            src/Hooks.cpp
-            tests/extract_persistent_alpha_draw.cmake
-            tests/extract_source_region.cmake
-        VERBATIM
-    )
-    add_controller_test(persistent_alpha_draw_test PersistentAlphaDraw tests/persistent_alpha_draw_test.cpp)
-    target_sources(
-        persistent_alpha_draw_test
-        PRIVATE "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
-    )
-    target_include_directories(
-        persistent_alpha_draw_test
-        PRIVATE "${_persistent_alpha_dir}" "${DETOURS_INCLUDE_DIRS}"
-    )
-    target_link_libraries(
-        persistent_alpha_draw_test
-        PRIVATE "${DETOURS_LIBRARY}"
-    )
-    target_compile_definitions(
-        persistent_alpha_draw_test
-        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-    )
-
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_composite.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/shader_include.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/standalone_shader_cache.cmake")
@@ -7056,7 +6919,6 @@ if(BUILD_CONTROLLER_TESTS)
         unified_water_lod_test
         PRIVATE "${_water_lod_test_dir}"
     )
-    add_test(NAME UnifiedWaterLODAE COMMAND unified_water_lod_test AE)
     set(_reflection_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/unified-water-reflection"
     )
@@ -7945,7 +7807,6 @@ if(BUILD_CONTROLLER_TESTS)
                 "${PROJECT_SOURCE_DIR}/tests"
                 "${PROJECT_SOURCE_DIR}/extern/CommonLibSSE-NG/extern/openvr/headers"
         )
-        target_compile_definitions(${_target} PRIVATE ENABLE_SKYRIM_VR)
     endforeach()
     add_controller_test(
         profiler_timing_test
@@ -8075,9 +7936,7 @@ if(BUILD_CONTROLLER_TESTS)
     get_property(_controller_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     list(REMOVE_ITEM _controller_targets ${_targets_before_controller_tests})
     # Platform workaround tests are declared before the optional controller group.
-    if(TARGET nvidia_binding_workaround_test)
-        list(APPEND _controller_targets nvidia_binding_workaround_test)
-    endif()
+    list(APPEND _controller_targets nvidia_binding_workaround_test)
     add_custom_target(controller_tests)
     foreach(_target IN LISTS _controller_targets)
         get_target_property(_type ${_target} TYPE)

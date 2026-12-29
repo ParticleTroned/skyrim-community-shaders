@@ -63,7 +63,6 @@ def extract(root, output):
         "\tFoveatedCommon::DispatchBounds BuildFoveatedBounds("])
     bodies.append(function(shadows, "bool ScreenSpaceShadows::IsFoveationActive() const"))
     bodies.append("void ScreenSpaceGI::UpdateFoveatedBounds() {\n"
-                  "const bool isVR = REL::Module::IsVR();\n"
                   "const auto mask = ResolveActiveSharedMask(settings);\n"
                   "const float centerScale = mask.scale;\n"
                   "const std::array<uint, 2> resolution{2000, 1000};\n"

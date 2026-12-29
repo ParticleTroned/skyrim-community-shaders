@@ -80,18 +80,17 @@ namespace NeuralRendering
 
 		/** Validate the entire frozen eye set before copying; any failed/repeated attempt is terminal. */
 		bool PrepareRegions(const std::array<EyeRegion, 2>& eyes, UINT activeEyeMask,
-			UINT eyeCount, UINT eyeWidth, UINT eyeHeight) noexcept
+			UINT eyeWidth, UINT eyeHeight) noexcept
 		{
 			initialized_ = false;
 			if (std::exchange(preparationAttempted_, true) || !captured_ || publicationAttempted_ ||
-				(eyeCount != 1 && eyeCount != 2) || !activeEyeMask ||
-				(activeEyeMask & ~((1u << eyeCount) - 1u)) != 0 ||
-				!eyeWidth || std::uint64_t(eyeWidth) * eyeCount != width_ || eyeHeight != height_)
+				!activeEyeMask || (activeEyeMask >> eyes.size()) != 0 ||
+				!eyeWidth || std::uint64_t(eyeWidth) * eyes.size() != width_ || eyeHeight != height_)
 				return false;
 			std::array<D3D11_BOX, 2> boxes{};
 			UINT count = 0;
 			std::uint64_t area = 0;
-			for (UINT eye = 0; eye < eyeCount; ++eye) {
+			for (UINT eye = 0; eye < eyes.size(); ++eye) {
 				if ((activeEyeMask & (1u << eye)) == 0)
 					continue;
 				const auto& region = eyes[eye];

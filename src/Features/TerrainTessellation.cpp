@@ -205,7 +205,7 @@ void TerrainTessellation::Runtime::RefreshCullView()
 {
 	auto& data = *this;
 	TerrainTessellationCulling::Source source;
-	source.eyes = globals::game::isVR ? 2u : 1u;
+	source.eyes = 2u;
 	for (uint32_t eye = 0; eye < source.eyes; ++eye) {
 		std::memcpy(source.projection[eye].data(), &globals::game::frameBufferCached.GetCameraViewProj(eye), sizeof(source.projection[eye]));
 		const auto& origin = globals::game::frameBufferCached.GetCameraPosAdjust(eye);
@@ -692,8 +692,7 @@ try {
 			data.frame.playerRange = { position.x, position.y, position.z, settings.Range };
 			data.frame.eyePosition = { eye.x, eye.y, eye.z, 0 };
 			float projection = std::abs(globals::game::frameBufferCached.GetCameraProjUnjittered()._22);
-			if (globals::game::isVR)
-				projection = std::max(projection, std::abs(globals::game::frameBufferCached.GetCameraProjUnjittered(1)._22));
+			projection = std::max(projection, std::abs(globals::game::frameBufferCached.GetCameraProjUnjittered(1)._22));
 			const float height = Util::ConvertToDynamic(globals::state->screenSize).y;
 			const float pixelScale = height * projection * 0.5f;
 			if (!Util::IsFinite(pixelScale) || pixelScale <= 0)
@@ -904,7 +903,7 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 	auto& data = *runtime;
 	if (data.drawing || !data.frameEnabled || !data.quad || !data.admission || !data.shader)
 		return false;
-	const auto maximumInstances = globals::game::isVR ? 2u : 1u;
+	const auto maximumInstances = 2u;
 	const auto reject = [&](std::string_view reason) {
 		if (data.decal) {
 			if (!data.decal->rejected)
@@ -976,7 +975,7 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 		if (const auto* reason = restore.NativeFailureReason(expectedVertex, expectedIndices)) {
 			return reject(reason);
 		}
-		const auto viewConstants = static_cast<UINT>(globals::game::isVR ? sizeof(globals::FrameBufferVR) / 16 : sizeof(globals::FrameBuffer) / 16);
+		const auto viewConstants = static_cast<UINT>(sizeof(globals::FrameBufferVR) / 16);
 		const bool matchingView = restore.UsesFrameBuffer(*globals::game::perFrame, viewConstants);
 		const auto shadowLimit = shadowMap ? data.shadowMaxFactor : 0u;
 		const auto cullingMode = data.SelectCullingMode(matchingView, instances, shadowLimit);

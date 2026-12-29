@@ -53,13 +53,7 @@ endif()
 
 
 assert_section_contains(
-    "bool CanConfigureMenuLayout()"
-    "void DrawKeepDesktopWindowFocusedForVRMenuSetting();"
-    "return REL::Module::IsVR();"
-    "menu layout runtime gate"
-)
-assert_section_contains(
-    "if (!CanConfigureMenuLayout())"
+    "void DrawMenuSettings()\n\t{"
     "Util::Widgets::SliderFloat(\"Mouse Speed\""
     "DrawHeadsetMenuSettings();"
     "VR settings UI"

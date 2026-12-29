@@ -22,12 +22,11 @@ inline void RunScreenshotCaptureProviderTests()
 	const auto root = std::filesystem::current_path() / std::filesystem::path(L"capture-\u773c");
 	const json request = { { "action", "burst" }, { "requestId", "host-1" },
 		{ "outputDir", Util::PathToUtf8(root) }, { "prefix", "frame" }, { "count", 4 }, { "everyNFrames", 3 } };
-	const auto command = ProviderBurstCommand(request, true);
+	const auto command = ProviderBurstCommand(request);
 	check(command.at("clientId") == "devbench.capture.burst" && command.at("commandId") == "host-1");
 	check(command.at("action") == "sequence_start" && command.at("sequence").at("frameCount") == 4);
 	check(command.at("sequence").at("schedule").at("intervalFrames") == 3);
 	check(command.at("sequence").at("capture").at("outputs").front().at("view") == "side_by_side");
-	check(ProviderBurstCommand(request, false).at("sequence").at("capture").at("source").at("kind") == "desktop_mirror");
 	check(command.at("sequence").at("capture").at("clipboard") == "none" && !command.at("sequence").contains("burst"));
 	check(ProviderFrameName("frame", 1) == "frame_0000.png" && ProviderFrameName("frame", 600) == "frame_0599.png");
 	for (const auto& patch : {
@@ -42,11 +41,11 @@ inline void RunScreenshotCaptureProviderTests()
 			 json{ { "excludeUi", "yes" } }, json{ { "requestId", "" } }, json{ { "requestId", std::string(129, 'a') } } }) {
 		auto invalid = request;
 		invalid.update(patch);
-		rejects([&] { ProviderBurstCommand(invalid, true); });
+		rejects([&] { ProviderBurstCommand(invalid); });
 	}
 	auto maximum = request;
 	maximum.update({ { "count", 600 }, { "everyNFrames", 360 }, { "scale", 1 }, { "subrect", nullptr } });
-	check(ProviderBurstCommand(maximum, true).at("sequence").at("frameCount") == 600);
+	check(ProviderBurstCommand(maximum).at("sequence").at("frameCount") == 600);
 	ProviderBurst provider{ .runId = 7, .options = command.at("providerBurst") };
 	const auto frame = [](uint32_t ordinal, uint64_t time) -> json {
 		return { { "ordinal", ordinal }, { "state", "completed" }, { "scheduledEngineFrame", 90 + ordinal },

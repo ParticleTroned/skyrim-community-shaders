@@ -10,9 +10,8 @@ used; it does not claim an official RenderDoc release.
 
 The DLL exposes D3D11 state compatibility version 2 and external-write
 version 1. In CSX, supported Skyrim VR startup can retain DLSS with RenderDoc
-loaded after vendor passthrough and device-creation checks succeed. SE/AE
-and failed compatibility checks still block upscaling. Frame Generation
-remains unavailable with RenderDoc.
+loaded after vendor passthrough and device-creation checks succeed.
+Failed compatibility checks still block upscaling.
 
 DLSS/NR captures contain opaque vendor-output boundaries. Replay restores
 the captured output; it does not rerun inference or measure vendor kernels.

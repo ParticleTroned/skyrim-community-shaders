@@ -122,9 +122,8 @@ namespace
 		namespace game
 		{
 			RE::TES* tes = &::testTes;
-			ShadowState* smState = &testShadowState;
-			bool isVR = true;
 			bool* bEnableVolumetricLighting = &enableFlag;
+			ShadowState* smState = &testShadowState;
 			Renderer* renderer = &testRenderer;
 		}
 		namespace d3d
@@ -244,8 +243,6 @@ namespace
 			globals::state = &testState;
 			globals::game::tes = &testTes;
 			globals::game::renderer = &testRenderer;
-			globals::game::isVR = true;
-			globals::game::bEnableVolumetricLighting = &enableFlag;
 			globals::features::interiorSun.enabled = true;
 			globals::d3d::context = reinterpret_cast<ID3D11DeviceContext*>(&uploads);
 			testRenderer.data.context = globals::d3d::context;
@@ -395,6 +392,9 @@ namespace
 		testCell.attached = false;
 		f.DeferredTransition("Detached destination was applied");
 		testCell.attached = true;
+		globals::game::bEnableVolumetricLighting = nullptr;
+		f.DeferredTransition("Missing native enable flag allowed a transition");
+		globals::game::bEnableVolumetricLighting = &enableFlag;
 		testCell.interior = true;
 		f.DeferredTransition("Mismatched interior handoff was applied");
 		testTes.interiorCell = &testCell;
@@ -497,10 +497,9 @@ namespace
 		f.Frame();
 		Require(!enableFlag, "VR enabled VL without startup prerequisites");
 		Require(!f.vl.IsPerformanceCostMeasurementEnabled(), "VR measured an unavailable startup configuration");
-		globals::game::isVR = false;
+		f.vl.enabledAtBoot = true;
 		f.Frame();
-		Require(enableFlag, "SE/AE inherited VR-only startup restriction");
-		Require(f.vl.IsPerformanceCostMeasurementEnabled(), "Active SE/AE lighting was not measurable");
+		Require(enableFlag && f.vl.IsPerformanceCostMeasurementEnabled(), "Enabled lighting was not measurable");
 		testCell.interior = true;
 		testCell.sun = false;
 		testTes.interiorCell = &testCell;

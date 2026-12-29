@@ -1,8 +1,7 @@
-void CheckGrassFireReuse(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, unsigned mode)
+void CheckGrassFireReuse(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, unsigned mode)
 {
 	std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "WETTERNESS", "1" } };
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	if (mode != 0)
 		defines.push_back({ "GRASS_LIGHTING", "1" });
 	if (mode == 2)
@@ -82,13 +81,12 @@ void CheckGrassFireReuse(ID3D11Device* device, ID3D11DeviceContext* context, ID3
 	}
 }
 
-size_t CheckFoliageMaterial(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool animated, bool grass = false, bool wetness = false)
+size_t CheckFoliageMaterial(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool animated, bool grass = false, bool wetness = false)
 {
 	std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "DO_ALPHA_TEST", "1" } };
 	if (!grass)
 		defines.push_back({ "TRUE_PBR", "1" });
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	if (animated)
 		defines.push_back({ "TREE_ANIM", "1" });
 	if (wetness)

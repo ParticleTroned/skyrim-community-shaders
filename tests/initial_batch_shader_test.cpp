@@ -177,8 +177,8 @@ void TestInitialBatchShaders()
 	check(!json["longestShaderCalls"].empty() && json["longestBatches"][0]["shaderStages"].size() == 6, "journal omitted shader attribution");
 	capture->omittedShaderScopes = 0;
 	capture->batchHookAvailable = false;
-	const auto flat = D::ToJson(frame, 1)["captures"][0];
-	check(flat["stages"][0]["inclusiveMs"].is_null() && flat["stages"][3]["inclusiveMs"] == 14, "SE/AE shader timing depended on the VR batch hook");
+	const auto withoutBatchHook = D::ToJson(frame, 1)["captures"][0];
+	check(withoutBatchHook["stages"][0]["inclusiveMs"].is_null() && withoutBatchHook["stages"][3]["inclusiveMs"] == 14, "Shader timing must remain available when the batch hook is missing");
 	capture->shaderHooks[0].installError = ERROR_RETRY;
 	const auto unavailable = D::ToJson(frame, 1)["captures"][0];
 	check(unavailable["stages"][3]["inclusiveMs"].is_null() && unavailable["shaderObservers"]["unavailableHooks"].size() == 1, "conflicting shader observer looked complete");

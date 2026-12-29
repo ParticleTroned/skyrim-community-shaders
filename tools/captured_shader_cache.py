@@ -41,7 +41,7 @@ def load_manifest(path):
         return result
     data = json.loads(raw, object_pairs_hook=unique_pairs)
     if (not isinstance(data, dict) or set(data) != {"version", "runtime", "engine", "standalone"}
-            or type(data["version"]) is not int or data["version"] != 1 or data["runtime"] not in {"VR", "SE"}
+            or type(data["version"]) is not int or data["version"] != 1 or data["runtime"] != "VR"
             or not isinstance(data["engine"], list) or not isinstance(data["standalone"], list)
             or not 0 < len(data["engine"]) + len(data["standalone"]) <= MAX_RECORDS):
         raise ValueError("Invalid captured shader inventory")
@@ -76,7 +76,7 @@ def load_manifest(path):
             all_stages = set(ENGINE_STAGES.values()) | {value[0] for value in standalone.STAGES.values()}
             if names & all_stages != {stage} or any(name == "VR" and value not in {"", "1"} for name, value in defines):
                 raise ValueError("Captured macros do not match their stage")
-            if any(name == "VR" for name, _ in defines) != (data["runtime"] == "VR"):
+            if not any(name == "VR" for name, _ in defines):
                 raise ValueError("Captured shader runtime does not match its inventory")
     return data
 

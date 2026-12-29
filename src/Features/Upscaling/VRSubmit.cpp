@@ -551,8 +551,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 
 	const bool fullResolutionNeural = neuralSubmitConfigured &&
 	                                  NeuralRendering::UsesIndependentFinalLdrInputs(GetNeuralRenderingMode(), upscaleMethod == UpscaleMethod::kFSR);
-	const bool neuralSubmitFrameGenerationActive =
-		neuralSubmitConfigured && IsNeuralRenderingFrameGenerationBlocked();
 	bool neuralSubmitBaseEligible = false;
 	NeuralStereoFallbackReason neuralSubmitAdmissionFallbackReason =
 		NeuralStereoFallbackReason::SubmitPresentationGate;
@@ -576,8 +574,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 					GetNeuralTemporalFallbackReason(neuralTemporalAdmission);
 			else if (settings.foveatedPeripheryMaskVisualization)
 				fallbackReason = NeuralStereoFallbackReason::MaskVisualization;
-			else if (neuralSubmitFrameGenerationActive)
-				fallbackReason = NeuralStereoFallbackReason::FrameGeneration;
 			else if (IsSubmitStageDeviceLost())
 				fallbackReason = NeuralStereoFallbackReason::SubmitDeviceUnavailable;
 
@@ -588,7 +584,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				fallbackReason == NeuralStereoFallbackReason::SubmitPresentationGate;
 			const bool normalDlssExpected =
 				fallbackReason == NeuralStereoFallbackReason::MaskVisualization ||
-				fallbackReason == NeuralStereoFallbackReason::FrameGeneration ||
 				fallbackReason == NeuralStereoFallbackReason::GamePaused ||
 				fallbackReason == NeuralStereoFallbackReason::TemporalSourceStale;
 			PublishNeuralStereoRouteSnapshot({
@@ -607,8 +602,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				.colorBuffersHDRKnown = neuralSubmitColorBuffersHDR.has_value(),
 				.colorBuffersHDR = neuralSubmitColorBuffersHDR.value_or(false),
 				.hdrRequired = false,
-				.frameGenerationActive = neuralSubmitFrameGenerationActive,
-				.frameGenerationGatePassed = !neuralSubmitFrameGenerationActive,
 				.hardMenuBlocked = hardMenuBlocked,
 				.lateMenuCompositeReady = routeLateMenuCompositeReady,
 				.csOverlayOpen = csOverlayOpen,
@@ -630,8 +623,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			NeuralStereoFallbackReason::SubmitDeviceUnavailable;
 		return false;
 	}
-	if (!IsVendorUpscalingMethod(upscaleMethod))
-		return false;
 	const bool presentationUpscalingActive = IsPresentationUpscalingActive();
 	const bool vrRenderScaleMode = resolutionPlan.owner == ResolutionOwner::VRRenderScaleMode;
 	const bool mainMenuPresentationContext = IsMainMenuContextActive();
@@ -742,9 +733,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	const bool communityShadersMenuOpen = IsCommunityShadersMenuOpen();
 	const bool foveatedMaskVisualizationPreview =
 		IsFoveatedMaskVisualizationEnabled(upscaleMethod) && !submitPresentationContext;
-	const bool liveSceneMenuPause =
-		globals::game::isVR &&
-		(currentMenuPresentationContext || communityShadersMenuOpen);
+	const bool liveSceneMenuPause = currentMenuPresentationContext || communityShadersMenuOpen;
 	const bool menuTextProtectionContext =
 		liveSceneMenuPause ||
 		resolutionPlan.knownMenuContextActive ||
@@ -785,7 +774,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		neuralTemporalAdmission.admitted &&
 		menuContinuityAllowed &&
 		!settings.foveatedPeripheryMaskVisualization &&
-		!neuralSubmitFrameGenerationActive &&
 		!IsNeuralRenderingInsertionTransitionBlocked();
 	bool menuPresentationAttempt = false;
 	bool menuPresentationSucceeded = false;
@@ -2057,7 +2045,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		submitStagePreparedMotionVectorSourceOwner = nullptr;
 	} else if (!submitStagePreparedThisFrame || submitStagePreparedFramePresentationOnly) {
 		bool encodedFoveatedRegions = false;
-		if (!EncodeSubmitStageVRInputs(sourceTexture, REX::W32::AsReal(motionVector.texture), REX::W32::AsReal(depth.texture), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut, submitStageNeedsRawDepthInput, foveatedRequested, &encodedFoveatedRegions, activeContractGeneration, requiredPreparedEyeMask)) {
+		if (!EncodeSubmitStageVRInputs(upscaleMethod, sourceTexture, REX::W32::AsReal(motionVector.texture), REX::W32::AsReal(depth.texture), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut, submitStageNeedsRawDepthInput, foveatedRequested, &encodedFoveatedRegions, activeContractGeneration, requiredPreparedEyeMask)) {
 			if (IsSubmitStageDeviceLost())
 				return false;
 			return false;
@@ -2492,7 +2480,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			};
 			const auto& regionPlan = foveatedRectCache.Plan();
 			if (actualFoveatedOutput && CanDiscardFoveatedPresentationExterior() && targetEyeIndex < 2 &&
-				regionPlan.IsValid() && regionPlan.isVR &&
+				regionPlan.IsValid() &&
 				foveatedRectCache.MatchesExtent(eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut)) {
 				const bool hasOuterTAA = regionPlan.peripheryTAAOuterScale > 0.0f;
 				const FoveatedExterior::Mask mask{
@@ -2800,8 +2788,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			GetNeuralTemporalFallbackReason(neuralTemporalAdmission);
 	else if (settings.foveatedPeripheryMaskVisualization)
 		neuralSubmitFallbackReason = NeuralStereoFallbackReason::MaskVisualization;
-	else if (neuralSubmitFrameGenerationActive)
-		neuralSubmitFallbackReason = NeuralStereoFallbackReason::FrameGeneration;
 	else if (!shouldUseFoveatedVendorThisEye && !fullResolutionNeural)
 		neuralSubmitFallbackReason = NeuralStereoFallbackReason::RouteIneligible;
 	else if (!neuralSubmitRouteClaimed)
@@ -2836,8 +2822,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			.colorBuffersHDRKnown = neuralSubmitColorBuffersHDR.has_value(),
 			.colorBuffersHDR = neuralSubmitColorBuffersHDR.value_or(false),
 			.hdrRequired = false,
-			.frameGenerationActive = neuralSubmitFrameGenerationActive,
-			.frameGenerationGatePassed = !neuralSubmitFrameGenerationActive,
 			.hardMenuBlocked = hardMenuBlocked,
 			.lateMenuCompositeReady = lateMenuCompositeReady,
 			.csOverlayOpen = csOverlayOpen,
@@ -3537,6 +3521,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	if (!vendorSucceeded && fullEyeVendorFallbackAvailable && submitStagePreparedFrameFoveatedRegionEncode) {
 		bool encodedFoveatedRegions = false;
 		fullEyeVendorFallbackAvailable = EncodeSubmitStageVRInputs(
+			upscaleMethod,
 			sourceTexture,
 			REX::W32::AsReal(motionVector.texture),
 			REX::W32::AsReal(depth.texture),
@@ -3938,8 +3923,7 @@ bool Upscaling::TryReplaceVanillaDynamicResolutionUpsample(const char* a_passNam
 
 	auto state = globals::state;
 	const auto upscaleMethod = GetRuntimeUpscaleMethod();
-	if (!globals::game::isVR ||
-		!IsVendorUpscalingMethod(upscaleMethod) ||
+	if (!IsVendorUpscalingMethod(upscaleMethod) ||
 		!IsVRRenderScaleSubmitPathEnabled() ||
 		!IsSubmitStageUpscalingActive() ||
 		ShouldSuppressVRInSceneOverlaySubmit() ||

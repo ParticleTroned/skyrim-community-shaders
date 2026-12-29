@@ -430,7 +430,7 @@ namespace CSX::Diagnostics::Stutters
 				{ "assetThresholdMs", includeAssets ? json(assetThresholdMs) : json(nullptr) }, { "passThresholdMs", passThresholdMs },
 				{ "assetCoverage", environment.assetCoverage ? environment.assetCoverage() : json(nullptr) }, { "qpcFrequency", frequency }, { "recordingDeadlineQpc", deadline },
 				{ "pollMs", kPollMs }, { "sampleRepeatMs", kRepeatMs }, { "thresholdMs", frequency ? Milliseconds(threshold) : 0.0 },
-				{ "coverage", "SE/AE/VR engine update, CSX CPU pass scopes, DXGI Present, VR WaitGetPoses and stereo submit; no stack sampling or GPU execution attribution" },
+				{ "coverage", "VR engine update, CSX CPU pass scopes, DXGI Present, VR WaitGetPoses and stereo submit; no stack sampling or GPU execution attribution" },
 				{ "eventSemantics", "overlapping observations, not a count of distinct stutters; missing boundaries may include loading, pause, minimization or shutdown" } };
 			if (events)
 				result["events"] = retained;
@@ -458,7 +458,7 @@ namespace CSX::Diagnostics::Stutters
 			const auto utf8Path = journalPath.u8string();
 			std::string newPath(utf8Path.begin(), utf8Path.end());
 			json header{ { "kind", "capture_started" }, { "schema", "csx-engine-stutters-v1" }, { "producer", environment.producer() },
-				{ "processId", GetCurrentProcessId() }, { "vr", environment.vr }, { "qpc", now }, { "qpcFrequency", clock.QuadPart },
+				{ "processId", GetCurrentProcessId() }, { "vr", true }, { "qpc", now }, { "qpcFrequency", clock.QuadPart },
 				{ "thresholdMs", thresholdMs }, { "durationSeconds", duration }, { "includeAssets", newIncludeAssets }, { "includeCodeEvaluation", newIncludeCodeEvaluation },
 				{ "assetThresholdMs", newIncludeAssets ? json(newAssetThresholdMs) : json(nullptr) }, { "passThresholdMs", newPassThresholdMs },
 				{ "assetCoverage", environment.assetCoverage ? environment.assetCoverage() : json(nullptr) },

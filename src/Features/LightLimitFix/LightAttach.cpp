@@ -160,15 +160,10 @@ namespace LightLimitFixDetail::LightAttach
 		if (installed.load(std::memory_order_acquire))
 			return;
 		try {
-			const auto version = REL::Module::get().version();
-			const bool known = REL::Module::IsVR() ? version == REL::Version{ 1, 4, 15, 0 } :
-			                   REL::Module::IsAE() ? version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 } :
-			                                         version == REL::Version{ 1, 5, 97, 0 };
-			if (!known)
+			if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 				throw std::runtime_error("Runtime has no verified dynamic light call site");
-			const auto call = REL::Module::IsAE() ? REL::RelocationID(99701, 106335).address() + 0x6E2 :
-			                                        REL::Offset(REL::Module::IsVR() ? 0x12FC2C3 : 0x12BE843).address();
-			if (!IsExpectedCall(call, REL::RelocationID(99708, 106342).address()))
+			const auto call = REL::Offset(0x12FC2C3).address();
+			if (!IsExpectedCall(call, REL::ID(99708).address()))
 				throw std::runtime_error("Dynamic light call is modified or unsupported");
 			stl::write_thunk_call<DynamicLightEnable>(call);
 			installationError.clear();

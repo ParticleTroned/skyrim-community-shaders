@@ -432,6 +432,15 @@ def generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def is_vr_build(build: object) -> bool:
+    """Check the compiled CommonLib target as well as the display runtime."""
+    if not isinstance(build, dict) or build.get("runtime") != "VR":
+        return False
+    options = build.get("options")
+    return (isinstance(options, dict) and options.get("ENABLE_SKYRIM_VR") == "ON"
+            and options.get("ENABLE_SKYRIM_SE") == "OFF" and options.get("ENABLE_SKYRIM_AE") == "OFF")
+
+
 def validate_manifest_identity(manifest: dict[str, Any]) -> None:
     if manifest.get("schema") != SCHEMA or manifest.get("schemaVersion") != SCHEMA_VERSION:
         raise ValueError("unsupported build-provenance manifest schema")
@@ -495,7 +504,7 @@ def parser() -> argparse.ArgumentParser:
     generate_parser.add_argument("--source-dir", type=Path, required=True)
     generate_parser.add_argument("--output-header", type=Path, required=True)
     generate_parser.add_argument("--output-manifest", type=Path, required=True)
-    generate_parser.add_argument("--runtime", required=True)
+    generate_parser.add_argument("--runtime", required=True, choices=["VR"])
     generate_parser.add_argument("--plugin-version", required=True)
     generate_parser.add_argument("--configuration", required=True)
     generate_parser.add_argument("--artifact-name", default="CommunityShaders.dll")

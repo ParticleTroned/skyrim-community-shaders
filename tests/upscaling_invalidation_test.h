@@ -11,14 +11,14 @@ void CheckUpscalingInvalidation()
 	using Mode = NeuralRendering::RenderingMode;
 	Upscaling::fidelityFX = {};
 	providerInstalled = true;
-	for (const bool vr : { false, true })
+
 		for (const auto method : { Method::kDLSS, Method::kFSR })
 			for (const bool taa : { false, true })
 				for (const bool enabled : { false, true })
 					for (const auto mode : { Mode::FullResolution, Mode::ReducedResolution }) {
 						if (taa && enabled)
 							continue;
-						globals::game::isVR = vr;
+
 						Upscaling upscaling;
 						upscaling.runtimeMethod = method;
 						auto& settings = upscaling.settings;
@@ -27,7 +27,7 @@ void CheckUpscalingInvalidation()
 						settings.periphery_taa_outer_scale = settings.foveatedCenterArea;
 						settings.neuralRenderingEnabled = enabled;
 						settings.neuralRenderingMode = static_cast<uint>(mode);
-						NeuralRendering::NormalizeRenderingCoverage(settings, vr);
+						NeuralRendering::NormalizeRenderingCoverage(settings);
 						settings.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(settings);
 						const auto keys = InvalidationKeys(upscaling);
 						upscaling.UpdateHistoryResetState(method);
@@ -48,11 +48,10 @@ void CheckUpscalingInvalidation()
 						settings.foveatedBlendFalloff = 2.0f;
 						Require(InvalidationKeys(upscaling) == keys, "Blend curves do not change resource dimensions");
 						upscaling.UpdateHistoryResetState(method);
-						Require(upscaling.historyResets == (vr && taa ? 2u : 1u),
+						Require(upscaling.historyResets == (taa ? 2u : 1u),
 							"Only an active inner TAA transition may reset history for its blend curve");
 					}
 
-	globals::game::isVR = true;
 	for (const auto method : { Method::kDLSS, Method::kFSR }) {
 		Upscaling upscaling;
 		upscaling.runtimeMethod = method;
@@ -116,11 +115,11 @@ void CheckUpscalingInvalidation()
 	auto& settings = upscaling.settings;
 	settings.foveatedVendorDispatch = true;
 	settings.neuralRenderingMode = static_cast<uint>(Mode::FullResolution);
-	NeuralRendering::NormalizeRenderingCoverage(settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(settings);
 	upscaling.UpdateHistoryResetState(Method::kDLSS);
 	const auto finalLdrKey = BuildUpscalingResourceMutationSettingsKey(settings);
 	settings.neuralRenderingMode = static_cast<uint>(Mode::ReducedResolution);
-	NeuralRendering::NormalizeRenderingCoverage(settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(settings);
 	Require(BuildUpscalingResourceMutationSettingsKey(settings) != finalLdrKey, "NR insertion changes must retain resource mutation identity");
 	upscaling.UpdateHistoryResetState(Method::kDLSS);
 	Require(upscaling.historyResets == 2, "Leaving final-LDR NR must retain its temporal reset");

@@ -1,5 +1,5 @@
-#include "Features/Upscaling/VRVendorRelatchPolicy.h"
 #include "Features/Upscaling/VRLoadingState.h"
+#include "Features/Upscaling/VRVendorRelatchPolicy.h"
 
 #include <algorithm>
 #include <atomic>
@@ -73,7 +73,6 @@ namespace globals
 	State* state = &stateValue;
 	namespace game
 	{
-		bool isVR = true;
 		RE::UI uiValue;
 		RE::UI* ui = &uiValue;
 	}
@@ -97,7 +96,7 @@ namespace
 		++menuQueries;
 		return explicitMenu;
 	}
-	bool IsVRActivationPromptContextActive() { return globals::game::isVR && activationPrompt; }
+	bool IsVRActivationPromptContextActive() { return activationPrompt; }
 	bool IsStatsMenuContextActive() { return g_vrStatsMenuOpenFromEvent.load(); }
 	bool IsDialogueMenuContextActive() { return g_vrDialogueMenuOpenFromEvent.load(); }
 	bool IsKnownGameMenuContextActive(bool = false);
@@ -194,7 +193,7 @@ struct Upscaling
 	bool CaptureVRMapMenuLayer(uint32_t) { return false; }
 	bool PrepareHeadsetMenuTransaction(uint32_t currentFrame)
 	{
-		const bool vrRenderScaleMode = globals::game::isVR;
+		constexpr bool vrRenderScaleMode = true;
 		[[maybe_unused]] NeuralStereoFallbackReason neuralSubmitAdmissionFallbackReason{};
 #include "vr_menu_submit_admission_under_test.h"
 		return true;
@@ -208,7 +207,7 @@ struct Upscaling
 	};
 	HeadsetMenuState ReadHeadsetMenuState(uint32_t currentFrame) const
 	{
-		const bool vrRenderScaleMode = globals::game::isVR;
+		constexpr bool vrRenderScaleMode = true;
 		const bool presentationRenderTarget = false;
 		const bool currentMenuPresentationContext = IsVRMenuPresentationContextActive();
 		const bool communityShadersMenuOpen = IsCommunityShadersMenuOpen();
@@ -221,7 +220,7 @@ struct Upscaling
 	}
 	bool IsHeadsetMenuLayerRequested(uint32_t currentFrame) const
 	{
-		const bool vrRenderScaleMode = globals::game::isVR;
+		constexpr bool vrRenderScaleMode = true;
 		const bool presentationRenderTarget = false;
 		const bool effectiveMenuTextProtectionContext =
 			vrMenuFrameTransaction.frame == currentFrame && vrMenuFrameTransaction.presentationDecisionLatched ?
@@ -240,7 +239,7 @@ struct Upscaling
 	} resolutionPlan;
 	bool BeginHeadsetMenuPresentation(uint32_t currentFrame, const HeadsetMenuState& state)
 	{
-		const bool vrRenderScaleMode = globals::game::isVR;
+		constexpr bool vrRenderScaleMode = true;
 		const bool liveSceneMenuPause = state.liveSceneMenuPause;
 		const bool menuTextProtectionContext = state.menuTextProtectionContext;
 		const bool communityShadersMenuOpen = IsCommunityShadersMenuOpen();
@@ -256,7 +255,7 @@ struct Upscaling
 	bool IsFoveatedVendorDispatchEnabled(int) const { return vendorDispatchEnabled; }
 	bool RequestsFoveation(uint32_t currentFrame, bool peerInputFreshnessProven = true, bool neuralSubmitBaseEligible = false)
 	{
-		const bool vrRenderScaleMode = globals::game::isVR;
+		constexpr bool vrRenderScaleMode = true;
 		const auto state = ReadHeadsetMenuState(currentFrame);
 		const bool liveSceneMenuPause = state.liveSceneMenuPause;
 		const bool menuDecisionAlreadyLatched = state.menuDecisionAlreadyLatched;
@@ -312,7 +311,6 @@ namespace
 	void TestDesktopLayerAdmission()
 	{
 		Upscaling upscaling;
-		globals::game::isVR = true;
 		explicitMenu = true;
 		PublishLayer(upscaling, 70);
 		globals::state->frameCount = 70;
@@ -588,14 +586,11 @@ namespace
 
 	void TestCommittedLayerValidation()
 	{
-		for (uint32_t failure = 0; failure != 8; ++failure) {
+		for (uint32_t failure = 1; failure != 8; ++failure) {
 			Upscaling upscaling;
 			explicitMenu = true;
 			PublishLayer(upscaling, 90);
 			switch (failure) {
-			case 0:
-				globals::game::isVR = false;
-				break;
 			case 1:
 				upscaling.vrMenuFrameTransaction.frame = 89;
 				break;
@@ -619,7 +614,6 @@ namespace
 				break;
 			}
 			Require(!upscaling.CanPresentVRMenuCommittedLayer(90), "invalid committed layer passed shared presentation guard");
-			globals::game::isVR = true;
 		}
 	}
 
@@ -687,13 +681,6 @@ namespace
 		globals::state->isMapMenuOpen = true;
 		Require(IsMapMenuContextActive(), "unknown map state ignored cached open");
 		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Closed;
-		globals::game::isVR = false;
-		Require(IsMapMenuContextActive(), "VR events changed non-VR menu state");
-		Require(!upscaling.IsVRMapMenuPresentationActive(), "non-VR state admitted a VR map");
-		globals::state->isMapMenuOpen = false;
-		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Open;
-		Require(IsMapMenuContextActive(), "non-VR lost its event-open fallback");
-		globals::game::isVR = true;
 		globals::state->isMapMenuOpen = false;
 		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Unknown;
 	}
@@ -735,16 +722,12 @@ namespace
 	{
 		auto* savedState = globals::state;
 		globals::state = nullptr;
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			g_vrMapMenuStateFromEvent = VRMapMenuEventState::Unknown;
-			Require(!IsMapMenuContextActive(), "missing state admitted an unknown map");
-			g_vrMapMenuStateFromEvent = VRMapMenuEventState::Closed;
-			Require(!IsMapMenuContextActive(), "missing state reopened a closed map");
-			g_vrMapMenuStateFromEvent = VRMapMenuEventState::Open;
-			Require(IsMapMenuContextActive(), "missing state discarded a published open event");
-		}
-		globals::game::isVR = true;
+		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Unknown;
+		Require(!IsMapMenuContextActive(), "missing state admitted an unknown map");
+		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Closed;
+		Require(!IsMapMenuContextActive(), "missing state reopened a closed map");
+		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Open;
+		Require(IsMapMenuContextActive(), "missing state discarded a published open event");
 		globals::state = savedState;
 		g_vrMapMenuStateFromEvent = VRMapMenuEventState::Unknown;
 	}
@@ -899,7 +882,7 @@ namespace
 		}
 	}
 
-	void TestMenuReplacementAndNonVR()
+	void TestMenuReplacement()
 	{
 		Upscaling upscaling;
 		explicitMenu = true;
@@ -909,12 +892,6 @@ namespace
 		Require(!upscaling.vrMenuCommittedLayerValid, "replacement menu inherited the previous layer");
 		PublishLayer(upscaling, 801);
 		Require(upscaling.vrMenuCommittedLayerGeneration == 2, "replacement menu did not publish");
-		globals::game::isVR = false;
-		menuQueries = tailQueries = 0;
-		upscaling.BeginVRMenuFinalCompositeFrame(802);
-		Require(!upscaling.vrMenuCommittedLayerValid && tailQueries == 0,
-			"non-VR state acquired VR tail ownership");
-		globals::game::isVR = true;
 	}
 
 	void TestActivationPromptLifetime()
@@ -1028,7 +1005,7 @@ try {
 	TestPlanChangeBetweenEyes();
 	TestUnsealedWorkWithoutRetainedLayer();
 	TestFailedCaptureRetirement();
-	TestMenuReplacementAndNonVR();
+	TestMenuReplacement();
 	TestActivationPromptLifetime();
 	TestActivationNeuralRequirement();
 	TestCaptureOwnerRevalidation();

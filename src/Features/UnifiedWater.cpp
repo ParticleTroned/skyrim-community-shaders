@@ -5,7 +5,6 @@
 
 #include "Menu.h"
 #include "Menu/OverlayRenderer.h"
-#include "Menu/ThemeManager.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/Finite.h"
@@ -62,7 +61,7 @@ namespace
 	/** @brief Uses the engine's deferred-release path before dropping the array's last reference. */
 	void QueueDeferredRelease(RE::NiPointer<RE::NiRefObject>& object)
 	{
-		static REL::Relocation<void(RE::NiPointer<RE::NiRefObject>*)> func{ REL::VariantID(69180, 70544, 0xCA7290) };
+		static REL::Relocation<void(RE::NiPointer<RE::NiRefObject>*)> func{ REL::Offset(0xCA7290) };
 		func(&object);
 	}
 
@@ -220,9 +219,9 @@ static bool DisableVanillaFlowmapUpdates()
 	if (patched)
 		return true;
 
-	const auto flowMapCall1 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x1B7, 0x1F7);
-	const auto flowMapCall2 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x1EA, 0x22A);
-	const auto flowMapCall3 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x202, 0x242);
+	const auto flowMapCall1 = REL::ID(35561).address() + 0x1B7;
+	const auto flowMapCall2 = REL::ID(35561).address() + 0x1EA;
+	const auto flowMapCall3 = REL::ID(35561).address() + 0x202;
 	for (const auto address : { flowMapCall1, flowMapCall2, flowMapCall3 }) {
 		if (*reinterpret_cast<const std::uint8_t*>(address) != 0xE8) {
 			logger::error("[Unified Water] Cannot replace native flowmap updates; unexpected instruction at {:X}", address);
@@ -524,11 +523,7 @@ void UnifiedWater::DrawOverlay()
 	if (!waterCache || !waterCache->IsBuildRunning() && !waterCache->HasBuildFailed())
 		return;
 
-	const float scale = Util::GetUIScale();
-	float pos = ThemeManager::Constants::OVERLAY_WINDOW_POSITION * scale;
-	if (REL::Module::IsVR()) {
-		pos = OverlayRenderer::GetDefaultVRLeftAnchorX(OverlayRenderer::GetDefaultVRSettingsWindowSize(false).x);
-	}
+	const float pos = OverlayRenderer::GetDefaultVRLeftAnchorX(OverlayRenderer::GetDefaultVRSettingsWindowSize(false).x);
 	const float yPos = OverlayRenderer::GetTopStatusWindowBottom(pos, "UWCacheCreationInfo");
 
 	const auto snapshot = waterCache->GetBuildProgressSnapshot();
@@ -877,30 +872,30 @@ void UnifiedWater::SetFlowmapTex() const
 
 void UnifiedWater::PostPostLoad()
 {
-	stl::detour_thunk<TES_SetWorldSpace>(REL::RelocationID(13170, 13315));
-	stl::detour_thunk<TES_DestroySkyCell>(REL::RelocationID(20029, 20463));
+	stl::detour_thunk<TES_SetWorldSpace>(REL::ID(13170));
+	stl::detour_thunk<TES_DestroySkyCell>(REL::ID(20029));
 
-	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::RelocationID(31388, 32179).address() + REL::Relocate(0x360, 0x3BC, 0x35B));
+	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::ID(31388).address() + 0x35B);
 	stl::write_vfunc<0x4, BSWaterShaderMaterial_ComputeCRC32>(RE::VTABLE_BSWaterShaderMaterial[0]);
 
-	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::RelocationID(30934, 31737));
+	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::ID(30934));
 
-	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::RelocationID(30936, 31739));
-	stl::detour_thunk<TESWaterSystem_AddWater>(REL::RelocationID(31388, 32179));
-	stl::detour_thunk<TESWaterSystem_AddLODWater>(REL::RelocationID(31404, 32209));
+	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::ID(30936));
+	stl::detour_thunk<TESWaterSystem_AddWater>(REL::ID(31388));
+	stl::detour_thunk<TESWaterSystem_AddLODWater>(REL::ID(31404));
 
-	stl::detour_thunk<BGSTerrainNode_UpdateWaterMeshSubVisibility>(REL::RelocationID(31059, 31846));
+	stl::detour_thunk<BGSTerrainNode_UpdateWaterMeshSubVisibility>(REL::ID(31059));
 
-	stl::detour_thunk<TESWaterSystem_UpdateDisplacementMeshPosition>(REL::RelocationID(31384, 32175));
+	stl::detour_thunk<TESWaterSystem_UpdateDisplacementMeshPosition>(REL::ID(31384));
 
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 
-	gWaterLOD = reinterpret_cast<RE::NiNode**>(REL::RelocationID(516171, 402322).address());
-	gFlowMapSize = reinterpret_cast<int32_t*>(REL::RelocationID(527644, 414596).address());
-	gFlowMapSourceTex = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(REL::RelocationID(527694, 414616).address());
-	gDisplacementCellTexCoordOffset = reinterpret_cast<float4*>(REL::RelocationID(528184, 415129).address());
-	gDisplacementMeshPos = reinterpret_cast<RE::NiPoint2*>(REL::RelocationID(516235, 402400).address());
-	gDisplacementMeshFlowCellOffset = reinterpret_cast<RE::NiPoint2*>(REL::RelocationID(528164, 415109).address());
+	gWaterLOD = reinterpret_cast<RE::NiNode**>(REL::ID(516171).address());
+	gFlowMapSize = reinterpret_cast<int32_t*>(REL::ID(527644).address());
+	gFlowMapSourceTex = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(REL::ID(527694).address());
+	gDisplacementCellTexCoordOffset = reinterpret_cast<float4*>(REL::ID(528184).address());
+	gDisplacementMeshPos = reinterpret_cast<RE::NiPoint2*>(REL::ID(516235).address());
+	gDisplacementMeshFlowCellOffset = reinterpret_cast<RE::NiPoint2*>(REL::ID(528164).address());
 
 	// Register before DataLoaded can be delayed by foreground shader compilation
 	// or first-run cache generation.
@@ -1509,7 +1504,7 @@ void UnifiedWater::BSWaterShader_SetupGeometry::thunk(RE::BSShader* waterShader,
 	const auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	if (!reflections.SRV)
 		return;
-	const auto boundReflection = globals::game::isVR ? shadowState->GetVRRuntimeData().PSTexture[3] : shadowState->GetRuntimeData().PSTexture[3];
+	const auto boundReflection = shadowState->GetVRRuntimeData().PSTexture[3];
 	if (boundReflection != reflections.SRV)
 		return;
 

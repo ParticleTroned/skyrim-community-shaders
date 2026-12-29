@@ -54,7 +54,6 @@ namespace
 		std::string GetDisplayName() override { return "Visuals"; }
 		bool IsInMenu() const override { return false; }
 		bool IsHiddenFromUserView() const override { return true; }
-		bool SupportsVR() override { return true; }
 		bool IsCore() const override { return true; }
 
 		void LoadSettings(json& a_json) override

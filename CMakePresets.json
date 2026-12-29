@@ -52,99 +52,30 @@
             "inherits": ["common", "vcpkg", "win64", "msvc"]
         },
         {
-            "name": "AE",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "OFF",
-                "ENABLE_SKYRIM_VR": "OFF",
-                "CSX_VERSION": "3.15-SE"
-            },
-            "inherits": "skyrim"
-        },
-        {
-            "name": "SE",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "OFF",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "OFF",
-                "CSX_VERSION": "3.15-SE"
-            },
-            "inherits": "skyrim"
-        },
-        {
             "name": "VR",
             "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "OFF",
-                "ENABLE_SKYRIM_SE": "OFF",
-                "ENABLE_SKYRIM_VR": "ON",
-                "CSX_VERSION": "3.22-VR"
-            },
-            "inherits": "skyrim"
-        },
-        {
-            "name": "ALL",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "ON",
                 "AUTO_PLUGIN_DEPLOYMENT": "OFF",
                 "CSX_VERSION": "3.22-VR"
             },
             "inherits": "skyrim"
         },
         {
-            "name": "PRE-AE",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "OFF",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "ON",
-                "CSX_VERSION": "3.22-VR"
-            },
-            "inherits": "skyrim"
-        },
-        {
-            "name": "FLATRIM",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "OFF",
-                "CSX_VERSION": "3.15-SE"
-            },
-            "inherits": "skyrim"
-        },
-        {
-            "name": "ALL-TRACY",
+            "name": "VR-TRACY",
             "cacheVariables": {
                 "TRACY_SUPPORT": "ON",
                 "VCPKG_MANIFEST_FEATURES": "tracy-tools"
             },
-            "inherits": "ALL"
+            "inherits": "VR"
         },
         {
-            "name": "ALL-VS2022",
+            "name": "VR-VS2022",
             "generator": "Visual Studio 17 2022",
-            "cacheVariables": {
-                "ENABLE_SKYRIM_AE": "ON",
-                "ENABLE_SKYRIM_SE": "ON",
-                "ENABLE_SKYRIM_VR": "ON",
-                "AUTO_PLUGIN_DEPLOYMENT": "OFF",
-                "CSX_VERSION": "3.22-VR"
-            },
-            "inherits": "skyrim"
-        },
-        {
-            "name": "AIO-Release",
-            "description": "Release configure preset for an AIO output without hidden packaged features.",
-            "inherits": "ALL",
-            "cacheVariables": {
-                "AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES": "ON",
-                "CSX_VERSION": "3.15-SE"
-            }
+            "inherits": "VR"
         },
         {
             "name": "Package-nr",
             "description": "Build an NR-ready AIO with the user-supplied NR DLL excluded.",
-            "inherits": "ALL",
+            "inherits": "VR",
             "cacheVariables": {
                 "DEVBENCH_BRIDGE": "OFF",
                 "TRACY_SUPPORT": "OFF",
@@ -159,57 +90,50 @@
         {
             "name": "Dev",
             "description": "Default build preset for developers, generate an AIO folder thats ready to copy",
-            "configurePreset": "ALL",
+            "configurePreset": "VR",
             "configuration": "Release",
             "targets": ["CommunityShaders", "AIO"]
         },
         {
             "name": "CSmain",
             "description": "Build CommunityShaders only (no AIO/package)",
-            "configurePreset": "ALL",
+            "configurePreset": "VR",
             "configuration": "Release",
             "targets": ["CommunityShaders"]
         },
         {
-            "name": "ALL",
-            "description": "(Deprecated), kept for for CI, use Package instead",
-            "configurePreset": "ALL",
+            "name": "VR",
+            "description": "Build and package the VR AIO for CI",
+            "configurePreset": "VR",
             "configuration": "Release",
             "targets": ["CommunityShaders", "Package-AIO-Manual"]
         },
         {
-            "name": "ALL-VS2022",
-            "description": "Same as ALL but using Visual Studio 17 2022 toolchain",
-            "configurePreset": "ALL-VS2022",
+            "name": "VR-VS2022",
+            "description": "Same as VR but using Visual Studio 17 2022 toolchain",
+            "configurePreset": "VR-VS2022",
             "configuration": "Release",
             "targets": ["CommunityShaders", "Package-AIO-Manual"]
         },
         {
             "name": "Package",
             "description": "Build preset to generate a AIO zip package in <SRC>/dist folder, mostly for CI",
-            "configurePreset": "ALL",
+            "configurePreset": "VR",
             "configuration": "Release",
             "targets": ["CommunityShaders", "Package-AIO-Manual"]
         },
         {
             "name": "Shaders",
             "description": "Build preset to copy shaders into <BUILD>/AIO folder for shader validation",
-            "configurePreset": "ALL",
+            "configurePreset": "VR",
             "configuration": "Release",
             "targets": ["prepare_shaders"]
         },
         {
             "name": "Debug",
             "description": "Debug build for CSX SKSE plugin, generate an AIO folder thats ready to copy",
-            "configurePreset": "ALL",
+            "configurePreset": "VR",
             "configuration": "Debug",
-            "targets": ["CommunityShaders", "AIO"]
-        },
-        {
-            "name": "AIO-Release",
-            "description": "Release build for an AIO folder that excludes hidden packaged features",
-            "configurePreset": "AIO-Release",
-            "configuration": "Release",
             "targets": ["CommunityShaders", "AIO"]
         },
         {

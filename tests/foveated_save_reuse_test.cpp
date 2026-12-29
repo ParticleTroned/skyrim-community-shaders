@@ -10,9 +10,9 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <string_view>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace eastl
 {
@@ -124,7 +124,11 @@ namespace Util
 {
 	struct GpuMemoryBudget
 	{
-		static GpuMemoryBudget& Get() { static GpuMemoryBudget budget; return budget; }
+		static GpuMemoryBudget& Get()
+		{
+			static GpuMemoryBudget budget;
+			return budget;
+		}
 		void Sample(int*, int, bool) { ++samples; }
 		uint32_t samples = 0;
 	};
@@ -132,7 +136,11 @@ namespace Util
 
 namespace FidelityFX
 {
-	enum class UpscaleResult { Failed, Ready };
+	enum class UpscaleResult
+	{
+		Failed,
+		Ready
+	};
 }
 
 namespace NeuralRendering
@@ -266,7 +274,14 @@ bool TryGetTexture2DDesc(ID3D11Resource* source, D3D11_TEXTURE2D_DESC& desc)
 
 namespace UpscalingTextures
 {
-	enum class CenterInput { Color, Depth, Motion, Reactive, Transparency };
+	enum class CenterInput
+	{
+		Color,
+		Depth,
+		Motion,
+		Reactive,
+		Transparency
+	};
 
 	struct TextureSourceDescription
 	{
@@ -437,11 +452,15 @@ FidelityFX::UpscaleResult Upscaling::PrepareCenterTextures(uint32_t eyeIndex,
 	constexpr bool directNeuralCommit = false, characterVisualIsolation = false;
 	constexpr uint32_t centerInputAllocationWidth = 100, centerInputAllocationHeight = 80;
 	constexpr uint32_t neuralOutputWidth = 100, neuralOutputHeight = 80;
-	const struct { uint32_t outputWidth = 100, outputHeight = 80; } rect;
+	const struct
+	{
+		uint32_t outputWidth = 100, outputHeight = 80;
+	} rect;
 #include "foveated_prepare_region.h"
 	Require(!neuralRenderingRequested || neuralResourcesReady);
 	Require(std::string_view(neuralOutNames[eyeIndex]) == (eyeIndex == 0 ?
-		"NeuralRendering::FoveatedCenterOutputLeft" : "NeuralRendering::FoveatedCenterOutputRight"));
+																  "NeuralRendering::FoveatedCenterOutputLeft" :
+																  "NeuralRendering::FoveatedCenterOutputRight"));
 	return FidelityFX::UpscaleResult::Ready;
 }
 
@@ -612,7 +631,8 @@ namespace
 			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 100, 80));
 			Require(textureDescriptionQueries == queries + 1);
 			Require(upscaling.foveatedCenterNeuralSelected[eye]->name == (eye == 0 ?
-				"NeuralRendering::ReducedSelectedLeft" : "NeuralRendering::ReducedSelectedRight"));
+																				 "NeuralRendering::ReducedSelectedLeft" :
+																				 "NeuralRendering::ReducedSelectedRight"));
 			const auto before = Counters();
 			queries = textureDescriptionQueries;
 			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 100, 80, true, &description));

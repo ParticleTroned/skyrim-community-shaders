@@ -54,6 +54,18 @@ class ShaderConfigGenerationTests(unittest.TestCase):
                 self.assertIn("captured_shader_variants: 1", output)
                 self.assertEqual(normalized, "[12:00:00.001] [42] [D] " + MESSAGE + "\n[ShaderTiming] remaining=0\n")
 
+    def test_mixed_runtime_capture_preserves_previous_inventory(self):
+        prefix = "[12:00:00.001] [42] [D] "
+        for marker in ("", "VR=0", "VR_OTHER", "NAME=VR", "VR VR=0"):
+            with self.subTest(marker=marker):
+                result, output, normalized = self.generate(
+                    prefix + MESSAGE + "\n" + prefix + MESSAGE.replace(" VR ", f" {marker} ") +
+                    "\n[ShaderTiming] remaining=0\n", generated_entries=2)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid VR shader marker", result.stderr)
+                self.assertEqual(output, "previous inventory")
+                self.assertIsNone(normalized)
+
     def test_missing_queue_evidence_preserves_previous_inventory(self):
         result, output, normalized = self.generate("[12:00:00.001] [42] [D] " + MESSAGE + "\n")
         self.assertNotEqual(result.returncode, 0)

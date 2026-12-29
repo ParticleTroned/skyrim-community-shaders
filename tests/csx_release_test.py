@@ -77,12 +77,12 @@ class ReleaseTests(unittest.TestCase):
                 encoding="utf-8",
             )
             for value, core, valid in (
-                ("3.19.2", "3.19-VR", True), ("3.15.7", "3.15-SE", True),
+                ("3.19.2", "3.19-VR", True), ("3.15.7", "3.15-UNKNOWN", False),
                 ("3.20.0", "3.20-VR", True), ("3.21.0", "3.21-VR", True),
                 ("3.21.1", "3.21-VR", True),
                 ("3.22.0", "3.22-VR", True), ("3.21.3", "3.22-VR", False),
                 ("3.20.1", "3.21-VR", False),
-                ("3.19.2", "3.15-SE", False), ("03.19.2", "3.19-VR", False),
+                ("3.19.2", "3.15-VR", False), ("03.19.2", "3.19-VR", False),
                 ("3.19.2-rc.1", "3.19-VR", False), ("3.19.65536", "3.19-VR", False),
             ):
                 with self.subTest(value=value, core=core):
@@ -97,11 +97,11 @@ class ReleaseTests(unittest.TestCase):
         presets = json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
         variables = {p["name"]: p.get("cacheVariables", {}) for p in presets["configurePresets"]}
         versions = json.loads((ROOT / "version/local-build.json").read_text(encoding="utf-8"))
-        line = variables["ALL"]["CSX_VERSION"]
+        line = variables["VR"]["CSX_VERSION"]
         self.assertEqual(versions[line], "3.22.0")
-        for name in ("VR", "PRE-AE", "ALL-VS2022"):
+        for name in ("VR-TRACY", "VR-VS2022", "Package-nr"):
             with self.subTest(preset=name):
-                self.assertEqual(variables[name]["CSX_VERSION"], line)
+                self.assertEqual(next(p["inherits"] for p in presets["configurePresets"] if p["name"] == name), "VR")
 
     def test_local_versions_metadata_and_reconfiguration(self):
         version_setup = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8").split("\nproject(", 1)[0]
@@ -141,7 +141,6 @@ class ReleaseTests(unittest.TestCase):
             custom = "3.23.0|CSX 3.23.0-VR|CSX 3.23.0-VR"
             for arguments, expected in (
                 ([], local),
-                (["-DCSX_VERSION=3.15-SE"], "3.15.0|CSX 3.15.0-SE|CSX 3.15.0-SE"),
                 (["-UCSX_VERSION"], local),
                 (["-DCSX_VERSION=3.23-VR"], custom),
                 ([], custom),

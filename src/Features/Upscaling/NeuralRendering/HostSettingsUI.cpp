@@ -76,10 +76,10 @@ std::string Upscaling::GetNeuralRenderingUpscalingWaitMessage() const
 	const auto profile = GetPendingVRRenderScaleDesiredProfile();
 	if (const auto* blocker = GetNeuralRenderingUpscalingProfileBlocker(GetNeuralRenderingMode(), profile.method, profile.qualityMode, profile.renderScaleModeEnabled))
 		return std::format("NR Before DLSS is waiting: incompatible upscaling setting ({}). {}", blocker,
-			globals::game::isVR ? "Choose below-native DLSS and enable Render Scale in Display > Upscaling." : "Choose below-native DLSS in Display > Upscaling.");
-	if (globals::game::isVR && IsVRStartupNativeFallbackRestartRequired())
+			"Choose below-native DLSS and enable Render Scale in Display > Upscaling.");
+	if (IsVRStartupNativeFallbackRestartRequired())
 		return "Render Scale could not start. Open Display > Upscaling for recovery options, or restart.";
-	if (globals::game::isVR && IsVRStartupMainMenuRenderStateActive())
+	if (IsVRStartupMainMenuRenderStateActive())
 		return "Load a save to activate DLSS, Render Scale and NR Before DLSS.";
 	if (const auto* blocker = GetNeuralRenderingUpscalingProfileBlocker(GetNeuralRenderingMode(), GetRuntimeUpscaleMethod(), GetRuntimeQualityMode(), GetVRRenderScaleModeRequested()))
 		return std::format("NR is waiting for compatible rendering ({}). Check active settings in Display > Upscaling.", blocker);
@@ -199,13 +199,13 @@ namespace
 		if (settings.neuralCharacterPackedCrops && (!settings.neuralCharacterRenderingEnabled ||
 													   settings.neuralCharacterCropMode != static_cast<std::uint32_t>(NeuralRendering::CharacterCropMode::Cropped)))
 			MenuUI::AvailabilityNotice("Crop packing requires Actors only and cropped actor evaluation.");
-		if (globals::game::isVR) {
+		{
 			Util::Widgets::Checkbox("Parallel Eyes", &settings.neuralRenderingParallelEyes);
 			Util::AddTooltip("Processes both eyes at the same time to try to finish NR sooner. Off processes them one after the other. Keeps the same appearance settings; errors disable this option until restart.");
 			const auto parallel = NeuralRendering::Renderer::Instance().GetSnapshot();
 			if (settings.neuralRenderingParallelEyes && parallel.parallelEyesDisabled)
 				MenuUI::AvailabilityNotice("Parallel evaluation unavailable this session; NR uses serial evaluation.");
-			const bool prewarmSupported = NeuralRendering::PrewarmConfigurationBlocker(settings, true) == nullptr;
+			const bool prewarmSupported = NeuralRendering::PrewarmConfigurationBlocker(settings) == nullptr;
 			bool prewarmEnabled = settings.neuralRenderingPrewarmEnabled && prewarmSupported;
 			{
 				auto guard = Util::DisableGuard(!prewarmSupported);
@@ -406,12 +406,12 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 	const Settings previousSettings = settings;
 	const bool showDiagnostics = NeuralRendering::kDevelopmentDiagnostics && globals::state && globals::state->IsDeveloperMode();
 	{
-		NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
+		NeuralRendering::NormalizeRenderingCoverage(settings);
 		const bool dlssSelected = a_upscaleMethod == UpscaleMethod::kDLSS;
 		const bool foveatedRouteEnabled =
 			IsFoveatedVendorDispatchRequested(settings, a_upscaleMethod);
 		const bool fovAvailable = IsNeuralRenderingFovConfigurationAvailable(a_upscaleMethod);
-		const bool usesFov = NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov);
+		const bool usesFov = NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov);
 		const char* modeName = GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution ? "Before DLSS" : "After upscaling";
 		const auto coverageName = settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent ?
 		                              std::format("{}% central{}", settings.neuralRenderingCentralAreaPercent, usesFov ? " + headset mask" : "") :
@@ -463,10 +463,8 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 			const int choice = MenuUI::ChoiceCards("Rendering mode", selected, renderingModes);
 			if (choice >= 0 && static_cast<std::size_t>(choice) < renderingModes.size())
 				settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::kSelectableRenderingModes[choice]);
-			if (globals::game::isVR) {
-				ImGui::TextDisabled(settings.neuralRenderingFovOnly ? "Coverage: shared VR FOV mask" : "Coverage: whole headset view");
-				Util::AddTooltip("Both NR modes follow VR > FOV. FOV off processes the full view; FOV on uses the shared mask. The central-area controls restrict NR alone.");
-			}
+			ImGui::TextDisabled(settings.neuralRenderingFovOnly ? "Coverage: shared VR FOV mask" : "Coverage: whole headset view");
+			Util::AddTooltip("Both NR modes follow VR > FOV. FOV off processes the full view; FOV on uses the shared mask. The central-area controls restrict NR alone.");
 			const bool debugMode = globals::state && globals::state->IsDeveloperMode();
 			if (debugMode) {
 				const char* description = settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent ?
@@ -479,8 +477,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 				static const char* lastDescription = nullptr;
 				if (lastDescription != description) {
 					logger::debug("[NeuralRendering] {}", description);
-					if (globals::game::isVR)
-						logger::debug("[NeuralRendering] Set up the shared FOV shape in VR > FOV.");
+					logger::debug("[NeuralRendering] Set up the shared FOV shape in VR > FOV.");
 					lastDescription = description;
 				}
 			}
@@ -499,13 +496,13 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 			DrawNeuralRuntimeSettings(settings, debugMode);
 		}
 		const bool reducedResolution = GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution;
-		const bool missingFov = NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov) &&
+		const bool missingFov = NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov) &&
 		                        !fovAvailable;
 		if (missingFov)
 			ImGui::TextWrapped(settings.neuralRenderingEnabled ?
 								   "NR is waiting for the shared FOV mask. Check VR > FOV and select DLSS or FSR, or turn FOV off." :
 								   "The shared FOV mask requires DLSS or FSR. Check VR > FOV, or turn FOV off.");
-		else if (NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov) &&
+		else if (NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov) &&
 				 !IsNeuralRenderingFovConfigurationAvailable())
 			ImGui::TextDisabled("FOV is configured; this NR route waits until runtime upscaling is available.");
 		if (page.Is("blending"))
@@ -518,7 +515,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 		{
 			if (page.Is("diagnostics") && showDiagnostics && ImGui::TreeNode("Execution diagnostics")) {
 				ImGui::TextDisabled("Pipeline arrangement: %s", NeuralRendering::GetPipelineArrangementName(GetNeuralRenderingArrangement()));
-				if (globals::game::isVR) {
+				{
 					static constexpr const char* stereoSubmissionModes[]{
 						"Per-eye",
 						"Batched (default)"
@@ -533,8 +530,6 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 					}
 					if (auto tooltip = Util::HoverTooltipWrapper())
 						ImGui::TextUnformatted("Batched submits both independent eye evaluations together. Regions and eye histories stay separate. Per-eye is for diagnostic comparison.");
-				} else {
-					ImGui::TextDisabled("Submission: Mono");
 				}
 
 				static constexpr const char* outputCommitModes[]{
@@ -570,9 +565,8 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 						ImVec4(0.40f, 0.85f, 0.50f, 1.0f) :
 						ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),
 					"Effective execution: %s",
-					globals::game::isVR ? NeuralRendering::GetImplementationDisplayName(
-											  batchedStereo, directCommit) :
-										  (directCommit ? "Mono + direct" : "Mono + staged"));
+					NeuralRendering::GetImplementationDisplayName(
+											  batchedStereo, directCommit));
 				Util::AddTooltip("Execution comparisons do not change the selected model or actor materials.");
 				ImGui::TreePop();
 			}
@@ -675,7 +669,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 										   "Actor diagnostics and experiments",
 										   ImGuiTreeNodeFlags_SpanAvailWidth)) {
 					const auto cropSnapshot = NeuralRendering::CharacterRendering::Instance().GetSnapshot();
-					for (std::size_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye)
+					for (std::size_t eye = 0; eye < 2u; ++eye)
 						ImGui::TextDisabled("%s: %s", eye ? "Right" : "Left", cropSnapshot.eyes[eye].cropDecision.c_str());
 					Util::Widgets::Checkbox(
 						"Deterministic Mask Composite",
@@ -769,14 +763,14 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 							characterStatus.categoryCaptureFailures),
 						static_cast<unsigned long long>(
 							characterStatus.categoryCaptureEmptyBypasses));
-					for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+					for (uint32_t eye = 0; eye < 2u; ++eye) {
 						const auto& eyeStatus = characterStatus.eyes[eye];
 						const auto* disposition =
 							NeuralRendering::GetCharacterFeature18DispositionName(
 								eyeStatus.feature18Disposition);
 						ImGui::TextDisabled(
 							"%s: %ux%u, face actors %u, selected actors %u, culled %u, mask %s%.2f%%, eligibility %.2f%%, request %s, outcome %s",
-							globals::game::isVR ? (eye == 0 ? "Left" : "Right") : "Mono",
+							(eye == 0 ? "Left" : "Right"),
 							eyeStatus.evaluationWidth,
 							eyeStatus.evaluationHeight,
 							eyeStatus.visibleFaces,
@@ -845,7 +839,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 						MenuUI::SectionPanelScope sectionPanels;
 						MenuUI::SectionHeading("Last Character Debug Preview",
 							"Hard menu/loading contexts suppress Neural Rendering; safe late-menu continuity may update these images.");
-						for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+						for (uint32_t eye = 0; eye < 2u; ++eye) {
 							ID3D11ShaderResourceView* preview = nullptr;
 							Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
 								previewOwner;
@@ -870,7 +864,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 							if (!preview) {
 								ImGui::TextDisabled(
 									"%s preview unavailable until the route completes.",
-									globals::game::isVR ? (eye == 0 ? "Left" : "Right") : "Mono");
+									(eye == 0 ? "Left" : "Right"));
 								continue;
 							}
 
@@ -897,7 +891,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 							                            std::to_string(eyeStatus.frame);
 							ImGui::TextDisabled(
 								"%s eye | frame %s | slot %u (%s) | %ux%u",
-								globals::game::isVR ? (eye == 0 ? "Left" : "Right") : "Mono",
+								(eye == 0 ? "Left" : "Right"),
 								frameLabel.c_str(),
 								eyeStatus.featureSlot,
 								eyeStatus.featureSlot < 2 ? "main" : "submit",

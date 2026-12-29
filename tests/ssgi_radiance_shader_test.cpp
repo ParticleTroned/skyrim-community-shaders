@@ -30,15 +30,14 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(UINT scale, bool vr, bool reverse, bool gi, bool harness)
+	ComPtr<ID3DBlob> Compile(UINT scale, bool reverse, bool gi, bool harness)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "TEMPORAL_DENOISER", "1" } };
 		if (gi)
 			defines.push_back({ "GI", "1" });
 		if (scale != 1)
 			defines.push_back({ scale == 2 ? "HALF_RES" : "QUARTER_RES", "1" });
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -64,9 +63,9 @@ RWStructuredBuffer<float4> Result : register(u6);
 		return code;
 	}
 
-	void CheckProductionBindings(UINT scale, bool vr, bool reverse, bool gi)
+	void CheckProductionBindings(UINT scale, bool reverse, bool gi)
 	{
-		auto code = Compile(scale, vr, reverse, gi, false);
+		auto code = Compile(scale, reverse, gi, false);
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
 		D3D11_SHADER_INPUT_BIND_DESC desc{};
@@ -76,11 +75,10 @@ RWStructuredBuffer<float4> Result : register(u6);
 			Require(desc.BindPoint == 10 && desc.Type == D3D_SIT_TEXTURE, "GI raw depth must occupy t10");
 	}
 
-	void CheckCompositeBindings(bool vr, bool aoOnly, bool specular)
+	void CheckCompositeBindings(bool aoOnly, bool specular)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "SSGI", "1" }, { "DYNAMIC_CUBEMAPS", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (aoOnly)
 			defines.push_back({ "SSGI_AO_ONLY", "1" });
 		if (specular)
@@ -160,11 +158,11 @@ RWStructuredBuffer<float4> Result : register(u6);
 		}
 
 		void CheckCase(ID3D11ComputeShader* shader, ConstantBuffer& input, ConstantBuffer* constants,
-			UINT scale, bool vr, bool reverse, UINT width, UINT height, std::array<UINT, 2> pixel, UINT mask, bool invalidSky, bool invalidDepth = false)
+			UINT scale, bool reverse, UINT width, UINT height, std::array<UINT, 2> pixel, UINT mask, bool invalidSky, bool invalidDepth = false)
 		{
 			context->ClearState();
 			const UINT split = width / 2;
-			const UINT eye = vr && (pixel[0] + 0.5f) * scale >= width * 0.5f ? 1u : 0u;
+			const UINT eye = (pixel[0] + 0.5f) * scale >= width * 0.5f ? 1u : 0u;
 			std::vector<Color> rgb(Width * Height);
 			std::vector<float> z(Width * Height);
 			for (UINT y = 0; y < Height; ++y)
@@ -186,8 +184,8 @@ RWStructuredBuffer<float4> Result : register(u6);
 			context->UpdateSubresource(depths.Get(), 0, nullptr, z.data(), Width * sizeof(float), 0);
 			Color expected{};
 			UINT count = 0;
-			const int minX = vr && eye ? static_cast<int>(split) : 0;
-			const int maxX = vr && !eye ? static_cast<int>(split) - 1 : static_cast<int>(width) - 1;
+			const int minX = eye ? static_cast<int>(split) : 0;
+			const int maxX = !eye ? static_cast<int>(split) - 1 : static_cast<int>(width) - 1;
 			const int left = static_cast<int>(std::floor((pixel[0] + 0.5f) * scale - 0.5f));
 			const int top = static_cast<int>(std::floor((pixel[1] + 0.5f) * scale - 0.5f));
 			const int taps = scale == 1 ? 1 : 2;
@@ -240,41 +238,39 @@ int main()
 	try {
 		Fixture fixture;
 		unsigned checked = 0;
-		for (bool vr : { false, true })
-			for (bool aoOnly : { false, true })
-				for (bool specular : { false, true })
-					CheckCompositeBindings(vr, aoOnly, specular);
+		for (bool aoOnly : { false, true })
+			for (bool specular : { false, true })
+				CheckCompositeBindings(aoOnly, specular);
 		for (UINT scale : { 1u, 2u, 4u })
-			for (bool vr : { false, true })
-				for (bool reverse : { false, true }) {
-					for (bool gi : { false, true })
-						CheckProductionBindings(scale, vr, reverse, gi);
-					auto code = Compile(scale, vr, reverse, true, true);
-					ComPtr<ID3D11ComputeShader> shader;
-					Check(fixture.device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
-					Util::SetResourceName(shader.Get(), "SSGIRadianceTest::CS");
-					ComPtr<ID3D11ShaderReflection> reflection;
-					Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
-					ConstantBuffer input(fixture.device.Get(), reflection.Get(), "TestInput");
-					std::unique_ptr<ConstantBuffer> constants;
-					if (scale != 1)
-						constants = std::make_unique<ConstantBuffer>(fixture.device.Get(), reflection.Get(), "SSGICB");
-					for (UINT mask = 0; mask < 16; ++mask) {
-						fixture.CheckCase(shader.Get(), input, constants.get(), scale, vr, reverse, 32, 16, { 1, 1 }, mask, (mask & 1u) != 0);
-						++checked;
-					}
-					fixture.CheckCase(shader.Get(), input, constants.get(), scale, vr, reverse, 32, 16, { 1, 1 }, 5, true, true);
+			for (bool reverse : { false, true }) {
+				for (bool gi : { false, true })
+					CheckProductionBindings(scale, reverse, gi);
+				auto code = Compile(scale, reverse, true, true);
+				ComPtr<ID3D11ComputeShader> shader;
+				Check(fixture.device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
+				Util::SetResourceName(shader.Get(), "SSGIRadianceTest::CS");
+				ComPtr<ID3D11ShaderReflection> reflection;
+				Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+				ConstantBuffer input(fixture.device.Get(), reflection.Get(), "TestInput");
+				std::unique_ptr<ConstantBuffer> constants;
+				if (scale != 1)
+					constants = std::make_unique<ConstantBuffer>(fixture.device.Get(), reflection.Get(), "SSGICB");
+				for (UINT mask = 0; mask < 16; ++mask) {
+					fixture.CheckCase(shader.Get(), input, constants.get(), scale, reverse, 32, 16, { 1, 1 }, mask, (mask & 1u) != 0);
 					++checked;
-					for (const auto size : { std::array{ 30u, 15u }, { 29u, 13u }, { 7u, 5u } }) {
-						const UINT width = size[0] / scale, height = size[1] / scale;
-						for (const auto pixel : { std::array{ 0u, 0u }, { width / 2, height / 2 }, { width - 1, height - 1 } })
-							for (UINT mask : { 0u, 5u, 15u }) {
-								fixture.CheckCase(shader.Get(), input, constants.get(), scale, vr, reverse, size[0], size[1], pixel, mask, true);
-								++checked;
-							}
-					}
 				}
-		std::cout << "Passed " << checked << " radiance cases, 24 radiance and 8 composite permutations\n";
+				fixture.CheckCase(shader.Get(), input, constants.get(), scale, reverse, 32, 16, { 1, 1 }, 5, true, true);
+				++checked;
+				for (const auto size : { std::array{ 30u, 15u }, { 29u, 13u }, { 7u, 5u } }) {
+					const UINT width = size[0] / scale, height = size[1] / scale;
+					for (const auto pixel : { std::array{ 0u, 0u }, { width / 2, height / 2 }, { width - 1, height - 1 } })
+						for (UINT mask : { 0u, 5u, 15u }) {
+							fixture.CheckCase(shader.Get(), input, constants.get(), scale, reverse, size[0], size[1], pixel, mask, true);
+							++checked;
+						}
+				}
+			}
+		std::cout << "Passed " << checked << " radiance cases, 12 radiance and 4 composite permutations\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -66,8 +66,6 @@ namespace UpscalingDetail
 		const Upscaling::VRRenderScaleDesiredProfile& a_desiredProfile,
 		Upscaling::UpscaleMethod a_upscaleMethod)
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		const auto desiredMethod =
 			a_desiredProfile.HasPendingSettings() ?
@@ -1741,7 +1739,7 @@ uint32_t Upscaling::GetVRVendorEvaluationContractGeneration(
 
 bool Upscaling::IsVendorRuntimeReadyForActiveContract(UpscaleMethod a_upscaleMethod) const
 {
-	if (!globals::game::isVR || !IsVRRenderScaleModeLatched())
+	if (!IsVRRenderScaleModeLatched())
 		return true;
 
 	const uint32_t generation = GetActiveVRRenderScaleContractGeneration();
@@ -2591,9 +2589,6 @@ void Upscaling::PreparePendingVRRenderScaleTransition(
 		completionReasonMask = VRRenderScalePreparationReasonMask(
 			VRRenderScalePreparationReason::ProviderFailure);
 		break;
-	case VRRenderScalePreparationPolicy::CompletionDisposition::NotApplicable:
-		completionOutcome = VRRenderScalePreparationOutcome::ProtectedFallback;
-		break;
 	}
 	const uint64_t preparationEndQpc =
 		QueryVRRenderScalePresentationQpc();
@@ -2656,7 +2651,7 @@ void Upscaling::PreparePendingVRRenderScaleTransition(
 
 bool Upscaling::ShouldStageVRRenderScaleTransition(bool a_renderScaleModeEnabled, uint32_t a_qualityMode) const
 {
-	if (!globals::game::isVR || !IsRenderScaleMethodEligible(GetConfiguredUpscaleMethodForTransition()))
+	if (!IsRenderScaleMethodEligible(GetConfiguredUpscaleMethodForTransition()))
 		return false;
 
 	const uint32_t qualityMode = std::min(a_qualityMode, kQualityModeMaxIndex);
@@ -2683,8 +2678,6 @@ bool Upscaling::ShouldStageVRRenderScaleTransition(bool a_renderScaleModeEnabled
 
 bool Upscaling::ShouldDeferVRUpscalingTransitionSettings() const
 {
-	if (!globals::game::isVR)
-		return false;
 
 	const auto desiredProfile = GetPendingVRRenderScaleDesiredProfile();
 	const bool pendingRenderScaleTransition = HasPendingVRRenderScaleTransition();
@@ -2781,8 +2774,6 @@ bool Upscaling::ShouldWaitForPerfModeRenderTargetRecreateDelay(
 
 void Upscaling::ApplyPendingVRUpscalingTransition()
 {
-	if (!globals::game::isVR)
-		return;
 
 	if (!HasPendingVRUpscalingTransition())
 		return;
@@ -2917,7 +2908,6 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 		fsr4RuntimeSettingChanged;
 	const bool vendorEvaluationRelatchRequired =
 		VRVendorRelatchPolicy::NeedsVendorEvaluationRelatch({
-			.isVR = globals::game::isVR,
 			.methodChanged = methodChangedFromPublishedContract,
 			.previousMethodUsesVendor =
 				previousPublishedProfile &&

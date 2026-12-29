@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <format>
+#include <initializer_list>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -41,6 +42,7 @@ namespace
 namespace Plugin
 {
 	constexpr std::string_view NAME = "CommunityShaders";
+	constexpr int VERSION = 42;
 	constexpr std::string_view BUILD_LABEL = "startup-test";
 }
 
@@ -100,11 +102,40 @@ namespace StartupMemoryWarning
 namespace Util
 {
 	void LogSystemMemory(const char*) {}
+
 }
 
 namespace SKSE
 {
-	struct LoadInterface
+	constexpr int RUNTIME_VR_1_4_15 = 0x010400F0;
+	struct PluginInfo
+	{
+		static constexpr int kVersion = 1;
+		int infoVersion = 0;
+		const char* name = nullptr;
+		int version = 0;
+	};
+	struct PluginVersionData
+	{
+		const char* pluginName = nullptr;
+		int pluginVersion = 0;
+		int runtime = 0;
+		constexpr void PluginName(const char* name) { pluginName = name; }
+		constexpr void PluginVersion(int version) { pluginVersion = version; }
+		constexpr void CompatibleVersions(std::initializer_list<int> versions)
+		{
+			runtime = versions.size() == 1 ? *versions.begin() : 0;
+		}
+	};
+	struct QueryInterface
+	{
+		bool editor = false;
+		int runtime = 0x010400F1;  // SKSEVR tags the executable version in the low nibble.
+
+		bool IsEditor() const { return editor; }
+		int RuntimeVersion() const { return runtime; }
+	};
+	struct LoadInterface : QueryInterface
 	{};
 	struct TrampolineInterface
 	{
@@ -172,6 +203,20 @@ namespace SKSE
 
 }
 
+namespace REL
+{
+	struct Module
+	{
+		int runtime = SKSE::RUNTIME_VR_1_4_15;
+		static Module& get()
+		{
+			static Module instance;
+			return instance;
+		}
+		int version() const { return runtime; }
+	};
+}
+
 bool Load()
 {
 	Check(fixture.initialized, "SKSE must be initialized before plugin loading");
@@ -182,11 +227,30 @@ bool Load()
 
 #define DLLEXPORT
 #define SKSE_PLUGIN_LOAD(...) bool SKSEPlugin_Load(__VA_ARGS__)
+#define SKSE_PLUGIN_QUERY(...) bool SKSEPlugin_Query(__VA_ARGS__)
 #include "plugin_load_under_test.h"
 
 void TestLoad(bool interfacePresent, bool poolSucceeds, bool loadResult)
 {
 	fixture = {};
+	SKSE::PluginInfo info;
+	Check(SKSEPlugin_Version.runtime == SKSE::RUNTIME_VR_1_4_15, "Only the VR runtime may be advertised");
+	Check(!SKSEPlugin_Query(nullptr, &info) && !SKSEPlugin_Query(&SKSE::loadInterface, nullptr), "Query needs both interfaces");
+	Check(!SKSEPlugin_Load(nullptr), "Missing interface must fail before initialization");
+	SKSE::loadInterface.editor = true;
+	Check(!SKSEPlugin_Query(&SKSE::loadInterface, &info) && !info.name, "Query must reject unsupported hosts without writing metadata");
+	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Editor must fail before initialization");
+	SKSE::loadInterface.editor = false;
+	REL::Module::get().runtime = 0x01050610;  // Skyrim SE 1.5.97.
+	Check(!SKSEPlugin_Query(&SKSE::loadInterface, &info) && !info.name, "Query must reject unsupported hosts without writing metadata");
+	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Unsupported builds must fail before initialization");
+	REL::Module::get().runtime = SKSE::RUNTIME_VR_1_4_15;
+	Check(SKSEPlugin_Query(&SKSE::loadInterface, &info) && info.name && info.name == Plugin::NAME &&
+			  info.version == Plugin::VERSION && info.infoVersion == SKSE::PluginInfo::kVersion,
+		"Query must publish plugin metadata for Skyrim VR");
+	Check(!fixture.loggerInitializations && !fixture.initCalls && !fixture.poolAttempts && !fixture.loadCalls &&
+			  !fixture.hostInitializations && !fixture.memoryInitializations && !fixture.resultsInitializations,
+		"Query and rejected loads must have no startup side effects");
 	fixture.interfacePresent = interfacePresent;
 	fixture.poolSucceeds = poolSucceeds;
 	fixture.loadResult = loadResult;

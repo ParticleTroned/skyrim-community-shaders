@@ -30,7 +30,7 @@ struct GrassSnowFixture : GrassAlphaFixture
 		texture(atlas.data(), UINT(atlas.size()), "Complex", complexTexture);
 	}
 
-	unsigned CheckColor(bool vr)
+	unsigned CheckColor()
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -47,16 +47,14 @@ PS_INPUT SnowVertex(uint vertex : SV_VertexID) {
     input.Color = 1;
     input.TexCoord.xy = float2(0.5, 0.75);
     input.VertexMult = texel >= 2 ? -2 : 0;
-#ifdef VR
     input.ClipDistance = input.CullDistance = 1;
-#endif
     return input;
 }
 float4 SnowPixel(PS_INPUT input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
     return RenderBasicGrass(input, frontFace).Albedo;
 }
 )";
-		auto defines = GrassDefines(false, vr, true, true, false, false, false, true);
+		auto defines = GrassDefines(false, true, true, false, false, false, true);
 		defines.back() = { "SNOW_COVER", "1" };
 		defines.push_back({ nullptr, nullptr });
 		auto pixelCode = CompileProgram(defines.data(), false, source, "SnowPixel");
@@ -143,7 +141,6 @@ unsigned CheckGrassSnowColor()
 {
 	GrassSnowFixture fixture;
 	unsigned cases = 0;
-	for (bool vr : { false, true })
-		cases += fixture.CheckColor(vr);
+	cases += fixture.CheckColor();
 	return cases;
 }

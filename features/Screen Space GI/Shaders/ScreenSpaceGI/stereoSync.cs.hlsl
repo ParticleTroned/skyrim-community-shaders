@@ -5,8 +5,6 @@
 #include "Common/VRReproject.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
-#ifdef VR
-
 Texture2D<float> srcDepth : register(t0);
 Texture2D<float> srcAo : register(t1);
 #ifdef GI
@@ -60,12 +58,10 @@ float4 SampleCrossDepths(float2 centerUV, float2 step, float2 texScale, uint eye
 	float2 uv = (px + 0.5) / outFrameDim;
 	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(uv);
 
-#ifdef VR
 	if (StereoEnabled == 0) {
 		StoreSource(px, px);
 		return;
 	}
-#endif
 
 	float depth = srcDepth.SampleLevel(samplerPointClamp, uv * frameScale, RES_MIP);
 	if (depth < FP_Z) {
@@ -114,5 +110,3 @@ float4 SampleCrossDepths(float2 centerUV, float2 step, float2 texScale, uint eye
 	outIlCoCg[px] = lerp(srcIlCoCg[px], srcIlCoCg[r.otherPx], r.blendWeight);
 #endif
 }
-
-#endif  // VR

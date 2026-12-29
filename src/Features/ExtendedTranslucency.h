@@ -26,7 +26,6 @@ struct ExtendedTranslucency final : Feature
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
-	virtual bool SupportsVR() override { return true; };
 
 	static void BSLightingShader_SetupGeometry(RE::BSRenderPass* pass);
 
@@ -69,8 +68,6 @@ struct ExtendedTranslucency final : Feature
 	{
 		return settings.Enabled ? static_cast<const PerFrame&>(settings) : PerFrame{ .AlphaMode = MaterialModel::Disabled };
 	}
-
-	static const RE::BSFixedString NiExtraDataName_AnisotropicAlphaMaterial;
 
 	virtual bool IsCore() const override { return true; };
 };

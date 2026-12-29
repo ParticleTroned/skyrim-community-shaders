@@ -28,7 +28,6 @@ namespace globals
 	State* state = &testState;
 	namespace game
 	{
-		bool isVR = true;
 	}
 	namespace d3d
 	{
@@ -357,7 +356,6 @@ namespace
 		std::construct_at(&controller);
 		globals::state = &globals::testState;
 		globals::state->frameCount = 100;
-		globals::game::isVR = true;
 		globals::d3d::device = &globals::d3d::originalDevice;
 		globals::d3d::context = &globals::d3d::originalContext;
 		g_vrRelatchFrameBoundaryActive = false;
@@ -402,10 +400,8 @@ namespace
 
 	void RequiresExactOrdinaryOwner()
 	{
-		for (uint32_t scenario = 0; scenario < 9; ++scenario) {
+		for (uint32_t scenario = 1; scenario < 9; ++scenario) {
 			auto& controller = Reset();
-			if (scenario == 0)
-				globals::game::isVR = false;
 			if (scenario == 1)
 				controller.pendingPerfModeRenderTargetRecreate = false;
 			if (scenario == 2)

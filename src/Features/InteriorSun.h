@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "ShaderCache.h"
+#include <optional>
 
 struct InteriorSun : Feature
 {
@@ -38,7 +39,6 @@ public:
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
-	virtual bool SupportsVR() override { return true; }
 	virtual void PostPostLoad() override;
 	virtual void EarlyPrepass() override;
 
@@ -137,9 +137,14 @@ private:
 	const RE::TESObjectCELL* currentCell = nullptr;
 	RE::NiPointer<RE::BSPortalGraph> currentPortalGraph;
 
+	struct CullingArrays
+	{
+		RE::BSTArray<RE::NiPointer<RE::NiAVObject>> roomsAndPortals;
+		RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>> jobs;
+	};
 	bool arraysCleared = true;
-	RE::BSTArray<RE::NiPointer<RE::NiAVObject>> currentCellRoomsAndPortals = {};
-	RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>> replacementJobArrays = {};
+	// Empty BSTArray destructors still need the game heap. Only the installed hook owns these arrays.
+	std::optional<CullingArrays> cullingArrays;
 	eastl::hash_set<RE::NiAVObject*> addedSet = {};
 
 	static RE::TESWorldSpace* enableInteriorSun;

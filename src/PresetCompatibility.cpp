@@ -15,11 +15,12 @@
 
 namespace
 {
+	constexpr auto kRuntime = "VR";
+
 	struct Version
 	{
 		std::uint32_t major{ 0 };
 		std::uint32_t minor{ 0 };
-		std::string runtime;
 
 		auto operator<=>(const Version&) const = default;
 	};
@@ -54,7 +55,7 @@ namespace
 			runtime = a_value.substr(separator + 1);
 			a_value = a_value.substr(0, separator);
 		}
-		if (a_requireRuntime && runtime.empty())
+		if (a_requireRuntime && runtime != kRuntime)
 			return std::nullopt;
 
 		const auto dot = a_value.find('.');
@@ -70,7 +71,7 @@ namespace
 		if (!major || !minor)
 			return std::nullopt;
 
-		return Version{ *major, *minor, std::string(runtime) };
+		return Version{ *major, *minor };
 	}
 
 	std::string ValidateSettingsFormat(const nlohmann::json& settings)
@@ -138,10 +139,10 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 			!format->contains("settingsRevision") || !(*format)["settingsRevision"].is_number_unsigned() ||
 			(*format)["settingsRevision"].get<std::uint64_t>() == 0 ||
 			(*format)["settingsRevision"].get<std::uint64_t>() > kSettingsContractRevision ||
-			!current || format->value("runtime", nlohmann::json{}) != current->runtime)
+			!current || format->value("runtime", nlohmann::json{}) != kRuntime)
 			return Reject(std::move(evaluation), "Saved settings format or runtime is not supported by this build.");
 		evaluation.settingsContractRevision = (*format)["settingsRevision"].get<std::uint32_t>();
-		evaluation.targetRuntime = current->runtime;
+		evaluation.targetRuntime = kRuntime;
 	}
 
 	const auto contractIt = a_settings.find(kSettingsKey);
@@ -221,13 +222,13 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 		return Reject(std::move(evaluation), "This CSX build has an unrecognized version label; marked preset was not applied.");
 	if (!minimum || !maximum || *minimum >= *maximum)
 		return Reject(std::move(evaluation), "Preset compatibility version range is invalid.");
-	if (current->runtime != evaluation.targetRuntime) {
+	if (kRuntime != evaluation.targetRuntime) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
-				"Preset targets the {} runtime, but the loaded CSX build is {}.",
+				"Preset targets the {} runtime. This build requires {}.",
 				evaluation.targetRuntime,
-				current->runtime));
+				kRuntime));
 	}
 
 	if (evaluation.settingsContractRevision == 0 || evaluation.settingsContractRevision > kSettingsContractRevision) {
@@ -239,8 +240,7 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 				kSettingsContractRevision));
 	}
 
-	const Version currentWithoutRuntime{ current->major, current->minor, {} };
-	if (currentWithoutRuntime < *minimum) {
+	if (*current < *minimum) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
@@ -297,7 +297,7 @@ bool PresetCompatibility::PrepareUserSave(
 			a_settings[std::string(kSourcePresetKey)] = *source;
 		a_settings.erase(std::string(kSettingsKey));
 		a_settings[std::string(kUserFormatKey)] = { { "version", kUserFormatVersion },
-			{ "settingsRevision", kSettingsContractRevision }, { "runtime", current->runtime } };
+			{ "settingsRevision", kSettingsContractRevision }, { "runtime", kRuntime } };
 		a_settings["Version"] = a_currentVersionLabel;
 	}
 	return true;

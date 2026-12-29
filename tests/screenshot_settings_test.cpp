@@ -35,10 +35,6 @@ namespace vr
 		Eye_Right
 	};
 }
-namespace globals::game
-{
-	inline bool isVR = true;
-}
 namespace logger
 {
 	template <class... T>
@@ -261,10 +257,9 @@ int main()
 			renderdoc.HandleCaptureHotkey(key);
 		check(renderdoc.captures == (modifiers == 0 ? 1u : 0u), "releasing modifiers first must not turn an unbound chord into a RenderDoc capture");
 	}
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
 		const auto capabilities = api.BuildCapabilities(feature);
-		check(capabilities.at("sources").size() == (vr ? 2 : 1), "runtime capture sources changed");
+		check(capabilities.at("sources").size() == 2, "runtime capture sources changed");
 		check(capabilities.at("formats") == json({ "png", "bmp" }), "ordinary image formats disappeared");
 		check(api.CheckSequenceBuildSupport({ { "sequence", { { "frameCount", 2 } } } }).at("ok"), "ordinary sequences rejected");
 		for (const auto burst : { json(nullptr), json::object(), json{ { "regions", json::array() } } }) {
@@ -383,12 +378,11 @@ int main()
 			check(rejected, "invalid framed descriptor accepted");
 		}
 	}
-	globals::game::isVR = false;
+	feature.vrCaptureSource = ScreenshotFeature::VRCaptureSource::DesktopMirror;
 	const auto desktop = api.NormalizeCaptureDescriptor(feature, { { "useSettings", true } }, true);
-	check(desktop["source"]["kind"] == "desktop_mirror" && desktop["outputs"][0]["view"] == "source_native", "SE/AE generated HMD-only output");
+	check(desktop["source"]["kind"] == "desktop_mirror" && desktop["outputs"][0]["view"] == "source_native", "Desktop mirror generated HMD-only output");
 	const auto desktopEmpty = api.NormalizeCaptureDescriptor(feature, { { "useSettings", true }, { "capture", { { "outputs", json::array() } } } });
-	check(desktopEmpty["outputs"] == desktop["outputs"], "empty SE/AE outputs inherited HMD framing");
-	globals::game::isVR = true;
+	check(desktopEmpty["outputs"] == desktop["outputs"], "empty mirror outputs inherited HMD framing");
 	for (const auto patch : { json{ { "VR", { { "Eye", "bad" } } } }, json{ { "Sequence", { { "Eye", 9 } } } }, json{ { "Sequence", { { "Encoding", { { "Format", "jpeg" } } } } } } })
 		check(!api.ValidateSettingsPatch(patch)["valid"].get<bool>(), "invalid eye/encoding accepted");
 	json explicitRequest = { { "useSettings", false }, { "capture", { { "source", { { "kind", "hmd_submission" } } }, { "outputs", { { { "view", "left_eye" }, { "encoding", { { "format", "png" } } } } } } } } };

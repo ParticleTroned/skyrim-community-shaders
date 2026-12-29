@@ -68,7 +68,8 @@ with tempfile.TemporaryDirectory(prefix="csx-nr-diagnostics-") as temporary:
                 assert "args.modelResolutionPercent = NeuralRendering::EffectiveModelResolutionPercent" in output[enabled]
         if name == "src/Globals.cpp":
             for enabled in (False, True):
-                assert "frameBufferCached.vr = *frameBufferVR" in output[enabled]
+                assert "frameBufferCached.vr = buffer" in output[enabled]
+                assert output[enabled].count("CacheFramebuffer(corrected)") == 2
                 assert "void ObserveVRFrameBufferUpload" in output[enabled]
                 assert "context->Unmap(resource, subresource)" in output[enabled]
         if name == "src/Features/Upscaling/Streamline.cpp":

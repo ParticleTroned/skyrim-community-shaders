@@ -4,9 +4,7 @@
     Generates shader validation configuration files for CSX.
 
 .DESCRIPTION
-    This script generates shader-validation.yaml and shader-validation-vr.yaml files by analyzing
-    CSX log files from Skyrim installations. It requires hlslkit to be installed
-    and both Skyrim Special Edition and/or Skyrim VR to have been run with specific settings.
+    Generates shader-validation-vr.yaml from a Skyrim VR log using hlslkit.
 
 .PARAMETER OutputDir
     Directory where the generated YAML files will be saved. Defaults to current directory.
@@ -15,11 +13,10 @@
     Force generation even if log files are not recent.
 
 .PARAMETER LogFile
-    Process a specific log file directly instead of searching for Skyrim installations.
-    When used, also specify -OutputName for the generated config file name.
+    Use a specific log file in place of the default Skyrim VR log.
 
 .PARAMETER OutputName
-    Name of the output YAML file when using -LogFile. Defaults to "shader-validation.yaml".
+    Name of the output YAML file. Defaults to "shader-validation-vr.yaml".
 
 .EXAMPLE
     .\generate-shader-configs.ps1
@@ -34,7 +31,7 @@
     Prerequisites:
     1. Install the repository-pinned hlslkit requirements
     2. For automatic detection (default mode):
-       a. For each Skyrim version you want to generate configs for:
+       a. In Skyrim VR:
           - Clear the disk cache (CSX menu -> Advanced -> Clear Disk Cache)
           - Set log level to Debug or Trace (CSX menu -> Advanced -> Log Level)
           - Enable disk cache if not already enabled
@@ -56,7 +53,7 @@ param(
     [string]$LogFile,
 
     [Parameter(Mandatory=$false)]
-    [string]$OutputName = "shader-validation.yaml"
+    [string]$OutputName = "shader-validation-vr.yaml"
 )
 
 # Check if hlslkit is installed
@@ -102,6 +99,12 @@ function Invoke-ShaderConfigGeneration {
         $capturedVariants = $compileRecords.Count
         if ($capturedVariants -eq 0) {
             throw "No engine-managed shader source compilations were found in $resolvedLog"
+        }
+        foreach ($record in $compileRecords) {
+            $markers = @(($record.Groups[3].Value -split '\s+') -cmatch '^VR(?:=|$)')
+            if (-not $markers.Count -or ($markers -cnotmatch '^VR(?:=1?)?$')) {
+                throw "Missing or invalid VR shader marker for $($record.Groups[2].Value) in $resolvedLog"
+            }
         }
         $queueStates = [regex]::Matches($logContent, '\[ShaderTiming\][^\r\n]*?remaining=(\d+)')
         if ($queueStates.Count -eq 0) {
@@ -162,67 +165,12 @@ function Resolve-LogPath {
     return $current
 }
 
-# Function to find Skyrim installation paths
-function Find-SkyrimPaths {
-    $paths = @()
-
-    # Check common document locations
-    $documentsPath = [Environment]::GetFolderPath("MyDocuments")
-    $myGamesPath = Join-Path $documentsPath "My Games"
-
-    # Check for Skyrim Special Edition
-    $sePath = Join-Path $myGamesPath "Skyrim Special Edition"
-    if (Test-Path $sePath) {
-        $paths += @{
-            Name = "Skyrim Special Edition"
-            Path = $sePath
-            LogPath = Resolve-LogPath (Join-Path $sePath "SKSE")
-            ConfigName = "shader-validation.yaml"
-            Type = "SE"
-        }
-    }
-
-    # Check for Skyrim VR
-    $vrPath = Join-Path $myGamesPath "Skyrim VR"
-    if (Test-Path $vrPath) {
-        $paths += @{
-            Name = "Skyrim VR"
-            Path = $vrPath
-            LogPath = Resolve-LogPath (Join-Path $vrPath "SKSE")
-            ConfigName = "shader-validation-vr.yaml"
-            Type = "VR"
-        }
-    }
-
-    # Check CommunityShadersOutputDir environment variable
-    $outputDir = $env:CommunityShadersOutputDir
-    if ($outputDir -and (Test-Path $outputDir)) {
-        Write-Host "Found CommunityShadersOutputDir: $outputDir" -ForegroundColor Yellow
-
-        # Try to detect if this is a Skyrim installation by looking for common files
-        $skyrimExe = Get-ChildItem -Path $outputDir -Recurse -Name "SkyrimSE.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-        $skyrimVRExe = Get-ChildItem -Path $outputDir -Recurse -Name "SkyrimVR.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-
-        if ($skyrimExe) {
-            Write-Host "Detected Skyrim SE installation in CommunityShadersOutputDir" -ForegroundColor Green
-        }
-        if ($skyrimVRExe) {
-            Write-Host "Detected Skyrim VR installation in CommunityShadersOutputDir" -ForegroundColor Green
-        }
-    }
-
-    return $paths
-}
-
 # Function to check if log file is recent and valid
 function Test-LogFile {
-    param(
-        [string]$LogPath,
-        [string]$GameName
-    )
+    param([string]$LogPath)
 
     if (-not (Test-Path $LogPath)) {
-        Write-Warning "Log file not found for $GameName`: $LogPath"
+        Write-Warning "Log file not found for Skyrim VR: $LogPath"
         return $false
     }
 
@@ -230,7 +178,7 @@ function Test-LogFile {
     $age = (Get-Date) - $logFile.LastWriteTime
 
     if ($age.TotalHours -gt 24 -and -not $Force) {
-        Write-Warning "Log file for $GameName is older than 24 hours. Use -Force to generate anyway."
+        Write-Warning "Log file for Skyrim VR is older than 24 hours. Use -Force to generate anyway."
         Write-Host "Log file age: $($age.TotalHours.ToString('F1')) hours" -ForegroundColor Yellow
         return $false
     }
@@ -238,14 +186,14 @@ function Test-LogFile {
     # Check if log contains shader compilation activity
     $content = Get-Content $LogPath -Tail 1000 | Out-String
     if ($content -notmatch "shader|compilation|cache") {
-        Write-Warning "Log file for $GameName doesn't appear to contain shader compilation activity."
+        Write-Warning "Log file for Skyrim VR doesn't appear to contain shader compilation activity."
         if (-not $Force) {
             Write-Host "Make sure you've cleared the disk cache and run the game to trigger shader compilation." -ForegroundColor Yellow
             return $false
         }
     }
 
-    Write-Host "Log file for $GameName is valid" -ForegroundColor Green
+    Write-Host "Log file for Skyrim VR is valid" -ForegroundColor Green
     return $true
 }
 
@@ -259,79 +207,20 @@ if (-not (Test-Path $OutputDir)) {
     Write-Host "Created output directory: $OutputDir" -ForegroundColor Green
 }
 
-# Handle direct log file processing
-if ($LogFile) {
-    Write-Host "Processing log file directly: $LogFile" -ForegroundColor Yellow
-
-    if (-not (Test-Path $LogFile)) {
-        Write-Error "Log file not found: $LogFile"
-        exit 1
-    }
-
-    if (-not (Test-LogFile -LogPath $LogFile -GameName "Direct Log File")) {
-        Write-Host "Log file validation failed. Use -Force to process anyway." -ForegroundColor Red
-        if (-not $Force) {
-            exit 1
-        }
-    }
-
-    $outputPath = Join-Path $OutputDir $OutputName
-    try {
-        Write-Host "Generating $OutputName..." -ForegroundColor Blue
-        Invoke-ShaderConfigGeneration -InputLog $LogFile -OutputPath $outputPath
-        Write-Host "Successfully generated $OutputName" -ForegroundColor Green
-        Write-Host "File saved to: $outputPath" -ForegroundColor Gray
-    } catch {
-        Write-Error "Error generating $OutputName`: $($_.Exception.Message)"
-        exit 1
-    }
-
-    exit 0
+if (-not $LogFile) {
+    $documents = [Environment]::GetFolderPath("MyDocuments")
+    $LogFile = Resolve-LogPath (Join-Path $documents "My Games/Skyrim VR/SKSE")
 }
-
-# Find Skyrim installations
-$skyrimPaths = Find-SkyrimPaths
-
-if ($skyrimPaths.Count -eq 0) {
-    Write-Error "No Skyrim installations found. Please ensure Skyrim SE or VR is installed."
+if (-not (Test-LogFile -LogPath $LogFile)) {
+    Write-Error "No usable Skyrim VR shader log. Run Skyrim VR with debug logging or specify -LogFile."
     exit 1
 }
 
-Write-Host "Found $($skyrimPaths.Count) Skyrim installation(s):" -ForegroundColor Green
-foreach ($path in $skyrimPaths) {
-    Write-Host "  - $($path.Name): $($path.Path)" -ForegroundColor Gray
-}
-
-# Process each installation
-$generated = 0
-foreach ($skyrim in $skyrimPaths) {
-    Write-Host "`nProcessing $($skyrim.Name)..." -ForegroundColor Yellow
-
-    if (-not (Test-LogFile -LogPath $skyrim.LogPath -GameName $skyrim.Name)) {
-        Write-Host "Skipping $($skyrim.Name) due to invalid/missing log file." -ForegroundColor Red
-        continue    }
-
-    $outputPath = Join-Path $OutputDir $skyrim.ConfigName
-
-    try {
-        Write-Host "Generating $($skyrim.ConfigName)..." -ForegroundColor Blue
-        Invoke-ShaderConfigGeneration -InputLog $skyrim.LogPath -OutputPath $outputPath
-        Write-Host "Successfully generated $($skyrim.ConfigName)" -ForegroundColor Green
-        $generated++
-    } catch {
-        Write-Error "Error generating $($skyrim.ConfigName): $($_.Exception.Message)"
-    }
-}
-
-Write-Host "`n=========================================" -ForegroundColor Cyan
-if ($generated -gt 0) {
-    Write-Host "Successfully generated $generated configuration file(s)" -ForegroundColor Green
-    Write-Host "Files saved to: $OutputDir" -ForegroundColor Gray
-} else {
-    Write-Host "No configuration files were generated" -ForegroundColor Red
-    Write-Host "To generate shader validation configs:" -ForegroundColor Yellow
-    Write-Host "1. Clear the disk cache in CSX menu" -ForegroundColor Gray
-    Write-Host "2. Set log level to Debug in CSX menu" -ForegroundColor Gray
-    Write-Host "3. Run the game and load a save to trigger shader compilation" -ForegroundColor Gray
-    Write-Host "4. Run this script again" -ForegroundColor Gray
+$outputPath = Join-Path $OutputDir $OutputName
+try {
+    Invoke-ShaderConfigGeneration -InputLog $LogFile -OutputPath $outputPath
+    Write-Host "Successfully generated $outputPath" -ForegroundColor Green
+} catch {
+    Write-Error "Error generating $OutputName`: $($_.Exception.Message)"
+    exit 1
 }

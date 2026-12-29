@@ -343,7 +343,7 @@ namespace NeuralRendering
 		void ObserveClassificationRejection(
 			std::uint32_t a_frame,
 			CharacterClassificationRejection a_reason) noexcept;
-		/** Freezes mono/stereo IDs and synchronized depth; optional tile crops queue a nonblocking occupancy sample. */
+		/** Freezes stereo IDs and synchronized depth; optional tile crops queue a nonblocking occupancy sample. */
 		bool CaptureAuthoredCategories(
 			ID3D11Device* a_device,
 			ID3D11DeviceContext* a_context,

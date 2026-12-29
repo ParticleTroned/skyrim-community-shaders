@@ -168,14 +168,9 @@ namespace Util
 	// Flat automatic font size at 1080p and the reference for common pixel-layout scaling.
 	constexpr float kBaselineFontSize = 21.0f;
 
-	inline float GetUIScaleForBaseline(float baselineFontSize) { return ImGui::GetFontSize() / baselineFontSize; }
-
 	/// Returns a scale factor relative to the baseline font size, accounting for resolution and GlobalScale.
 	/// Use to scale hardcoded pixel sizes so layouts adapt to any font size.
-	inline float GetUIScale() { return GetUIScaleForBaseline(kBaselineFontSize); }
-
-	/// Uses the flat 1440p search baseline or the VR layout baseline.
-	float GetSearchUIScale();
+	inline float GetUIScale() { return ImGui::GetFontSize() / kBaselineFontSize; }
 
 	/** Draws a checkbox for an unsigned-integer boolean and normalizes the stored value. */
 	bool UIntCheckbox(const char* a_label, unsigned int& a_value);
@@ -594,7 +589,6 @@ namespace Util
 	};
 
 	bool PercentageSlider(const char* label, float* data, float lb = 0.f, float ub = 100.f, const char* format = "%.1f %%");
-	ImVec2 GetNativeViewportSizeScaled(float scale);
 
 	// Icon loading functions
 	// `device` must remain alive for the SRV lifetime. Caller owns *out_srv and must `Release()` it.

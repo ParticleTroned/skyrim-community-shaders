@@ -1,4 +1,3 @@
-#define __VR_STEREO_EFFECTS_DEPENDENCY_HLSL__
 #define VSHADER
 #include "FurShells/FurShells.hlsli"
 

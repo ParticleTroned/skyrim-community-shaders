@@ -89,9 +89,7 @@ struct VS_INPUT
 	float4 Color: COLOR0;
 #			endif
 #		endif
-#		if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#		endif  // VR
 };
 #	endif
 
@@ -139,21 +137,15 @@ struct VS_OUTPUT
 #	endif
 
 	float4 NormalsScale: TEXCOORD8;
-#	if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
-#	endif  // VR
 };
 
 #	ifdef VSHADER
 
 cbuffer PerTechnique : register(b0)
 {
-#		if !defined(VR)
-	float4 QPosAdjust[1] : packoffset(c0);
-#		else
 	float4 QPosAdjust[2] : packoffset(c0);
-#		endif  // VR
 };
 
 cbuffer PerMaterial : register(b1)
@@ -168,19 +160,11 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#		if !defined(VR)
-	row_major float4x4 World[1] : packoffset(c0);
-	row_major float4x4 PreviousWorld[1] : packoffset(c4);
-	row_major float4x4 WorldViewProj[1] : packoffset(c8);
-	float3 ObjectUV : packoffset(c12);
-	float4 CellTexCoordOffset : packoffset(c13);
-#		else   // VR has 25 vs 13 entries
 	row_major float4x4 World[2] : packoffset(c0);
 	row_major float4x4 PreviousWorld[2] : packoffset(c8);
 	row_major float4x4 WorldViewProj[2] : packoffset(c16);
 	float3 ObjectUV : packoffset(c24);
 	float4 CellTexCoordOffset : packoffset(c25);
-#		endif  // VR
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -188,10 +172,7 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#		if defined(VR)
-		input.InstanceID
-#		endif
-	);
+		input.InstanceID);
 	vsout.NormalsScale = NormalsScale;
 
 	float4 inputPosition = float4(input.Position.xyz, 1.0);
@@ -319,12 +300,10 @@ VS_OUTPUT main(VS_INPUT input)
 #			endif
 #		endif
 
-#		ifdef VR
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.HPosition, eyeIndex);
 	vsout.HPosition = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#		endif  // VR
 	return vsout;
 }
 
@@ -381,19 +360,11 @@ Texture2D<float4> RawSSRReflectionTex : register(t11);
 
 cbuffer PerTechnique : register(b0)
 {
-#		if !defined(VR)
-	float4 VPOSOffset : packoffset(c0);    // inverse main render target width and height in xy, 0 in zw
-	float4 PosAdjust[1] : packoffset(c1);  // inverse framebuffer range in w
-	float4 CameraDataWater : packoffset(c2);
-	float4 SunDir : packoffset(c3);
-	float4 SunColor : packoffset(c4);
-#		else
 	float4 VPOSOffset : packoffset(c0);    // inverse main render target width and height in xy, 0 in zw
 	float4 PosAdjust[2] : packoffset(c1);  // inverse framebuffer range in w
 	float4 CameraDataWater : packoffset(c3);
 	float4 SunDir : packoffset(c4);
 	float4 SunColor : packoffset(c5);
-#		endif
 }
 
 cbuffer PerMaterial : register(b1)
@@ -416,23 +387,14 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#		if !defined(VR)
-	float4x4 TextureProj[1] : packoffset(c0);
-	float4 ReflectPlane[1] : packoffset(c4);
-	float4 ProjData : packoffset(c5);
-	float4 LightPos[8] : packoffset(c6);
-	float4 LightColor[8] : packoffset(c14);
-#		else
 	float4x4 TextureProj[2] : packoffset(c0);
 	float4 ReflectPlane[2] : packoffset(c8);
 	float4 ProjData : packoffset(c10);
 	// The native VR buffer reserves c11 for the light count before the two arrays.
 	float4 LightPos[8] : packoffset(c12);
 	float4 LightColor[8] : packoffset(c20);
-#		endif  //VR
 }
 
-#		if defined(VR)
 /**
 Calculates the depthMultiplier as used in Water.hlsl
 
@@ -453,7 +415,6 @@ float CalculateDepthMultFromUV(float2 uv, float depth, uint eyeIndex = 0)
 	temp.xyz /= temp.w;
 	return length(temp.xyz);
 }
-#		endif  // VR
 
 #		define SampColorSampler Normals01Sampler
 #		define LinearSampler Normals01Sampler
@@ -677,7 +638,7 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 #				define WATER_PARALLAX
 #				include "WaterEffects/WaterParallax.hlsli"
 #			endif
-#			if defined(VR) && (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
+#			if (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
 #				include "Common/FoveatedShaderDetail.hlsli"
 #			endif
 
@@ -693,7 +654,7 @@ struct WaterNormalData
 #			endif
 };
 
-#			if defined(VR) && (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
+#			if (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
 float GetVRWaterFoveatedDetailWeight(float foveationMode, float2 eyeUv, uint eyeIndex)
 {
 	float2 centerOffset = eyeIndex == 0 ? SharedData::VRFoveationCenterOffsets.xy : SharedData::VRFoveationCenterOffsets.zw;
@@ -707,7 +668,7 @@ float GetVRWaterFoveatedDetailWeight(float foveationMode, float2 eyeUv, uint eye
 }
 #			endif
 
-#			if defined(VR) && defined(WATER_PARALLAX)
+#			if defined(WATER_PARALLAX)
 float GetVRWaterParallaxDetailWeight(float2 eyeUv, uint eyeIndex)
 {
 	return GetVRWaterFoveatedDetailWeight(SharedData::VRFoveationModes.y, eyeUv, eyeIndex);
@@ -849,11 +810,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 		[branch] if (needsRainDrops && rainDropDistance < maxRainDropDistance)
 		{
 #				if defined(SKYLIGHTING)
-#					if defined(VR)
 			float3 positionMSSkylight = input.WPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-			float3 positionMSSkylight = input.WPosition.xyz;
-#					endif
 			sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, float3(0, 0, 1));
 			float skylighting = SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1));
 
@@ -940,11 +897,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 				reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
 			} else {
 #				if defined(SKYLIGHTING)
-#					if defined(VR)
 				float3 positionMSSkylight = input.WPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-				float3 positionMSSkylight = input.WPosition.xyz;
-#					endif
 
 				float skylightingFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
 				sh2 skylighting = Skylighting::GetUnoccludedProbe();
@@ -967,9 +920,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 
 				if (skylightingSpecular > 0.0) {
 					bool useEngineCubemap = hasEngineReflections && !SharedData::HideSky;
-#				if defined(VR)
 					useEngineCubemap = useEngineCubemap && !(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior);
-#				endif
 					float reflectionAmount = 0.0;
 					if (useEngineCubemap) {
 #				if defined(SKYLIGHTING)
@@ -1037,11 +988,7 @@ float GetRawScreenDepthWater(float2 screenPosition)
 
 float ResolveScreenDepthWater(float rawDepth)
 {
-#			if defined(VR)  // VR appears to use hard coded values
 	return FrameBuffer::ToStandardDepth(rawDepth) * 1.01 + -0.01;
-#			else
-	return CameraDataWater.w / (DepthOrder::Reversed ? CameraDataWater.y + rawDepth * CameraDataWater.z : CameraDataWater.x - rawDepth * CameraDataWater.z);
-#			endif
 }
 
 float GetScreenDepthWater(float2 screenPosition)
@@ -1185,12 +1132,8 @@ DiffuseOutput GetWaterDiffuseColor(
 			// Refraction fading stays anchored to the surface in the probe grid's shared eye space.
 			float3 surfacePositionMSSkylight = input.WPosition.xyz;
 
-#					if defined(VR)
 			float3 positionMSSkylight = skylightingPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
 			surfacePositionMSSkylight += FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-			float3 positionMSSkylight = skylightingPosition;
-#					endif
 
 			sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
 			skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(surfacePositionMSSkylight));
@@ -1294,11 +1237,7 @@ PS_OUTPUT main(PS_INPUT input)
 	depth = ResolveScreenDepthWater(primaryRawDepth);
 	primaryDepthLogicalUV =
 		FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy * VPOSOffset.xy + VPOSOffset.zw;
-#					if !defined(VR)
-	float depthMul = length(float3((primaryDepthLogicalUV * 2 - 1) * depth / ProjData.xy, depth));
-#					else
 	float depthMul = CalculateDepthMultFromUV(Stereo::ConvertFromStereoUV(primaryDepthLogicalUV, eyeIndex, 1), depth, eyeIndex);
-#					endif  //VR
 	float3 depthAdjustedViewDirection = -viewDirection * depthMul;
 	float viewSurfaceAngle = dot(depthAdjustedViewDirection, ReflectPlane[eyeIndex].xyz);
 
@@ -1317,10 +1256,8 @@ PS_OUTPUT main(PS_INPUT input)
 #			if defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD) && !defined(INTERIOR)
 	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior)) {
 		float3 eyeToHeadOffset = 0.0.xxx;
-#				if defined(VR)
 		eyeToHeadOffset = FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
 		                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
-#				endif
 		float primaryColumnDepthUnits = planeMul * abs(viewSurfaceAngle);
 		distanceFade = WaterDistanceFade::DistanceWeight(input.WPosition.xyz, eyeToHeadOffset);
 		distantWaterFade = distanceFade * WaterDistanceFade::DepthWeight(primaryColumnDepthUnits);
@@ -1341,7 +1278,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
 
 	float waterParallaxDetailWeight = 1.0;
-#			if defined(VR) && defined(WATER_PARALLAX)
+#			if defined(WATER_PARALLAX)
 	float waterParallaxFoveationMode = SharedData::VRFoveationModes.y;
 	[branch] if (waterParallaxFoveationMode >= FOVEATED_SHADER_DETAIL_MODE_FEATHERED)
 	{
@@ -1495,15 +1432,11 @@ PS_OUTPUT main(PS_INPUT input)
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
 	float contactShadowDetailWeight = 1.0;
-#					if defined(VR)
 	contactShadowDetailWeight = GetVRWaterFoveatedDetailWeight(
 		SharedData::VRFoveationData0.w,
 		saturate(screenUV),
 		eyeIndex);
 	const bool contactShadowDetailEnabled = FoveatedIsShaderDetailActive(contactShadowDetailWeight);
-#					else
-	const bool contactShadowDetailEnabled = true;
-#					endif
 	[branch] if (contactShadowsEnabled && contactShadowDetailEnabled)
 		contactShadowScreenDim = LightLimitFix::GetContactShadowScreenDim();
 
@@ -1576,9 +1509,7 @@ PS_OUTPUT main(PS_INPUT input)
 							contactShadowScreenDim,
 							isParticleLight,
 							eyeIndex);
-#					if defined(VR)
 						contactShadow = lerp(1.0, contactShadow, contactShadowDetailWeight);
-#					endif
 					}
 				}
 			}

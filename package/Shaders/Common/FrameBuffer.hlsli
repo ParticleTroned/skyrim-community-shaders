@@ -6,29 +6,6 @@ namespace FrameBuffer
 
 	cbuffer PerFrame : register(b12)
 	{
-#if !defined(VR)
-		row_major float4x4 CameraView[1] : packoffset(c0);
-		row_major float4x4 CameraProj[1] : packoffset(c4);
-		row_major float4x4 CameraViewProj[1] : packoffset(c8);
-		row_major float4x4 CameraViewProjUnjittered[1] : packoffset(c12);
-		row_major float4x4 CameraPreviousViewProjUnjittered[1] : packoffset(c16);
-		row_major float4x4 CameraProjUnjittered[1] : packoffset(c20);
-		row_major float4x4 CameraProjUnjitteredInverse[1] : packoffset(c24);
-		row_major float4x4 CameraViewInverse[1] : packoffset(c28);
-		row_major float4x4 CameraViewProjInverse[1] : packoffset(c32);
-		row_major float4x4 CameraProjInverse[1] : packoffset(c36);
-		float4 CameraPosAdjust[1] : packoffset(c40);
-		float4 CameraPreviousPosAdjust[1] : packoffset(c41);  // fDRClampOffset in w
-		float4 FrameParams : packoffset(c42);                 // inverse fGamma in x, some flags in yzw
-		float4 DynamicResolutionParams1 : packoffset(c43);    // fDynamicResolutionWidthRatio in x,
-															  // fDynamicResolutionHeightRatio in y,
-															  // fDynamicResolutionPreviousWidthRatio in z,
-															  // fDynamicResolutionPreviousHeightRatio in w
-		float4 DynamicResolutionParams2 : packoffset(c44);    // inverse fDynamicResolutionWidthRatio in x, inverse
-															  // fDynamicResolutionHeightRatio in y,
-															  // fDynamicResolutionWidthRatio - fDRClampOffset in z,
-															  // fDynamicResolutionPreviousWidthRatio - fDRClampOffset in w
-#else
 		row_major float4x4 CameraView[2] : packoffset(c0);
 		row_major float4x4 CameraProj[2] : packoffset(c8);
 		row_major float4x4 CameraViewProj[2] : packoffset(c16);
@@ -50,7 +27,6 @@ namespace FrameBuffer
 															  // fDynamicResolutionHeightRatio in y,
 															  // fDynamicResolutionWidthRatio - fDRClampOffset in z,
 															  // fDynamicResolutionPreviousWidthRatio - fDRClampOffset in w
-#endif  // !VR
 	}
 
 	/**
@@ -71,7 +47,6 @@ namespace FrameBuffer
 	{
 		float2 minValue = 0;
 		float2 maxValue = float2(DynamicResolutionParams2.z, DynamicResolutionParams1.y);
-#if defined(VR)
 		// VR uses side-by-side stereo packing in the shared render target.
 		// Clamp within the current eye's half to avoid cross-eye sampling.
 		if (stereo) {
@@ -81,7 +56,6 @@ namespace FrameBuffer
 			float maxFactor = isRight ? 2 : 1;
 			maxValue.x = 0.5 * (DynamicResolutionParams2.z * maxFactor);
 		}
-#endif
 		return clamp(screenPositionDR, minValue, maxValue);
 	}
 
@@ -137,13 +111,11 @@ namespace FrameBuffer
 		float2 screenPositionDR = DynamicResolutionParams1.zw * screenPosition;
 		float2 minValue = 0;
 		float2 maxValue = float2(DynamicResolutionParams2.w, DynamicResolutionParams1.w);
-#if defined(VR)
 		bool isRight = screenPosition.x >= 0.5;
 		float minFactor = isRight ? 1 : 0;
 		minValue.x = 0.5 * (DynamicResolutionParams2.w * minFactor);
 		float maxFactor = isRight ? 2 : 1;
 		maxValue.x = 0.5 * (DynamicResolutionParams2.w * maxFactor);
-#endif
 		return clamp(screenPositionDR, minValue, maxValue);
 	}
 

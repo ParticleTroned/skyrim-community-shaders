@@ -55,7 +55,6 @@ struct ScreenshotFeature : public Feature
 	virtual std::string GetShortName() override { return "Screenshot"; }
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kUtility; }
 
-	virtual bool SupportsVR() override { return true; }
 	virtual bool IsInMenu() const override;
 
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;
@@ -320,8 +319,7 @@ private:
 	// and destruction joins it before that state is destroyed.
 	std::jthread sourceDeadlineWatchdog;
 
-	// SRV-readable copy used when the capture source's own SRV can't be sampled
-	// directly (kFRAMEBUFFER on flat aliases the swap-chain backbuffer).
+	// Copy the preview only when the framebuffer has no shader resource view.
 	winrt::com_ptr<ID3D11Texture2D> previewCacheTexture;
 	winrt::com_ptr<ID3D11ShaderResourceView> previewCacheSRV;
 

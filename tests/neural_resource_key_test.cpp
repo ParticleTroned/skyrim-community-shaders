@@ -35,7 +35,7 @@ namespace globals
 }
 namespace globals::game
 {
-	bool isVR = true;
+
 	struct UIFixture
 	{
 		bool mapOpen = false;
@@ -102,7 +102,7 @@ struct Upscaling
 	struct Settings
 	{
 		uint upscaleMethod = 3, upscaleMethodNoDLSS = 2, qualityMode = 3, dlssPreset = 3;
-		uint renderScaleMode = 1, perfMode = 1, frameGenerationMode = 0;
+		uint renderScaleMode = 1, perfMode = 1;
 		bool fsr4RuntimeEnable = true;
 		bool neuralRenderingEnabled = true, neuralRenderingFovOnly = false;
 		bool neuralRenderingRenderscaleFov = false, foveatedVendorDispatch = false;
@@ -185,7 +185,6 @@ struct Upscaling
 	bool IsRenderScaleModeRequested() const { return requested; }
 	uint64_t GetVRVendorEffectiveWorkGateState() const { return 1; }
 	bool GetRuntimeFSR4Enabled() const { return settings.fsr4RuntimeEnable; }
-	bool d3d12SwapChainActive = false;
 	enum class ResolutionOwner
 	{
 		Native,
@@ -223,7 +222,7 @@ Upscaling::FidelityFXFixture Upscaling::fidelityFX;
 bool IsRenderScaleQualityMode(uint32_t quality) { return quality != 0; }
 bool IsRenderScaleMethodEligible(Upscaling::UpscaleMethod method)
 {
-	return globals::game::isVR && (method == Upscaling::UpscaleMethod::kFSR || method == Upscaling::UpscaleMethod::kDLSS);
+	return (method == Upscaling::UpscaleMethod::kFSR || method == Upscaling::UpscaleMethod::kDLSS);
 }
 constexpr float kFoveatedMaskOffsetAdjustMin = FoveatedMaskCalibration::kMinimumOffset;
 constexpr float kFoveatedMaskOffsetAdjustMax = FoveatedMaskCalibration::kMaximumOffset;
@@ -273,34 +272,33 @@ int main()
 		Require(upscaling.BuildVRRenderScaleResourceKey(profile).foveatedVendorDispatch, "Target resources must not depend on the previous live latch");
 		Require(!upscaling.IsNeuralRenderingRequested(), "Resource planning must not bypass runtime NR admission");
 		upscaling.requested = upscaling.latched = upscaling.active = true;
-		for (const bool vr : { false, true })
-			for (const auto method : { Method::kNONE, Method::kTAA, Method::kDLSS, Method::kFSR })
-				for (const auto mode : { Mode::FullResolution, Mode::Foveated, Mode::ReducedResolution })
-					for (const bool enabled : { false, true })
-						for (const bool available : { false, true })
-							for (const bool masked : { false, true })
-								for (const bool fov : { false, true })
-									for (const bool taa : { false, true }) {
-										globals::game::isVR = vr;
-										profile.method = method;
-										upscaling.settings.neuralRenderingMode = static_cast<uint32_t>(mode);
-										upscaling.settings.neuralRenderingEnabled = enabled;
-										upscaling.neuralRenderingFeatureAvailable = available;
-										upscaling.settings.neuralRenderingRenderscaleFov = masked;
-										upscaling.settings.foveatedVendorDispatch = fov;
-										upscaling.settings.periphery_taa_enable = taa;
-										NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, vr);
-										const bool expectedDispatch = upscaling.IsFoveatedVendorDispatchEnabled(method);
-										const bool expectedTAA = upscaling.IsPeripheryTAAEnabled(method);
-										const auto reads = upscaling.liveRequestReads;
-										std::scoped_lock requestLock(upscaling.pendingRequestMutex);
-										const auto key = upscaling.BuildVRRenderScaleResourceKey(profile);
-										Require(upscaling.liveRequestReads == reads, "Resource keys must not read unrelated pending state");
-										Require(key.foveatedVendorDispatch == expectedDispatch && key.peripheryTAA == expectedTAA, "Settled resource keys must match runtime dispatch for every mode");
-										Require(key.valid && key.contextCount == (vr ? 2u : 1u), "Runtime-specific resource identity must remain intact");
-									}
+
+		for (const auto method : { Method::kNONE, Method::kTAA, Method::kDLSS, Method::kFSR })
+			for (const auto mode : { Mode::FullResolution, Mode::Foveated, Mode::ReducedResolution })
+				for (const bool enabled : { false, true })
+					for (const bool available : { false, true })
+						for (const bool masked : { false, true })
+							for (const bool fov : { false, true })
+								for (const bool taa : { false, true }) {
+									profile.method = method;
+									upscaling.settings.neuralRenderingMode = static_cast<uint32_t>(mode);
+									upscaling.settings.neuralRenderingEnabled = enabled;
+									upscaling.neuralRenderingFeatureAvailable = available;
+									upscaling.settings.neuralRenderingRenderscaleFov = masked;
+									upscaling.settings.foveatedVendorDispatch = fov;
+									upscaling.settings.periphery_taa_enable = taa;
+									NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
+									const bool expectedDispatch = upscaling.IsFoveatedVendorDispatchEnabled(method);
+									const bool expectedTAA = upscaling.IsPeripheryTAAEnabled(method);
+									const auto reads = upscaling.liveRequestReads;
+									std::scoped_lock requestLock(upscaling.pendingRequestMutex);
+									const auto key = upscaling.BuildVRRenderScaleResourceKey(profile);
+									Require(upscaling.liveRequestReads == reads, "Resource keys must not read unrelated pending state");
+									Require(key.foveatedVendorDispatch == expectedDispatch && key.peripheryTAA == expectedTAA, "Settled resource keys must match runtime dispatch for every mode");
+									Require(key.valid && key.contextCount == (2u), "Runtime-specific resource identity must remain intact");
+								}
 		providerInstalled = false;
-		globals::game::isVR = true;
+
 		profile.method = Method::kDLSS;
 		upscaling.settings.neuralRenderingEnabled = true;
 		upscaling.settings.foveatedVendorDispatch = upscaling.settings.periphery_taa_enable = true;

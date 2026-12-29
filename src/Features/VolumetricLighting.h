@@ -101,7 +101,7 @@ public:
 		{ "bVolumetricLightingEnabled_143232EF0", { "Enable VL (Papyrus) ",
 													  "Enables volumetric lighting. "
 													  "This is the Papyrus command. ",
-													  REL::Relocate<uintptr_t>(0x3232ef0, 0, 0x3485362), true, false, true } },
+													  0x3485362, true, false, true } },
 	};
 
 	std::map<std::string, Util::GameSetting> hiddenVRWeatherUpdateSettings{
@@ -112,7 +112,6 @@ public:
 		{ "bVLWeatherUpdate", { "Enable VL (Weather)", "Enables volumetric lighting for weather.", 0x3485363, true, false, true } },
 	};
 
-	virtual bool SupportsVR() override { return true; };
 	virtual bool IsCore() const override { return true; };
 
 	RE::BSImagespaceShader* GetOrCreateGenerateCS(RE::BSComputeShader* computeShader);

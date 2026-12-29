@@ -853,7 +853,7 @@ Feature::SettingsHeaderStatus NeuralRenderingFeature::GetSettingsHeaderStatus() 
 	const bool recovering = upscaling.IsNeuralRenderingRequested() && status.memoryRecovery.phase != NeuralRendering::MemoryRecoveryPhase::Ready &&
 	                        status.memoryRecovery.phase != NeuralRendering::MemoryRecoveryPhase::Probation;
 	const bool needsFov = NeuralRendering::RequiresFoveatedMask(upscaling.GetNeuralRenderingMode(), upscaling.settings.neuralRenderingFovOnly,
-		globals::game::isVR, upscaling.settings.neuralRenderingRenderscaleFov);
+		upscaling.settings.neuralRenderingRenderscaleFov);
 	const bool waiting = needsFov && !upscaling.IsNeuralRenderingFovConfigurationAvailable();
 	if (recovering) {
 		const char* stage = status.memoryRecovery.phase == NeuralRendering::MemoryRecoveryPhase::Retiring ? "releasing graphics resources" :
@@ -894,8 +894,8 @@ std::string_view NeuralRenderingFeature::GetSettingsFooterText() const
 {
 	const auto& upscaling = globals::features::upscaling;
 	if (upscaling.GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution)
-		return globals::game::isVR ? "Requires scaled DLSS. In VR, turn Render Scale on." : "Requires scaled DLSS.";
-	return globals::game::isVR ? "Runs after upscaling. Coverage follows VR > FOV." : "Runs after upscaling at output resolution.";
+		return "Requires scaled DLSS. In VR, turn Render Scale on.";
+	return "Runs after upscaling. Coverage follows VR > FOV.";
 }
 
 void NeuralRenderingFeature::DrawSettings()
@@ -908,7 +908,7 @@ void NeuralRenderingFeature::DrawColourSettings(bool a_diagnosticsOnly)
 	auto settingsAvailabilityGuard = Util::DisableGuard(!globals::features::upscaling.IsNeuralRenderingEnabled());
 	const auto& upscaling = globals::features::upscaling;
 	auto fovAvailabilityGuard = Util::DisableGuard(
-		NeuralRendering::RequiresFoveatedMask(upscaling.GetNeuralRenderingMode(), upscaling.settings.neuralRenderingFovOnly, globals::game::isVR, upscaling.settings.neuralRenderingRenderscaleFov) &&
+		NeuralRendering::RequiresFoveatedMask(upscaling.GetNeuralRenderingMode(), upscaling.settings.neuralRenderingFovOnly, upscaling.settings.neuralRenderingRenderscaleFov) &&
 		!upscaling.IsNeuralRenderingFovConfigurationAvailable(upscaling.GetUpscaleMethod()));
 	const bool showDiagnostics = NeuralRendering::kDevelopmentDiagnostics && globals::state && globals::state->IsDeveloperMode();
 	auto config = Registry::Instance().Snapshot();

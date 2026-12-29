@@ -3,7 +3,6 @@
 #include "ModlistSettings.h"
 
 #include "BaselineCompatibility.h"
-#include "Features/UnifiedWaterSettingsMigration.h"
 #include "SettingsSerialization.h"
 #include "Utils/PathValidation.h"
 #include "Utils/StringUtils.h"
@@ -120,11 +119,7 @@ namespace Presets
 				return Json::object();
 			if (!extension->is_object() || extension->value("lookSchema", 1) != 1)
 				throw std::runtime_error("Unsupported CSX Look schema");
-			const auto preferences = extension->value("interface", Json::object());
-			std::string error;
-			if (!ModlistSettings::ValidateInterface(preferences, schema, error))
-				throw std::runtime_error(error);
-			return ModlistSettings::PortableInterface(preferences);
+			return ModlistSettings::PortableInterface(ModlistSettings::ReadInterface(extension->value("interface", Json::object()), schema));
 		}
 
 		void ReadLayer(const std::filesystem::path& folder, const Json& schemas, Json& layer, LookPack& pack)
@@ -195,8 +190,7 @@ namespace Presets
 				values.erase("_metadata");
 				values.erase("_feature");
 				values.erase("feature");
-				if (feature == "UnifiedWater")
-					UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
+				MigrateVisualPatch(feature, values);
 				if (!IsLookFeatureAvailable(feature, schemas)) {
 					RequireFeature(pack, feature);
 					return;
@@ -477,18 +471,21 @@ namespace Presets
 					const auto& overrides = extension->at("sceneOverrides");
 					if (!overrides.is_object() || overrides.size() > 256)
 						throw std::runtime_error("Invalid Visuals scene overrides");
-					for (const auto& [name, values] : overrides.items()) {
+					for (const auto& [name, original] : overrides.items()) {
 						if (!IsLookFeatureAvailable(name, schemas)) {
 							RequireFeature(pack, name);
 							continue;
 						}
 						pack.hasOptionalSettings |= name == "NeuralRendering";
 						TryLookFeatureSettings(name, [&] {
+						auto values = original;
+						if (name == "ScreenSpaceGI")
+							MigrateVisualPatch(name, values);
 						std::string error;
 						if (!values.is_object() || !ValidatePatch(values, schemas.at(name), error, "/" + name) ||
 							SelectDomain(name, values, SettingsDomain::Appearance) != values)
 							throw std::runtime_error("Invalid Visuals scene override for " + name + ": " + error);
-						pack.sceneOverrides[name] = values; }, [&](const auto& warning) { pack.notices.push_back(warning); });
+						pack.sceneOverrides[name] = std::move(values); }, [&](const auto& warning) { pack.notices.push_back(warning); });
 					}
 				}
 				if (extension->contains("core")) {

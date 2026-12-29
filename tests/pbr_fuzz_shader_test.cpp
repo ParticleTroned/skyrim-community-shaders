@@ -27,14 +27,13 @@ std::string Read(const std::filesystem::path& path)
 	return { std::istreambuf_iterator<char>(in), {} };
 }
 
-ComPtr<ID3DBlob> Compile(const std::string& source, const std::filesystem::path& root, bool optimized, bool vertex = false, bool vr = true, const std::vector<const char*>& extras = {})
+ComPtr<ID3DBlob> Compile(const std::string& source, const std::filesystem::path& root, bool optimized, bool vertex = false, const std::vector<const char*>& extras = {})
 {
 	auto includes = PackageIncludes::AllFeatures(root);
 	std::vector<D3D_SHADER_MACRO> defines{ { vertex ? "VSHADER" : "PSHADER", "1" }, { "TRUE_PBR", "1" }, { "VC", "1" } };
 	for (const auto* extra : extras)
 		defines.push_back({ extra, "1" });
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	defines.push_back({ nullptr, nullptr });
 	ComPtr<ID3DBlob> code, errors;
 	UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS |
@@ -51,9 +50,9 @@ struct Program
 {
 	ComPtr<ID3D11PixelShader> shader;
 	std::map<std::string, std::unique_ptr<ConstantBuffer>> buffers;
-	Program(ID3D11Device* device, const std::filesystem::path& root, const std::string& source, bool optimized, bool vr)
+	Program(ID3D11Device* device, const std::filesystem::path& root, const std::string& source, bool optimized)
 	{
-		auto code = Compile(source, root, optimized, false, vr);
+		auto code = Compile(source, root, optimized, false);
 		Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
 		Util::SetResourceName(shader.Get(), "PBRFuzzTest::Pixel");
 		ComPtr<ID3D11ShaderReflection> reflected;
@@ -162,18 +161,17 @@ try {
 		Check(device.As(&messages));
 	const auto root = std::filesystem::current_path();
 	const auto lighting = Read(root / "package/Shaders/Lighting.hlsl");
-	for (bool vr : { false, true })
-		for (bool vertex : { false, true })
-			for (const std::vector<const char*>& extras : std::vector<std::vector<const char*>>{ {}, { "MODELSPACENORMALS" }, { "PROJECTED_UV" }, { "TREE_ANIM" }, { "SKINNED" }, { "LIGHT_LIMIT_FIX" } }) {
-				auto compiled = Compile(lighting, root, true, vertex, vr, extras);
-				if (!vertex) {
-					ComPtr<ID3D11ShaderReflection> reflection;
-					Check(D3DReflect(compiled->GetBufferPointer(), compiled->GetBufferSize(), IID_PPV_ARGS(&reflection)));
-					D3D11_SHADER_INPUT_BIND_DESC binding{};
-					Check(reflection->GetResourceBindingDescByName("TexParallaxSampler", &binding));
-					Require(binding.BindPoint == 4, "Object fuzz roughness must use displacement slot 4");
-				}
+	for (bool vertex : { false, true })
+		for (const std::vector<const char*>& extras : std::vector<std::vector<const char*>>{ {}, { "MODELSPACENORMALS" }, { "PROJECTED_UV" }, { "TREE_ANIM" }, { "SKINNED" }, { "LIGHT_LIMIT_FIX" } }) {
+			auto compiled = Compile(lighting, root, true, vertex, extras);
+			if (!vertex) {
+				ComPtr<ID3D11ShaderReflection> reflection;
+				Check(D3DReflect(compiled->GetBufferPointer(), compiled->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+				D3D11_SHADER_INPUT_BIND_DESC binding{};
+				Check(reflection->GetResourceBindingDescByName("TexParallaxSampler", &binding));
+				Require(binding.BindPoint == 4, "Object fuzz roughness must use displacement slot 4");
 			}
+		}
 	std::cout << "24 complete PBR Lighting permutations passed" << std::endl;
 	auto vs = Compile("float4 main(uint i:SV_VertexID):SV_Position{return float4(i==2?3:-1,i==1?3:-1,0,1);}", root, true, true);
 	ComPtr<ID3D11VertexShader> vertex;
@@ -200,57 +198,56 @@ try {
 	context->OMSetRenderTargets(1, surface.view.GetAddressOf(), nullptr);
 	context->OMSetBlendState(blendState.Get(), nullptr, 0xffffffff);
 	unsigned samples = 0;
-	for (bool vr : { false, true })
-		for (bool optimized : { false, true }) {
-			Program program(device.Get(), root, Read(root / "tests/pbr_fuzz.hlsl"), optimized, vr);
-			auto render = [&](float angle, bool fuzz, bool poison = false) {
-				program.Set("ProbeControls", Pixel{ angle, 0, 1, poison ? 1.f : 0.f });
-				program.Set("PBRFlags", fuzz ? 512u : 0u);
-				program.Bind(context.Get());
-				context->ClearRenderTargetView(surface.view.Get(), Pixel{}.data());
-				context->Draw(3, 0);
-				return surface.Readback(context.Get());
-			};
-			for (unsigned linear : { 0u, 1u })
-				for (unsigned scene : { 0u, 1u }) {
-					program.Member("SharedData::linearLightingSettings", "enableLinearLighting", linear);
-					program.Set("Permutation::ExtraShaderDescriptor", scene);
-					for (float angle : { 0.f, 1.55f, 1.5707863f, 2.8f, -1.5707863f }) {
-						auto baseline = render(angle, false);
-						auto fuzz = render(angle, true);
-						constexpr float alphas[] = { 0, .001f, .1f, 1 };
-						for (unsigned i = 0; i < fuzz.size(); ++i) {
-							const unsigned row = i / width;
-							const float alpha = alphas[row / 240];
-							for (unsigned c = 0; c < 4; ++c)
-								Require(std::isfinite(fuzz[i][c]), "Non-finite fuzz output");
-							Require(std::abs(fuzz[i][3] - alpha) < 1e-6f, "Fuzz changed material alpha");
-							for (unsigned c = 0; c < 3; ++c) {
-								if (!(fuzz[i][c] >= 0 && fuzz[i][c] < 10)) {
-									std::cerr << "angle=" << angle << " linear=" << linear << " scene=" << scene << " x=" << i % width << " row=" << row << " value=" << fuzz[i][c] << " baseline=" << baseline[i][c] << std::endl;
-									throw std::runtime_error("Fuzz grazing highlight regression");
-								}
-								if (alpha == 0)
-									Require(fuzz[i][c] == 0, "Transparent plane leaked light");
-								if ((row / 80) % 3 == 0)
-									Require(std::abs(fuzz[i][c] - baseline[i][c]) < 1e-5f, "Zero-weight fuzz changed substrate");
+	for (bool optimized : { false, true }) {
+		Program program(device.Get(), root, Read(root / "tests/pbr_fuzz.hlsl"), optimized);
+		auto render = [&](float angle, bool fuzz, bool poison = false) {
+			program.Set("ProbeControls", Pixel{ angle, 0, 1, poison ? 1.f : 0.f });
+			program.Set("PBRFlags", fuzz ? 512u : 0u);
+			program.Bind(context.Get());
+			context->ClearRenderTargetView(surface.view.Get(), Pixel{}.data());
+			context->Draw(3, 0);
+			return surface.Readback(context.Get());
+		};
+		for (unsigned linear : { 0u, 1u })
+			for (unsigned scene : { 0u, 1u }) {
+				program.Member("SharedData::linearLightingSettings", "enableLinearLighting", linear);
+				program.Set("Permutation::ExtraShaderDescriptor", scene);
+				for (float angle : { 0.f, 1.55f, 1.5707863f, 2.8f, -1.5707863f }) {
+					auto baseline = render(angle, false);
+					auto fuzz = render(angle, true);
+					constexpr float alphas[] = { 0, .001f, .1f, 1 };
+					for (unsigned i = 0; i < fuzz.size(); ++i) {
+						const unsigned row = i / width;
+						const float alpha = alphas[row / 240];
+						for (unsigned c = 0; c < 4; ++c)
+							Require(std::isfinite(fuzz[i][c]), "Non-finite fuzz output");
+						Require(std::abs(fuzz[i][3] - alpha) < 1e-6f, "Fuzz changed material alpha");
+						for (unsigned c = 0; c < 3; ++c) {
+							if (!(fuzz[i][c] >= 0 && fuzz[i][c] < 10)) {
+								std::cerr << "angle=" << angle << " linear=" << linear << " scene=" << scene << " x=" << i % width << " row=" << row << " value=" << fuzz[i][c] << " baseline=" << baseline[i][c] << std::endl;
+								throw std::runtime_error("Fuzz grazing highlight regression");
 							}
+							if (alpha == 0)
+								Require(fuzz[i][c] == 0, "Transparent plane leaked light");
+							if ((row / 80) % 3 == 0)
+								Require(std::abs(fuzz[i][c] - baseline[i][c]) < 1e-5f, "Zero-weight fuzz changed substrate");
 						}
-						if (angle == 1.5707863f) {
-							constexpr unsigned smoothRow = 5 + 8 * (1 + 10 * (2 + 3));
-							constexpr unsigned roughRow = 5 + 8 * (5 + 10 * (2 + 3));
-							const auto smooth = fuzz[smoothRow * width + width - 1][2];
-							const auto rough = fuzz[roughRow * width + width - 1][2];
-							Require(smooth < .01f, "Near-transparent grazing plane flashed");
-							Require(std::abs(smooth - rough) > 1e-7f, "Authored roughness was discarded");
-						}
-						samples += unsigned(fuzz.size());
 					}
+					if (angle == 1.5707863f) {
+						constexpr unsigned smoothRow = 5 + 8 * (1 + 10 * (2 + 3));
+						constexpr unsigned roughRow = 5 + 8 * (5 + 10 * (2 + 3));
+						const auto smooth = fuzz[smoothRow * width + width - 1][2];
+						const auto rough = fuzz[roughRow * width + width - 1][2];
+						Require(smooth < .01f, "Near-transparent grazing plane flashed");
+						Require(std::abs(smooth - rough) > 1e-7f, "Authored roughness was discarded");
+					}
+					samples += unsigned(fuzz.size());
 				}
-			auto poisoned = render(0, true, true);
-			Require(poisoned.front()[3] == 1 && poisoned.front()[2] > 0, "Alpha positive control did not activate");
-			std::cout << "Passed " << (vr ? "VR" : "SE/AE") << (optimized ? " /O3" : " /Od") << std::endl;
-		}
+			}
+		auto poisoned = render(0, true, true);
+		Require(poisoned.front()[3] == 1 && poisoned.front()[2] > 0, "Alpha positive control did not activate");
+		std::cout << "Passed " << "VR" << (optimized ? " /O3" : " /Od") << std::endl;
+	}
 	context->ClearState();
 	if (messages)
 		for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i) {

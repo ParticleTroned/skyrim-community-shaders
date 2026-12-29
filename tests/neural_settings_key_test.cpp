@@ -21,23 +21,11 @@
 #include <cstdint>
 #include <stdexcept>
 
-namespace globals::game
-{
-	bool isVR = true;
-}
-
 using uint = unsigned int;
 using std::int64_t;
 using std::uint64_t;
 using json = nlohmann::json;
 
-namespace REL
-{
-	struct Module
-	{
-		static bool IsVR() { return globals::game::isVR; }
-	};
-}
 namespace logger
 {
 	template <class... Args>
@@ -106,8 +94,8 @@ void CheckPartialNeuralFusionAdmission()
 
 void CheckHardBoundaryKeyInvariance()
 {
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (const uint mode : { 0u, 2u }) {
 			Upscaling::Settings baseline;
 			baseline.neuralRenderingEnabled = true;
@@ -118,7 +106,7 @@ void CheckHardBoundaryKeyInvariance()
 			baseline.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(baseline);
 			FoveatedMaskCalibration::InheritFovOnlyBoundary(baseline);
 			baseline = json(baseline).get<Upscaling::Settings>();
-			NeuralRendering::NormalizeRenderingCoverage(baseline, vr);
+			NeuralRendering::NormalizeRenderingCoverage(baseline);
 			const auto key = CheckedKey(baseline);
 			for (const float metadata : { 0.0f, 0.02f, 0.1f }) {
 				auto saved = json(baseline);
@@ -128,7 +116,7 @@ void CheckHardBoundaryKeyInvariance()
 				saved["foveatedDisableOuterFeather"] = false;
 				auto restored = saved.get<Upscaling::Settings>();
 				FoveatedMaskCalibration::InheritFovOnlyBoundary(restored);
-				NeuralRendering::NormalizeRenderingCoverage(restored, vr);
+				NeuralRendering::NormalizeRenderingCoverage(restored);
 				Require(restored.foveatedDisableOuterFeather && restored.foveatedCenterArea == baseline.foveatedCenterArea);
 				Require(FoveatedMaskCalibration::HasFovOnlySetup(restored));
 				Require(CheckedKey(restored) == key);
@@ -143,14 +131,14 @@ void CheckHardBoundaryKeyInvariance()
 			auto activeChange = baseline;
 			activeChange.neuralRenderingIntensity = 1.5f;
 			Require(CheckedKey(activeChange) != key);
-			if (vr) {
+			{
 				activeChange = baseline;
 				activeChange.foveatedCenterArea = 0.7f;
 				Require(CheckedKey(activeChange) != key);
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 }
 
 int main()
@@ -237,7 +225,7 @@ int main()
 		central.foveatedVendorDispatch = false;
 		central.neuralRenderingFovOnly = false;
 		central.neuralRenderingRenderscaleFov = false;
-		globals::game::isVR = true;
+
 		const auto key = CheckedKey(central);
 		for (auto member : { &Upscaling::Settings::foveatedCenterArea, &Upscaling::Settings::foveatedCenterHorizontalScale,
 				 &Upscaling::Settings::foveatedLeftEyeMaskOffsetX, &Upscaling::Settings::foveatedRightEyeMaskOffsetY }) {
@@ -278,8 +266,8 @@ int main()
 		Require(CheckedKey(outer) == taaKey);
 	}
 
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (uint mode : { 0u, 1u, 2u }) {
 			auto actor = foveated;
 			actor.neuralRenderingMode = mode;
@@ -345,7 +333,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	for (const uint legacy : { 0u, 1u, 99u }) {
 		foveated.neuralRenderingInsertionPoint = legacy;
 		Require(CheckedKey(foveated) == foveatedKey);
@@ -360,9 +348,6 @@ int main()
 	curved.foveatedBlendFalloff = 1.0f;
 	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendFalloff = 1.5f;
-	globals::game::isVR = false;
-	Require(CheckedKey(curved) == CheckedKey(foveated));
-	globals::game::isVR = true;
 	for (const auto mode : { NeuralRendering::RenderingMode::FullResolution, NeuralRendering::RenderingMode::ReducedResolution }) {
 		Upscaling::Settings baseline{};
 		baseline.neuralRenderingCentralAreaPercent = 100;
@@ -395,11 +380,6 @@ int main()
 		Require(CheckedKey(changed) == CheckedKey(baseline));
 		changed.foveatedVendorDispatch = true;
 		Require(CheckedKey(changed) != CheckedKey(baseline));
-		changed = baseline;
-		changed.foveatedCenterArea = 0.5f;
-		globals::game::isVR = false;
-		Require(CheckedKey(changed) == CheckedKey(baseline));
-		globals::game::isVR = true;
 	}
 	CheckNoAllocations();
 	std::puts("NR settings key: normalization, exact compatibility, Visuals exchange and zero allocations passed");

@@ -26,7 +26,6 @@ struct LinearLighting : Feature
 		};
 	}
 
-	virtual bool SupportsVR() override { return true; };
 
 	struct Settings
 	{

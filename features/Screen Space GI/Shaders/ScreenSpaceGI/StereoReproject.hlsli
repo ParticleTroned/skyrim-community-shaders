@@ -19,7 +19,7 @@ float4 LinearToRawDepth(float4 d)
 	return DepthOrder::Reversed ? (SharedData::CameraData.w / d - SharedData::CameraData.y) / SharedData::CameraData.z : (SharedData::CameraData.x - SharedData::CameraData.w / d) / SharedData::CameraData.z;
 }
 
-#if defined(VR) && defined(FRAMEBUFFER)
+#if defined(FRAMEBUFFER)
 static const float kGIReprojectDepthAgree = 0.05;
 
 bool GIReprojectsCleanly(float2 uv, float linearDepth, uint eyeIndex, Texture2D<float> depthTex, float2 texScale, out int2 otherPx)

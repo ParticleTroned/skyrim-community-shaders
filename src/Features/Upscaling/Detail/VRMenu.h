@@ -40,7 +40,6 @@ namespace UpscalingDetail
 
 	void RefreshVRMenuBridgeTraceState(const State* a_state);
 
-	bool IsGameMenuContextActive();
 }
 
 bool TryInstallVRMenuBridgeHigherCallHook();

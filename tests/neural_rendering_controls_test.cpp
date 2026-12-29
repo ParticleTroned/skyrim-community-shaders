@@ -38,11 +38,7 @@ namespace globals
 		const Menu& GetTheme() const { return *this; }
 	} menuFixture;
 	Menu* menu = &menuFixture;
-	namespace game
-	{
-		bool isVR = true;
 	}
-}
 namespace logger
 {
 	template <class... T>
@@ -285,7 +281,7 @@ void CheckFovMenuRollback()
 	Upscaling rejected;
 	SetFovOnlySetup(rejected);
 	rejected.settings.neuralRenderingEnabled = true;
-	NeuralRendering::NormalizeRenderingCoverage(rejected.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(rejected.settings);
 	const auto saved = rejected.settings;
 	renderer = {};
 	renderer.quarantined = true;
@@ -299,7 +295,7 @@ void CheckFovMenuRollback()
 void CheckHardOuterBoundaryAssertions()
 {
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	globals::game::isVR = true;
+
 	for (const bool taa : { false, true }) {
 		for (const bool nr : { false, true }) {
 			if (taa && nr)
@@ -310,7 +306,7 @@ void CheckHardOuterBoundaryAssertions()
 				SetFovOnlySetup(upscaling);
 				upscaling.settings.periphery_taa_enable = taa;
 				upscaling.settings.neuralRenderingEnabled = nr;
-				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 				const auto saved = upscaling.settings;
 				renderer = {};
 				renderer.quarantined = true;
@@ -365,7 +361,7 @@ void CheckHardOuterBoundaryAssertions()
 void CheckFoveationTransactions()
 {
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	globals::game::isVR = true;
+
 	for (const uint32_t mode : { 0u, 2u }) {
 		for (const bool succeeds : { false, true }) {
 			Upscaling upscaling;
@@ -374,7 +370,7 @@ void CheckFoveationTransactions()
 			upscaling.settings.foveatedAutomaticMaskScaling = 80.0f;
 			upscaling.settings.neuralRenderingMode = mode;
 			upscaling.settings.neuralRenderingEnabled = true;
-			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 			const auto previous = upscaling.settings;
 			renderer = {};
 			renderer.quarantined = true;
@@ -445,7 +441,7 @@ void CheckFoveationTransactions()
 	Upscaling preview;
 	SetFovOnlySetup(preview);
 	preview.settings.neuralRenderingEnabled = true;
-	NeuralRendering::NormalizeRenderingCoverage(preview.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(preview.settings);
 	const auto saved = preview.settings;
 	renderer.quarantined = true;
 	renderer.resetSucceeds = false;
@@ -611,8 +607,8 @@ void CheckConfirmedCalibrationFailure()
 
 void CheckReconstructionHistoryTransition()
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (bool enabled : { false, true }) {
 			for (unsigned mode : { 0u, 2u }) {
 				auto& renderer = NeuralRendering::Renderer::Instance();
@@ -620,7 +616,7 @@ void CheckReconstructionHistoryTransition()
 				Upscaling upscaling;
 				upscaling.settings.neuralRenderingEnabled = enabled;
 				upscaling.settings.neuralRenderingMode = mode;
-				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, vr);
+				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 				const auto previous = upscaling.settings;
 				upscaling.settings.neuralRenderingConfidenceRejectionPercent = 50;
 				bool retired = true;
@@ -636,13 +632,13 @@ void CheckReconstructionHistoryTransition()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 }
 
 void CheckLegacyTaaControls()
 {
 	NeuralRendering::Renderer::Instance() = {};
-	globals::game::isVR = true;
+
 	Upscaling upscaling;
 	upscaling.settings.periphery_taa_enable = true;
 	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, false);
@@ -700,8 +696,8 @@ int main()
 	CheckHardOuterBoundaryAssertions();
 	CheckFoveationTransactions();
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		for (const bool menuWithoutFrame : { false, true }) {
 			globals::State frame;
 			globals::state = menuWithoutFrame ? nullptr : &frame;
@@ -711,7 +707,7 @@ int main()
 						Upscaling upscaling;
 						upscaling.settings.neuralRenderingEnabled = true;
 						upscaling.settings.neuralRenderingMode = previousMode;
-						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, isVR);
+						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 						const auto previous = upscaling.settings;
 						upscaling.settings.neuralRenderingMode = nextMode;
 						renderer = {};
@@ -735,7 +731,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	globals::state = nullptr;
 	{
 		globals::State frame;
@@ -763,7 +759,7 @@ int main()
 			upscaling.settings.neuralRenderingEnabled = true;
 			upscaling.settings.neuralRenderingMode = static_cast<uint32_t>(mode);
 			upscaling.settings.foveatedVendorDispatch = false;
-			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 			const auto before = upscaling.settings;
 			upscaling.settings.foveatedVendorDispatch = true;
 			renderer = {};
@@ -875,27 +871,27 @@ int main()
 		upscaling.settings.neuralRenderingEnabled = true;
 		Require(upscaling.HandleNeuralRenderingSettingsTransition(previous, "enable NR"), "Enabling NR must succeed");
 		Require(upscaling.neuralRenderingReplacedFovTaa == priorTaa, "Warning must remember an actual TAA fallback only");
-		for (const bool isVR : { false, true }) {
-			globals::game::isVR = isVR;
+		{
+
 			for (const bool fovAvailable : { false, true }) {
 				upscaling.fovAvailable = fovAvailable;
 				for (uint32_t mode = 0; mode < 3; ++mode) {
 					upscaling.settings.neuralRenderingMode = mode;
 					for (const bool fovOnly : { false, true }) {
 						upscaling.settings.foveatedVendorDispatch = fovOnly;
-						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, isVR);
+						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 						Util::Text::warning.clear();
 						upscaling.DrawNeuralRenderingFovWarning(true);
-						Require(!Util::Text::warning.empty() == (isVR && fovOnly && (!fovAvailable || priorTaa)),
+						Require(!Util::Text::warning.empty() == (fovOnly && (!fovAvailable || priorTaa)),
 							"NR menu explains missing FOV or the active FOV+TAA replacement");
 						Util::Text::warning.clear();
 						upscaling.DrawNeuralRenderingFovWarning(false);
-						Require(!Util::Text::warning.empty() == (isVR && fovOnly), "Upscaling must retain its NR-on warning regardless of prior TAA or NR mode");
+						Require(!Util::Text::warning.empty() == (fovOnly), "Upscaling must retain its NR-on warning regardless of prior TAA or NR mode");
 					}
 				}
 			}
 		}
-		globals::game::isVR = true;
+
 		previous = upscaling.settings;
 		Require(upscaling.HandleNeuralRenderingSettingsTransition(previous, "redraw"), "Passive redraw must succeed");
 		Require(upscaling.neuralRenderingReplacedFovTaa == priorTaa, "Passive redraw must retain the actual fallback notice");

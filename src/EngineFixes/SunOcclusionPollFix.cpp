@@ -23,16 +23,14 @@ bool SunOcclusionPollFix::TryInstall()
 {
 	if (installed)
 		return true;
-#ifdef ENABLE_SKYRIM_VR
-	if (REL::Module::IsVR() && !REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.281.0", false)) {
+	if (!REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.281.0", false)) {
 		logger::warn("[Sun Occlusion Poll Fix] VR Address Library 0.281.0 or newer is required; retaining native polling");
 		return false;
 	}
-#endif
 
-	const auto updateSunOcclusion = REL::RelocationID(99967, 106605).address();
-	const auto pollOcclusionQuery = REL::RelocationID(75569, 77370).address();
-	const std::uintptr_t callOffset = REL::Module::IsAE() ? 0x85 : 0x42;
+	const auto updateSunOcclusion = REL::ID(99967).address();
+	const auto pollOcclusionQuery = REL::ID(75569).address();
+	const std::uintptr_t callOffset = 0x42;
 	const auto text = REL::Module::get().segment(REL::Segment::textx);
 	const auto containsCode = [&text](std::uintptr_t a_address, std::size_t a_size) {
 		return a_address >= text.address() && a_address - text.address() <= text.size() &&

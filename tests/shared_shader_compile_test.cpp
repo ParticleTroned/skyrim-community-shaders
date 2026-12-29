@@ -267,11 +267,11 @@ namespace
 	void RuntimeMacrosAndFallback()
 	{
 		Fixture fixture;
-		Fixture::Write(fixture.root, "#ifdef VR\n#define OUTPUT 2\n#else\n#define OUTPUT 1\n#endif\nfloat4 main() : SV_Target { return OUTPUT; }\n");
+		Fixture::Write(fixture.root, "#ifdef HDR_OUTPUT\n#define OUTPUT 2\n#else\n#define OUTPUT 1\n#endif\nfloat4 main() : SV_Target { return OUTPUT; }\n");
 		winrt::com_ptr<ID3DBlob> last;
-		for (const bool vr : { false, true }) {
-			D3D_SHADER_MACRO macros[]{ { "VR", nullptr }, {} };
-			const auto* defines = vr ? macros : nullptr;
+		for (const bool hdr : { false, true }) {
+			D3D_SHADER_MACRO macros[]{ { "HDR_OUTPUT", nullptr }, {} };
+			const auto* defines = hdr ? macros : nullptr;
 			TrackingIncludeHandler includes(fixture.root);
 			auto shared = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), defines, "ps_5_0", flags, false, includes);
 			assert(shared.ticket && !shared.blob);

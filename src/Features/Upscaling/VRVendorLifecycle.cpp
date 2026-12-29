@@ -35,8 +35,6 @@ void Upscaling::ArmVRVendorWorkGate(
 	VRVendorWorkGateSource a_source,
 	const char* a_reason)
 {
-	if (!REL::Module::IsVR())
-		return;
 
 	const uint32_t source = VRVendorRelatchPolicy::ToMask(a_source);
 	auto previousState = vrVendorWorkGateState.load(std::memory_order_acquire);
@@ -186,8 +184,6 @@ bool Upscaling::ReleaseVRGameEntryVendorWorkGates(
 Upscaling::VRExistingVendorProviderSnapshot Upscaling::GetExistingVRVendorProviderSnapshot() const
 {
 	VRExistingVendorProviderSnapshot provider{};
-	if (!globals::game::isVR)
-		return provider;
 
 	const auto transition = GetVRRenderScaleTransitionSnapshot();
 	const auto resolveProviderBackend = [&](const VRRenderScaleProfileSnapshot& a_profile) {
@@ -384,7 +380,7 @@ bool Upscaling::CanDispatchExistingVRVendorEvaluation(
 		resourcesReady = provider.contractGeneration != 0 &&
 		                 vrFSRRuntimeResourceGeneration == provider.contractGeneration;
 	}
-	if (resourcesReady && globals::game::isVR) {
+	if (resourcesReady) {
 		if (!provider.renderEyeWidth || !provider.renderEyeHeight ||
 			!provider.displayEyeWidth || !provider.displayEyeHeight ||
 			!vrIntermediateColorIn[0] || !vrIntermediateColorIn[0]->resource ||
@@ -447,7 +443,6 @@ bool Upscaling::CanDispatchExistingVRVendorEvaluation(
 	}
 
 	return VRVendorRelatchPolicy::CanDispatchVendorEvaluation({
-		.isVR = globals::game::isVR,
 		.vendorEvaluationSelected = vendorEvaluationSelected,
 		.resourcesReady = resourcesReady,
 		.relatchInProgress = perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire),
@@ -457,8 +452,7 @@ bool Upscaling::CanDispatchExistingVRVendorEvaluation(
 bool Upscaling::HasTruthfulStableVRVendorResources(
 	const VRRenderScaleProfileSnapshot& a_stable, bool a_requirePresentationAllowed) const
 {
-	if (!globals::game::isVR ||
-		!a_stable.valid ||
+	if (!a_stable.valid ||
 		!a_stable.active ||
 		a_stable.transitionEpoch == 0 ||
 		a_stable.contractGeneration == 0 ||
@@ -524,8 +518,6 @@ bool Upscaling::HasTruthfulStableVRVendorResources(
 
 bool Upscaling::IsVRVendorLifecycleGateRelevant() const
 {
-	if (!globals::game::isVR)
-		return false;
 
 	const auto& stabilizerConfig = GetVRFpsStabilizerSessionConfig();
 	const bool stabilizerMayRequestRenderScale =
@@ -538,8 +530,6 @@ bool Upscaling::IsVRVendorLifecycleGateRelevant() const
 
 uint64_t Upscaling::GetVRVendorEffectiveWorkGateState() const
 {
-	if (!globals::game::isVR)
-		return 0;
 
 	const uint64_t state = vrVendorWorkGateState.load(std::memory_order_acquire);
 	if (!VRVendorRelatchPolicy::HasAny(VRVendorRelatchPolicy::GetStateMask(state)))
@@ -568,21 +558,6 @@ Upscaling::VRVendorWorkGateSnapshot Upscaling::GetVRVendorWorkGateSnapshot(
 	snapshot.gameLoadNotification = VRVendorRelatchPolicy::HasSource(
 		snapshot.activeMask, VRVendorWorkGateSource::GameLoadNotification);
 	snapshot.active = VRVendorRelatchPolicy::HasAny(snapshot.activeMask);
-	if (!globals::game::isVR) {
-		// The gate is a VR-only ownership protocol. Keep flat-mode resource checks
-		// independent of VR FPS Stabilizer discovery and VR presentation state.
-		snapshot.activeMask = VRVendorRelatchPolicy::kNoWorkGateSources;
-		snapshot.state = 0;
-		snapshot.stateEpoch = 0;
-		snapshot.gameEntryOwnerMask = VRVendorRelatchPolicy::kNoWorkGateSources;
-		snapshot.active = false;
-		snapshot.processStartup = false;
-		snapshot.mainMenu = false;
-		snapshot.loadingMenu = false;
-		snapshot.preLoadGame = false;
-		snapshot.gameLoadNotification = false;
-		return snapshot;
-	}
 
 	snapshot.lifecycleGateRelevant = IsVRVendorLifecycleGateRelevant();
 	snapshot.effectiveLifecycleMask =
@@ -666,7 +641,6 @@ Upscaling::VRVendorWorkGateSnapshot Upscaling::GetVRVendorWorkGateSnapshot(
 	snapshot.lifecycleMutationDeferred =
 		snapshot.lifecycleGateRelevant &&
 		!VRVendorRelatchPolicy::CanMutateVendorLifecycle({
-			.isVR = globals::game::isVR,
 			.gateSources = snapshot.effectiveLifecycleMask,
 			.postLoadResetPending = snapshot.postLoadResetPending,
 			.relatchPending = snapshot.relatchQueued || snapshot.relatchFramePending || snapshot.relatchPostLoadSettle,
@@ -1144,7 +1118,7 @@ void Upscaling::ServiceSubmitStageBoundsFallbackWatchdog(bool a_forceRecovery)
 	const uint32_t lastFrame =
 		submitStageBoundsFallbackLastFrame.load(
 			std::memory_order_acquire);
-	if (lastFrame == 0 || !globals::game::isVR) {
+	if (lastFrame == 0) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		RecordVRRenderScaleCPUPerformanceCounter(
 			VRRenderScaleCPUPerformanceCounter::BoundsGuardFastSkips);
@@ -1295,8 +1269,6 @@ void Upscaling::ClearVRDLSSRapidTransitionGuard()
 
 void Upscaling::RecordVRDLSSRenderScaleRelatch(bool a_previousActive, bool a_currentActive, UpscaleMethod a_previousMethod, UpscaleMethod a_currentMethod, Upscaling::VRUpscalingTransitionOrigin a_origin, uint32_t a_frame)
 {
-	if (!globals::game::isVR)
-		return;
 
 	if (a_previousMethod != UpscaleMethod::kDLSS && a_currentMethod != UpscaleMethod::kDLSS) {
 		vrDLSSRapidRenderScaleFlipFrame.store(0, std::memory_order_release);
@@ -1358,8 +1330,6 @@ void Upscaling::RecordVRDLSSRenderScaleRelatch(bool a_previousActive, bool a_cur
 
 bool Upscaling::ShouldBypassVRDLSSFoveatedForRapidTransition()
 {
-	if (!globals::game::isVR)
-		return false;
 
 	const uint32_t guardEndFrame = vrDLSSRapidTransitionGuardEndFrame.load(std::memory_order_acquire);
 	if (guardEndFrame == 0)
@@ -1381,7 +1351,7 @@ bool Upscaling::ShouldBypassVRDLSSFoveatedForRapidTransition()
 
 void Upscaling::RecordVRDLSSFullEyeEvaluation(uint32_t a_eyeIndex, bool a_success)
 {
-	if (!globals::game::isVR || a_eyeIndex >= 2)
+	if (a_eyeIndex >= 2)
 		return;
 
 	const uint32_t guardEndFrame = vrDLSSRapidTransitionGuardEndFrame.load(std::memory_order_acquire);
@@ -1464,8 +1434,6 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRSubmitStageState(bool a
 {
 	if (a_readinessDeferredBeforeRelease)
 		*a_readinessDeferredBeforeRelease = false;
-	if (!globals::game::isVR)
-		return VRVendorResourceResetResult::Ready;
 	const uint64_t transitionEpoch = GetVRRenderScaleTransitionSnapshot().targetEpoch;
 	if (a_destroySharedResources && !a_preserveVRIntermediateTextures && !CanAdmitVRIntermediateRetirement(transitionEpoch)) {
 		if (a_destroyDLSSResources) {
@@ -1545,7 +1513,7 @@ void Upscaling::BeginVRRenderScaleInfoTransition(
 	uint64_t a_epoch,
 	const char* a_reason)
 {
-	if (!globals::game::isVR || a_epoch == 0)
+	if (a_epoch == 0)
 		return;
 
 	auto* state = globals::state;
@@ -1583,7 +1551,7 @@ void Upscaling::CompleteVRRenderScaleInfoTransition(
 	const float2& a_displaySize,
 	const float2& a_renderSize)
 {
-	if (!globals::game::isVR || a_expectedEpoch == 0)
+	if (a_expectedEpoch == 0)
 		return;
 
 	auto* state = globals::state;
@@ -1646,8 +1614,6 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRVendorRuntimeResources(
 {
 	if (a_readinessDeferredBeforeRelease)
 		*a_readinessDeferredBeforeRelease = false;
-	if (!globals::game::isVR)
-		return VRVendorResourceResetResult::Ready;
 
 	// The SDK may own a partial context after a failed create. Keep that opaque
 	// ownership untouched while an independent provider restores presentation.
@@ -1825,8 +1791,6 @@ Upscaling::VRVendorResourceResetResult Upscaling::RecreateVendorRuntimeResources
 
 bool Upscaling::ApplyPendingVendorRuntimeReset(UpscaleMethod a_upscaleMethod, const char* a_context)
 {
-	if (!globals::game::isVR)
-		return true;
 
 	const bool dlssResetPending = pendingDLSSReset.load(std::memory_order_acquire);
 	const bool fsrResetPending = pendingFSRReset.load(std::memory_order_acquire);
@@ -2203,8 +2167,6 @@ bool Upscaling::ApplyPendingVendorRuntimeReset(UpscaleMethod a_upscaleMethod, co
 
 void Upscaling::RequestVRSubmitStageHistoryReset()
 {
-	if (!globals::game::isVR)
-		return;
 
 	RequestHistoryReset();
 }
@@ -2324,10 +2286,6 @@ bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
 	if (!postLoadRuntimeResetPending.exchange(false, std::memory_order_acq_rel))
 		return true;
 
-	if (!globals::game::isVR) {
-		ClearVRVendorWorkGates("flat-mode post-load recovery");
-		return true;
-	}
 
 	if (!renderScalePostLoadResetRelevant) {
 		CompleteVRRenderScalePostLoadRecovery(recoveryEpoch, 0);
@@ -2396,7 +2354,7 @@ bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
 
 bool Upscaling::ShouldReuseOrdinarySaveResources() const
 {
-	return globals::game::isVR && globals::state && IsVRRenderScaleModeLatched() &&
+	return globals::state && IsVRRenderScaleModeLatched() &&
 	       globals::state->GetOrdinarySaveRenderRecoveryToken() != 0;
 }
 
@@ -2453,8 +2411,6 @@ void Upscaling::ObserveOrdinarySavePresentation(uint32_t a_frame, uint64_t a_cyc
 
 bool Upscaling::ShouldDeferVRVendorLifecycleMutation() const
 {
-	if (!globals::game::isVR)
-		return false;
 	if (vrRenderScaleRelatchDrainEpoch.load(std::memory_order_acquire) != 0 && !g_vrRelatchFrameBoundaryActive)
 		return true;
 
@@ -2482,7 +2438,6 @@ bool Upscaling::ShouldDeferVRVendorLifecycleMutation() const
 		return false;
 
 	return !VRVendorRelatchPolicy::CanMutateVendorLifecycle({
-		.isVR = true,
 		.gateSources = gateSources,
 		.postLoadResetPending = postLoadResetPendingNow,
 		.relatchPending = relatchQueued || relatchFramePending || relatchPostLoadSettle,

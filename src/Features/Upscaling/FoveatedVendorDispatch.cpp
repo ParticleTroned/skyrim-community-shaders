@@ -13,9 +13,9 @@
 #include "Features/Upscaling/Detail/VRSubmit.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
 #include "Features/Upscaling/Foveation/ExteriorBands.h"
-#include "Features/Upscaling/TextureExtent.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolution.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
+#include "Features/Upscaling/TextureExtent.h"
 #include "GpuPass.h"
 #include "Menu.h"
 #include "State.h"
@@ -151,7 +151,7 @@ bool Upscaling::UsesFullImageFoveatedBlend(bool forceFullImage) const noexcept
 {
 	return forceFullImage || (IsNeuralRenderingRequested() &&
 								 !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly,
-									 globals::game::isVR, settings.neuralRenderingRenderscaleFov));
+									 settings.neuralRenderingRenderscaleFov));
 }
 
 bool Upscaling::DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX, ID3D11ShaderResourceView* baselineCenterSRV, ID3D11ShaderResourceView* characterMaskSRV, uint32_t finalLdrColorMode, bool forceFullImage, const NeuralRendering::ComputeSubrect* characterMaskSupport, bool providerBlending, const FoveatedRegionPlan::Rect* partialNeuralOutput)
@@ -632,8 +632,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		IsNeuralRenderingRequested() &&
 		GetLatchedNeuralRenderingInsertionPoint() ==
 			NeuralRendering::InsertionPoint::UpscaledCenter &&
-		!IsNeuralRenderingInsertionTransitionBlocked() &&
-		!IsNeuralRenderingFrameGenerationBlocked();
+		!IsNeuralRenderingInsertionTransitionBlocked();
 	if (neuralResult)
 		neuralResult->requested = neuralRenderingRequested;
 
@@ -1554,8 +1553,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(UpscaleM
 			IsNeuralRenderingRequested() &&
 			GetLatchedNeuralRenderingInsertionPoint() ==
 				NeuralRendering::InsertionPoint::UpscaledCenter &&
-			!IsNeuralRenderingInsertionTransitionBlocked() &&
-			!IsNeuralRenderingFrameGenerationBlocked();
+			!IsNeuralRenderingInsertionTransitionBlocked();
 		if (!neuralRouteRequested) {
 			for (uint32_t eye = 0; eye < params.size(); ++eye) {
 				if (const auto dispatched = dispatchPhase(
@@ -1649,17 +1647,17 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(UpscaleM
 
 bool Upscaling::CanDiscardFoveatedPresentationExterior()
 {
-	if (!globals::game::isVR || !settings.foveatedVendorDispatch || settings.foveatedPeripheryMaskVisualization)
+	if (!settings.foveatedVendorDispatch || settings.foveatedPeripheryMaskVisualization)
 		return false;
 	const auto& regionPlan = foveatedRectCache.Plan();
 	const float visibleScale = regionPlan.peripheryTAAOuterScale > 0.0f ? regionPlan.peripheryTAAOuterScale : regionPlan.centerScale;
-	if (!regionPlan.IsValid() || !regionPlan.isVR || !FoveatedCommon::IsActiveCoverage(visibleScale))
+	if (!regionPlan.IsValid() || !FoveatedCommon::IsActiveCoverage(visibleScale))
 		return false;
 	return !IsNeuralRenderingRequested() ||
 	       (NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly,
-				globals::game::isVR, settings.neuralRenderingRenderscaleFov) &&
-			GetNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi &&
-			GetLatchedNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi);
+				settings.neuralRenderingRenderscaleFov) &&
+			   GetNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi &&
+			   GetLatchedNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi);
 }
 
 bool Upscaling::DispatchFoveatedExteriorBands(const FoveatedEyeDispatchParams& params,
@@ -1751,7 +1749,7 @@ ID3D11ShaderResourceView* Upscaling::BorrowPeripheryTAADepth(UpscaleMethod metho
 
 FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleMethod a_upscaleMethod, uint32_t eyeIndex, const FoveatedEyeDispatchParams& params, NeuralCenterDispatchResult* neuralResult)
 {
-	if (!globals::game::isVR || eyeIndex >= 2)
+	if (eyeIndex >= 2)
 		return FidelityFX::UpscaleResult::Failed;
 	if (!SupportsFoveatedVendorDispatch(a_upscaleMethod))
 		return FidelityFX::UpscaleResult::Failed;
@@ -1866,7 +1864,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	const bool fusePreparedCenter =
 		preparedCenter && !isolateCharacterOutput &&
 		(!IsNeuralRenderingRequested() || NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(),
-											  settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov)) &&
+											  settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov)) &&
 		(!neuralResult || !neuralResult->applied ||
 			(settings.neuralRenderingSingleSubrectScale == 1.0f && settings.neuralRenderingCentralAreaPercent == 100 &&
 				!UsesCharacterVisualIsolation(settings))) &&
@@ -2080,7 +2078,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	const bool skipPeripheryUnderlay =
 		!params.usePeripheryTAA && !params.visualizeMask && params.centerAlreadyPrepared &&
 		IsNeuralRenderingRequested() && GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution &&
-		!NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov) && neuralResult && neuralResult->dlssEvaluated &&
+		!NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov) && neuralResult && neuralResult->dlssEvaluated &&
 		eyePlan.output.CoversExtent(params.outputWidthPerEye, params.outputHeight) &&
 		preparedRect.outputOffsetX == 0u && preparedRect.outputOffsetY == 0u &&
 		preparedRect.outputWidth == params.outputWidthPerEye && preparedRect.outputHeight == params.outputHeight &&
@@ -2274,8 +2272,6 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMethod a_upscaleMethod, ID3D11Resource* colorTexture, ID3D11Resource* depthTexture, ID3D11Resource* motionVectors, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask, ID3D11Resource* colorOutput,
 	const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions)
 {
-	if (!globals::game::isVR)
-		return FidelityFX::UpscaleResult::Failed;
 	if (!SupportsFoveatedVendorDispatch(a_upscaleMethod))
 		return FidelityFX::UpscaleResult::Failed;
 
@@ -2321,7 +2317,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 	const float centerHorizontalScale = foveatedProfile.centerHorizontalScale;
 	const float effectiveCenterBlendFeather = GetNormalFoveatedBlendFeather(
 		settings, usePeripheryTAA);
-	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, true, centerScale, effectiveCenterBlendFeather, centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
+	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, centerScale, effectiveCenterBlendFeather, centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
 		return FidelityFX::UpscaleResult::Failed;
 
 	D3D11_UNORDERED_ACCESS_VIEW_DESC compositeView{};
@@ -2402,14 +2398,11 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 			std::max<uint64_t>(vrDLSSRuntimeResourceGeneration, 1u);
 	}
 
-	const bool frameGenerationActive =
-		IsNeuralRenderingFrameGenerationBlocked();
 	const bool neuralBaseEligible =
 		neuralRequested &&
 		a_upscaleMethod == UpscaleMethod::kDLSS &&
 		neuralTemporalAdmission.admitted &&
 		!visualizeMask &&
-		!frameGenerationActive &&
 		!IsNeuralRenderingInsertionTransitionBlocked();
 	const bool neuralRouteClaimed =
 		neuralBaseEligible &&
@@ -2433,8 +2426,6 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 		.colorBuffersHDRKnown = neuralColorBuffersHDR.has_value(),
 		.colorBuffersHDR = neuralColorBuffersHDR.value_or(false),
 		.hdrRequired = false,
-		.frameGenerationActive = frameGenerationActive,
-		.frameGenerationGatePassed = !frameGenerationActive,
 		.hardMenuBlocked = neuralHardMenuBlocked,
 		.lateMenuCompositeReady = false,
 		.csOverlayOpen = IsCommunityShadersMenuOpen(),
@@ -2458,9 +2449,6 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 	} else if (visualizeMask) {
 		neuralRoute.disposition = NeuralStereoPairDisposition::NormalDLSSPair;
 		neuralRoute.fallbackReason = NeuralStereoFallbackReason::MaskVisualization;
-	} else if (frameGenerationActive) {
-		neuralRoute.disposition = NeuralStereoPairDisposition::NormalDLSSPair;
-		neuralRoute.fallbackReason = NeuralStereoFallbackReason::FrameGeneration;
 	} else if (!neuralRouteClaimed) {
 		neuralRoute.disposition = NeuralStereoPairDisposition::NormalDLSSPair;
 		neuralRoute.fallbackReason = NeuralStereoFallbackReason::RouteIneligible;
@@ -2617,7 +2605,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(UpscaleMethod a_upscaleMethod, uint32_t eyeIndex, uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool protectPostProcessInput, ID3D11Resource* outputResource, ID3D11UnorderedAccessView* outputUAV, UINT submitSourceSubresource, const D3D11_BOX* submitSourceBox, NeuralCenterPhase neuralCenterPhase, bool neuralEyeApplied, NeuralCenterDispatchResult* neuralResult, bool neuralDirectCommit, bool neuralDirectOutputMayNeedRestore, NeuralRendering::RendererApplyArgs* neuralBatchArgs, uint32_t neuralSourceFrame, uint64_t neuralGeneration)
 {
 	(void)protectPostProcessInput;
-	if (!globals::game::isVR || eyeIndex >= 2)
+	if (eyeIndex >= 2)
 		return FidelityFX::UpscaleResult::Failed;
 	if (!SupportsFoveatedVendorDispatch(a_upscaleMethod))
 		return FidelityFX::UpscaleResult::Failed;
@@ -2652,7 +2640,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 	const float centerHorizontalScale = foveatedProfile.centerHorizontalScale;
 	const float effectiveCenterBlendFeather = GetNormalFoveatedBlendFeather(
 		settings, usePeripheryTAA);
-	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, true, centerScale, effectiveCenterBlendFeather, centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
+	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, centerScale, effectiveCenterBlendFeather, centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
 		return FidelityFX::UpscaleResult::Failed;
 
 	D3D11_UNORDERED_ACCESS_VIEW_DESC compositeView{};

@@ -85,11 +85,6 @@ using Transaction = NeuralRendering::FramebufferTransaction;
 using Regions = std::array<Transaction::EyeRegion, 2>;
 constexpr auto deferred = Transaction::Preparation::DeferredRegions;
 
-namespace globals::game
-{
-	bool isVR = true;
-}
-
 static bool PublishMainPair(ID3D11DeviceContext* context, Transaction* a_mainTransaction)
 {
 	struct
@@ -156,11 +151,11 @@ struct FramebufferFixture
 		context->Unmap(staging.Get(), 0);
 		return bytes;
 	}
-	Regions Plan(UINT eyeCount, NeuralRendering::ComputeSubrect output, NeuralRendering::ComputeSubrect compute)
+	Regions Plan(NeuralRendering::ComputeSubrect output, NeuralRendering::ComputeSubrect compute)
 	{
 		Regions regions{};
-		for (UINT eye = 0; eye < eyeCount; ++eye)
-			regions[eye] = { scratch.Get(), 0, eye * width / eyeCount, output, compute };
+		for (UINT eye = 0; eye < regions.size(); ++eye)
+			regions[eye] = { scratch.Get(), 0, eye * (width / 2), output, compute };
 		return regions;
 	}
 	static D3D11_BOX Box(const Transaction::EyeRegion& region)
@@ -184,12 +179,13 @@ struct FramebufferFixture
 static void VerifyRegions(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORMAT format, UINT pixelBytes)
 {
 	FramebufferFixture fixture(device, context, format, pixelBytes);
-	for (UINT eyeCount : { 1u, 2u }) {
+	{
+		constexpr UINT eyeCount = 2;
 		const UINT eyeWidth = fixture.width / eyeCount;
 		for (UINT active = 0; active < (1u << eyeCount); ++active) {
 			for (bool full : { false, true }) {
 				fixture.Reset();
-				auto regions = fixture.Plan(eyeCount,
+				auto regions = fixture.Plan(
 					full ? NeuralRendering::ComputeSubrect{ 0, 0, eyeWidth, fixture.height } : NeuralRendering::ComputeSubrect{ 1, 1, eyeWidth - 1, 6 },
 					full ? NeuralRendering::ComputeSubrect{ 0, 0, eyeWidth, fixture.height } : NeuralRendering::ComputeSubrect{ 1, 2, eyeWidth - 2, 4 });
 				const auto frozen = regions;
@@ -200,7 +196,7 @@ static void VerifyRegions(ID3D11Device* device, ID3D11DeviceContext* context, DX
 					Transaction transaction(context, fixture.destination.Get(), fixture.scratch.Get(), deferred);
 					Require(transaction.IsValid() && trace.events.empty());
 					if (active) {
-						Require(transaction.PrepareRegions(regions, active, eyeCount, eyeWidth, fixture.height));
+						Require(transaction.PrepareRegions(regions, active, eyeWidth, fixture.height));
 						Require(trace.events.size() == copies);
 						regions = {};
 						for (UINT eye = 0; eye < eyeCount; ++eye)
@@ -246,10 +242,10 @@ static void VerifyRegions(ID3D11Device* device, ID3D11DeviceContext* context, DX
 	}
 	for (UINT failure = 0; failure < 3; ++failure) {
 		fixture.Reset();
-		auto regions = fixture.Plan(2, { 0, 0, 8, 8 }, { 1, 1, 6, 6 });
+		auto regions = fixture.Plan({ 0, 0, 8, 8 }, { 1, 1, 6, 6 });
 		try {
 			Transaction failed(context, fixture.destination.Get(), fixture.scratch.Get(), deferred);
-			Require(failed.PrepareRegions(regions, 3, 2, 8, 8));
+			Require(failed.PrepareRegions(regions, 3, 8, 8));
 			fixture.Modify(fixture.scratch.Get(), regions[0]);
 			if (failure)
 				fixture.Modify(fixture.scratch.Get(), regions[1]);
@@ -259,15 +255,15 @@ static void VerifyRegions(ID3D11Device* device, ID3D11DeviceContext* context, DX
 		} catch (const std::runtime_error&) {}
 		Require(fixture.Read(fixture.destination.Get()) == fixture.baseline);
 	}
-	std::printf("Passed regional/full reference, poison, empty/mono/stereo, failure and post-UI bytes: format=%u bytes=%u\n", format, pixelBytes);
+	std::printf("Passed regional/full reference, poison, empty/left/right/stereo, failure and post-UI bytes: format=%u bytes=%u\n", format, pixelBytes);
 }
 
 static void VerifyLifecycle(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	FramebufferFixture f(device, context, DXGI_FORMAT_R8G8B8A8_UNORM, 4);
 	for (UINT invalid = 0; invalid < 15; ++invalid) {
-		auto regions = f.Plan(2, { 1, 1, 7, 7 }, { 1, 1, 6, 6 });
-		UINT active = 3, eyes = 2, eyeWidth = 8, height = 8;
+		auto regions = f.Plan({ 1, 1, 7, 7 }, { 1, 1, 6, 6 });
+		UINT active = 3, eyeWidth = 8, height = 8;
 		switch (invalid) {
 		case 0:
 			regions[1].compute = {};
@@ -303,7 +299,8 @@ static void VerifyLifecycle(ID3D11Device* device, ID3D11DeviceContext* context)
 			active = 0;
 			break;
 		case 11:
-			eyes = 3;
+			active = 1;
+			eyeWidth = f.width;
 			break;
 		case 12:
 			eyeWidth = UINT_MAX;
@@ -317,26 +314,26 @@ static void VerifyLifecycle(ID3D11Device* device, ID3D11DeviceContext* context)
 		}
 		CopyTrace trace(context);
 		Transaction transaction(context, f.destination.Get(), f.scratch.Get(), deferred);
-		Require(!transaction.PrepareRegions(regions, active, eyes, eyeWidth, height));
-		Require(!transaction.PrepareRegions(f.Plan(2, { 0, 0, 8, 8 }, { 0, 0, 8, 8 }), 3, 2, 8, 8));
+		Require(!transaction.PrepareRegions(regions, active, eyeWidth, height));
+		Require(!transaction.PrepareRegions(f.Plan({ 0, 0, 8, 8 }, { 0, 0, 8, 8 }), 3, 8, 8));
 		Require(!transaction.Commit(true) && trace.events.empty());
 	}
 	for (bool commitFirst : { false, true }) {
 		CopyTrace trace(context);
 		Transaction transaction(context, f.destination.Get(), f.scratch.Get(), deferred);
-		auto regions = f.Plan(2, { 0, 0, 8, 8 }, { 0, 0, 8, 8 });
+		auto regions = f.Plan({ 0, 0, 8, 8 }, { 0, 0, 8, 8 });
 		if (commitFirst)
 			Require(!transaction.Commit(true));
-		Require(transaction.PrepareRegions(regions, 3, 2, 8, 8) == !commitFirst);
-		Require(!transaction.PrepareRegions(regions, 3, 2, 8, 8));
+		Require(transaction.PrepareRegions(regions, 3, 8, 8) == !commitFirst);
+		Require(!transaction.PrepareRegions(regions, 3, 8, 8));
 		Require(!transaction.Commit(true) && trace.events.size() == (commitFirst ? 0u : 1u));
 	}
 	// Replacement owners cannot redirect an already initialized transaction.
 	{
 		auto* oldScratch = f.scratch.Get();
-		auto regions = f.Plan(2, { 0, 0, 8, 8 }, { 1, 1, 6, 6 });
+		auto regions = f.Plan({ 0, 0, 8, 8 }, { 1, 1, 6, 6 });
 		Transaction transaction(context, f.destination.Get(), f.scratch.Get(), deferred);
-		Require(transaction.PrepareRegions(regions, 1, 2, 8, 8));
+		Require(transaction.PrepareRegions(regions, 1, 8, 8));
 		f.scratch = f.referenceScratch;
 		f.Modify(oldScratch, regions[0]);
 		Require(transaction.Commit(true));
@@ -384,10 +381,10 @@ static void VerifyState(ID3D11Device* device, ID3D11DeviceContext* context)
 			context->GetPredication(&currentPredicate, &value);
 			Require(!current && !currentDepth && !currentPredicate && value == FALSE);
 			if (outcome != 1) {
-				auto regions = f.Plan(2, { 0, 0, 8, 8 }, { 1, 1, 6, 6 });
+				auto regions = f.Plan({ 0, 0, 8, 8 }, { 1, 1, 6, 6 });
 				if (outcome == 2)
 					regions[1].compute = {};
-				Require(transaction.PrepareRegions(regions, 3, 2, 8, 8) == (outcome != 2));
+				Require(transaction.PrepareRegions(regions, 3, 8, 8) == (outcome != 2));
 			}
 			if (outcome == 3)
 				throw std::runtime_error("state unwind");

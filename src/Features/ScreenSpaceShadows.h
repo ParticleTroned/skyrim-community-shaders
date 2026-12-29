@@ -44,14 +44,14 @@ public:
 
 	struct BendSettings
 	{
-		float SurfaceThickness = !globals::game::isVR ? 0.02f : 0.010f;
+		float SurfaceThickness = 0.010f;
 		float BilinearThreshold = 0.02f;
-		float ShadowContrast = !globals::game::isVR ? 1.0f : 4.0f;
+		float ShadowContrast = 4.0f;
 		uint Enable = 1;
 		uint SampleCount = 1;
 		float VRBaseSamplesAtReference = 44.0f;
 		float VRCullDistance = 0.0f;  // 0 = disabled
-		uint EnableFoveated = REL::Module::IsVR() ? 1u : 0u;
+		uint EnableFoveated = 1u;
 	};
 
 	BendSettings bendSettings;
@@ -105,13 +105,8 @@ public:
 		Util::LazyShader<ID3D11ComputeShader> left;
 		Util::LazyShader<ID3D11ComputeShader> right;
 	};
-	// Binaries that can run VR retain native plus every supported render-scale
-	// profile. Flat-only builds need only the active variant.
-#ifdef ENABLE_SKYRIM_VR
+	// Retain the native and render-scale variants across profile changes.
 	static constexpr std::size_t kRaymarchShaderVariantCount = 8;
-#else
-	static constexpr std::size_t kRaymarchShaderVariantCount = 1;
-#endif
 	std::array<RaymarchShaderVariant, kRaymarchShaderVariantCount> raymarchShaderVariants{};
 	uint64_t raymarchShaderUseCounter = 0;
 	uint compiledSampleCount = 0;
@@ -185,8 +180,6 @@ public:
 	virtual void SaveSettings(json& o_json) override;
 
 	virtual void RestoreDefaultSettings() override;
-
-	virtual bool SupportsVR() override { return true; };
 
 private:
 	/** Pass the admitted stereo inputs directly to the consumer on this render thread. */

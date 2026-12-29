@@ -8,7 +8,6 @@ namespace
 	constexpr Policy::Key MakeKey()
 	{
 		return {
-			.vrRuntime = true,
 			.requestID = 7,
 			.transitionEpoch = 11,
 			.optionsGeneration = 13,
@@ -110,12 +109,7 @@ namespace
 				0x5678)) {
 			return false;
 		}
-
-		facts = ReadyFacts();
-		facts.candidate.vrRuntime = false;
-		facts.latest = facts.candidate;
-		return Policy::SelectCompletionDisposition(facts) ==
-		       Policy::CompletionDisposition::NotApplicable;
+		return true;
 	}
 
 	static_assert(CoversPreparationOwnership());

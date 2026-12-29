@@ -41,14 +41,12 @@ bool LODBlendRingFix::TryInstall()
 {
 	if (blendInProgress)
 		return true;
-#ifdef ENABLE_SKYRIM_VR
-	if (REL::Module::IsVR() && !REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.278.0", false)) {
+	if (!REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.278.0", false)) {
 		logger::warn("[LOD Blend Ring Fix] VR Address Library 0.278.0 or newer is required; retaining native transitions");
 		return false;
 	}
-#endif
 	// TES defers per-cell LOD blend reflagging until this flag clears.
-	blendInProgress = reinterpret_cast<bool*>(REL::RelocationID(527641, 414593).address());
+	blendInProgress = reinterpret_cast<bool*>(REL::ID(527641).address());
 	return blendInProgress != nullptr;
 }
 

@@ -211,9 +211,9 @@ namespace
 		Util::SetResourceName(fixture.shadow.sampler.Get(), "SkylightingReceiverTest::LinearComparison");
 	}
 
-	void Correctness(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void Correctness(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		ProbeFixture fixture(device, context, "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl", vr);
+		ProbeFixture fixture(device, context, "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl");
 		MaskRaster mask(device);
 		UseMask(device, fixture, mask);
 		unsigned cases = 0, changedWithEmptyMask = 0;
@@ -230,7 +230,7 @@ namespace
 					grid.count = volumeDepth > 8 ? 11 : 2;
 					auto view = MakeView(degrees * std::numbers::pi / 180, 0.773, corner);
 					grid.offset = corner & 1 ? Vector{ 65536, -131072, 16000 } : Vector{};
-					Vector eye{}, captureEye{}, receiverOffset = !vr ? Vector{} : (corner < 2 ? Vector{ -0.00586f, 2.0127f, 0.5933f } : Vector{ 57, 230, -121 });
+					Vector eye{}, captureEye{}, receiverOffset = (corner < 2 ? Vector{ -0.00586f, 2.0127f, 0.5933f } : Vector{ 57, 230, -121 });
 					SliceCase test{ "receiver footprint", start, grid.count, grid.count, false, false };
 					for (unsigned axis = 0; axis < 3; ++axis) {
 						eye[axis] = grid.offset[axis] + Vector{ 137, -89, 51 }[axis];
@@ -274,7 +274,7 @@ namespace
 				}
 		if (changedWithEmptyMask < cases / 2 || candidateDraws >= baselineDraws)
 			throw std::runtime_error("GPU test did not exercise contributing and rejected geometry");
-		std::cout << (vr ? "VR" : "SE/AE") << " GPU exact agreement: " << cases << " scenes x " << volumeElements
+		std::cout << "VR GPU exact agreement: " << cases << " scenes x " << volumeElements
 				  << " probes (" << volumeWidth << 'x' << volumeWidth << 'x' << volumeDepth << ") x four output volumes; baseline draws="
 				  << baselineDraws << " candidate draws=" << candidateDraws << " empty-mask negative controls changed=" << changedWithEmptyMask << '\n';
 	}
@@ -408,18 +408,12 @@ int main(int argc, char** argv)
 				throw std::runtime_error("Performance tests require explicit hardware selection");
 			Benchmark(device.Get(), context.Get());
 		} else if (argc > 2 && std::string(argv[2]) == "--footprint-only") {
-			if (volumeDepth == 8)
-				Correctness(device.Get(), context.Get(), false);
-			Correctness(device.Get(), context.Get(), true);
+			Correctness(device.Get(), context.Get());
 		} else {
-			CheckReceiverShaders(false);
-			CheckReceiverShaders(true);
-			CheckReceiverSampling(device.Get(), context.Get(), false);
-			CheckReceiverSampling(device.Get(), context.Get(), true);
-			RunPermutation(device.Get(), context.Get(), "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl", false);
-			RunPermutation(device.Get(), context.Get(), "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl", true);
-			Correctness(device.Get(), context.Get(), false);
-			Correctness(device.Get(), context.Get(), true);
+			CheckReceiverShaders();
+			CheckReceiverSampling(device.Get(), context.Get());
+			RunPermutation(device.Get(), context.Get(), "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl");
+			Correctness(device.Get(), context.Get());
 		}
 		return 0;
 	} catch (const std::exception& error) {

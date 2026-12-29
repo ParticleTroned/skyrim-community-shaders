@@ -47,10 +47,6 @@ set(FFX_RUNTIME_FILES "")
 set(FFX_RUNTIME_PAYLOAD_FILES "")
 set(FFX_RUNTIME_PAYLOAD_MISSING "")
 download_ffx_runtime(
-    amd_fidelityfx_framegeneration_dx12.dll
-    E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6
-)
-download_ffx_runtime(
     amd_fidelityfx_loader_dx12.dll
     E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB
 )
@@ -70,10 +66,10 @@ download_ffx_runtime(
 )
 
 # Statically linked AMD code retains the notices from its own SDK revision.
-foreach(_sdk IN ITEMS FidelityFX-SDK AntiLag2-SDK)
-    csx_stage_runtime_notice(FFX "${FFX_RUNTIME_DIRECTORY}"
-        "${CMAKE_CURRENT_LIST_DIR}/../extern/${_sdk}/LICENSE.txt" "${_sdk}.LICENSE.txt")
-endforeach()
+csx_stage_runtime_notice(FFX "${FFX_RUNTIME_DIRECTORY}"
+    "${CMAKE_CURRENT_LIST_DIR}/../extern/FidelityFX-SDK/LICENSE.txt"
+    FidelityFX-SDK.LICENSE.txt
+)
 csx_stage_runtime_notice(FFX "${FFX_RUNTIME_DIRECTORY}"
     "${CMAKE_CURRENT_LIST_DIR}/../extern/FidelityFX-SDK/Third_party_notices.txt"
     FidelityFX-SDK.NOTICES.txt

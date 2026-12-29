@@ -115,7 +115,7 @@ namespace VRAlphaSort
 		static_assert(offsetof(RE::NiAVObject, world) == 0x7C && offsetof(RE::NiAVObject, worldBound) == 0xE4);
 		static_assert(offsetof(RE::NiTransform, translate) == 0x24 && offsetof(RE::NiAccumulator, camera) == 0x10);
 		static_assert(offsetof(RE::BSRenderPass, geometry) == 0x10 && offsetof(RE::BSRenderPass, passGroupNext) == 0x30);
-		if (attempted || !REL::Module::IsVR())
+		if (attempted)
 			return;
 		attempted = true;
 		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {

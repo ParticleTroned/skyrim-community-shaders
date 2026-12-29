@@ -180,8 +180,6 @@ Upscaling::GetVRInSceneOverlaySubmitSuppressionReasons() const
 {
 	using VRInSceneOverlaySubmitPolicy::SuppressionReason;
 
-	if (!globals::game::isVR)
-		return SuppressionReason::None;
 
 	SuppressionReason reasons = SuppressionReason::None;
 
@@ -218,7 +216,7 @@ bool Upscaling::ShouldSuppressVRInSceneOverlaySubmit() const
 
 bool Upscaling::IsVRProtectedFullSizeSubmitTexture(const vr::Texture_t* a_texture) const
 {
-	if (!globals::game::isVR || !a_texture || !a_texture->handle || a_texture->eType != vr::TextureType_DirectX)
+	if (!a_texture || !a_texture->handle || a_texture->eType != vr::TextureType_DirectX)
 		return false;
 
 	return IsVRNativeLayoutSubmitProtectedRenderTargetTexture(static_cast<ID3D11Texture2D*>(a_texture->handle));
@@ -241,8 +239,7 @@ bool Upscaling::TryRepairVRPostLoadFixedCompositorCandidate(
 	auto* renderer = globals::game::renderer;
 	auto* device = globals::d3d::device;
 	auto* context = globals::d3d::context;
-	if (!globals::game::isVR ||
-		!state ||
+	if (!state ||
 		!renderer ||
 		!device ||
 		!context ||
@@ -916,8 +913,7 @@ bool Upscaling::PrepareVRNativeRestoreCompositorKeepalive(
 	VRNativeRestoreCompositorKeepaliveSubmission& a_submission)
 {
 	a_submission = {};
-	if (!globals::game::isVR ||
-		a_expectedGuardEpoch == 0 ||
+	if (a_expectedGuardEpoch == 0 ||
 		GetVRNativeRestorePresentationGuardActiveEpoch() !=
 			a_expectedGuardEpoch) {
 		return false;
@@ -1348,7 +1344,6 @@ bool Upscaling::ArmVRPostLoadCompositorHold(
 	}
 	if ((!a_beginLoadProtection &&
 			!vrInitialLoadPresentationProtectionActive.load(std::memory_order_acquire)) ||
-		!globals::game::isVR ||
 		IsOpenCompositeUpscalingBlocked() ||
 		IsRenderDocUpscalingBlocked()) {
 		FinishVRInitialLoadPresentationProtectionLocked();
@@ -1445,8 +1440,7 @@ void Upscaling::ArmVRRenderTransitionCompositorCover(
 	uint64_t a_loadingSerial,
 	const char* a_reason)
 {
-	if (!globals::game::isVR ||
-		a_loadingSerial == 0 ||
+	if (a_loadingSerial == 0 ||
 		IsOpenCompositeUpscalingBlocked()) {
 		return;
 	}
@@ -1459,7 +1453,6 @@ void Upscaling::ArmVRRenderTransitionCompositorCover(
 		IsLoadingTransitionTailActive(globals::state);
 	const bool presentationCoverActive = IsVRPostLoadCompositorHoldActive();
 	if (!VRVendorRelatchPolicy::ShouldArmRenderTransitionCover({
-			.isVR = true,
 			.renderChangePublished = true,
 			.loadingSerialMatches = a_loadingSerial == currentLoadingSerial,
 			.loadingTransitionOpenOrTail = serialOpen || transitionTailActive,
@@ -1556,7 +1549,7 @@ void Upscaling::NotifyVRPostLoadCompositorLoadingMenuClosed(
 
 void Upscaling::ObserveVRFaderMessage(const RE::UIMessage& a_message)
 {
-	if (!globals::game::isVR || !a_message.data)
+	if (!a_message.data)
 		return;
 
 	auto* faderData = skyrim_cast<RE::FaderData*>(a_message.data);
@@ -1581,7 +1574,6 @@ void Upscaling::ObserveVRFaderMessage(const RE::UIMessage& a_message)
 	const bool releaseAlreadyScheduled =
 		holdState == VRPostLoadCompositorHoldState::ReleaseScheduled;
 	if (!VRVendorRelatchPolicy::ShouldHoldLoadingFadeIn({
-			.isVR = true,
 			.blackFade = faderData->isBlack,
 			.fadingIn = true,
 			.presentationCoverActive = presentationCoverActive,
@@ -1768,7 +1760,7 @@ bool Upscaling::IsVRInitialLoadPresentationProtectionActive() const noexcept
 
 VRLoadingStatusPolicy::Snapshot Upscaling::GetVRLoadingStatus() const
 {
-	if (!globals::game::isVR || !IsVRInitialLoadPresentationProtectionActive())
+	if (!IsVRInitialLoadPresentationProtectionActive())
 		return {};
 
 	const std::scoped_lock lock(vrPostLoadCompositorHoldMutex);
@@ -1931,8 +1923,7 @@ bool Upscaling::ShouldSuppressVRPostLoadCompositorSubmit(
 		return resetAndFailOpen();
 	}
 
-	if (!globals::game::isVR ||
-		IsSubmitStageDeviceLost() ||
+	if (IsSubmitStageDeviceLost() ||
 		IsOpenCompositeUpscalingBlocked() ||
 		IsRenderDocUpscalingBlocked() ||
 		(a_eye != vr::Eye_Left && a_eye != vr::Eye_Right)) {
@@ -3392,8 +3383,6 @@ Upscaling::ClassifyVRRenderScaleOriginalSubmitFallback(
 			VRRenderScaleOriginalSubmitDisposition::Suppress;
 		return decision;
 	};
-	if (!globals::game::isVR)
-		return decision;
 
 	const uint64_t nativeRestoreGuardEpoch =
 		GetVRNativeRestorePresentationGuardActiveEpoch();

@@ -80,11 +80,10 @@ namespace MenuUI
 			return step.visible && !step.showTab && (std::string_view(step.id) == "performance" || std::string_view(step.id) == "profiling");
 		}
 
-		const Section* FirstDetail(const Navigation& state, std::string_view page)
+		const Section* FirstDetail(const Navigation& state)
 		{
-			const auto found = std::ranges::find_if(state.sections, [&](const Section& step) {
-				return step.visible && step.showTab && !step.disabledReason &&
-				       SettingsNavigation::SectionAvailable(page, step.id, globals::game::isVR);
+			const auto found = std::ranges::find_if(state.sections, [](const Section& step) {
+				return step.visible && step.showTab && !step.disabledReason;
 			});
 			return found == state.sections.end() ? nullptr : &*found;
 		}
@@ -145,7 +144,7 @@ namespace MenuUI
 
 		void DrawExplanationNavigation(const char* page, Navigation& state, float& actionRightEdge)
 		{
-			const auto* detail = FirstDetail(state, page);
+			const auto* detail = FirstDetail(state);
 			const float width = SettingsBarHeight();
 			const auto tools = std::ranges::count_if(state.sections, IsFeatureTool);
 			const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
@@ -316,12 +315,10 @@ namespace MenuUI
 		const auto location = SettingsNavigation::Resolve(a_page, a_section);
 		a_page = location.page.data();
 		a_section = location.section.data();
-		if (!SettingsNavigation::SectionAvailable(a_page, a_section, globals::game::isVR))
-			return false;
 		std::scoped_lock lock(navigationMutex);
 		auto& state = navigation[a_page];
 		if (std::string_view(a_section) == "overview" && HideOverview() && !state.singlePage && !HasOverviewOnlyContent(state))
-			if (const auto* detail = FirstDetail(state, a_page))
+			if (const auto* detail = FirstDetail(state))
 				a_section = detail->id;
 		if ((std::string_view(a_section) == "profiling" && ProfilingRenderer::GetProfilingDisabledReason()) ||
 			(std::string_view(a_section) != "profiling" && std::ranges::any_of(state.sections, [&](const Section& step) { return step.disabledReason && std::string_view(a_section) == step.id; })))
@@ -351,7 +348,6 @@ namespace MenuUI
 			const auto& state = found->second;
 			if (std::ranges::any_of(state.sections, [&](const Section& step) {
 					return step.visible && !step.disabledReason && state.lastDetail == step.id &&
-				           SettingsNavigation::SectionAvailable(a_page, step.id, globals::game::isVR) &&
 				           (std::string_view(step.id) != "profiling" || !ProfilingRenderer::GetProfilingDisabledReason());
 				}))
 				return Select(a_page, state.lastDetail.c_str());
@@ -420,8 +416,6 @@ namespace MenuUI
 			sections.push_back(std::move(profiling));
 		}
 		ImGui::PushID(a_id);
-		for (auto& section : sections)
-			section.visible = section.visible && SettingsNavigation::SectionAvailable(pageId, section.id, globals::game::isVR);
 		auto [entry, inserted] = navigation.try_emplace(a_id);
 		auto& state = entry->second;
 		state.singlePage = singlePage;
@@ -441,7 +435,7 @@ namespace MenuUI
 		}
 		if (!singlePage && state.selected == "overview" && HideOverview())
 			Select(a_id, "overview");
-		const auto* firstDetail = FirstDetail(state, pageId);
+		const auto* firstDetail = FirstDetail(state);
 		const bool showOverview = !singlePage && (!HideOverview() || state.selected == "overview" || !firstDetail || HasOverviewOnlyContent(state));
 		if (state.showOverview != showOverview)
 			state.pending = true;

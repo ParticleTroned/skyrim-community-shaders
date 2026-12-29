@@ -39,7 +39,6 @@ struct Feature
 	virtual std::string GetDisplayName() = 0;
 	virtual bool IsInMenu() const = 0;
 	virtual bool IsHiddenFromUserView() const = 0;
-	virtual bool SupportsVR() = 0;
 	virtual bool IsCore() const = 0;
 	virtual void LoadSettings(json&) = 0;
 	virtual void SaveSettings(json&) = 0;
@@ -137,7 +136,7 @@ namespace
 			auto& adapter = Adapter(alias);
 			assert(adapter.GetName() == alias && adapter.GetShortName() == alias);
 			assert(adapter.GetDisplayName() == "Visuals");
-			assert(!adapter.IsInMenu() && adapter.IsHiddenFromUserView() && adapter.SupportsVR() && adapter.IsCore());
+			assert(!adapter.IsInMenu() && adapter.IsHiddenFromUserView() && adapter.IsCore());
 			assert(adapter.loaded && adapter.version == balance.version);
 		}
 		assert(!LegacyUtilityCompatibility::IsAlias("Utility") && !LegacyUtilityCompatibility::Find("Utility", false));

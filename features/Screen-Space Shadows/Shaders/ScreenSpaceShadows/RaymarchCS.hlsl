@@ -75,12 +75,8 @@ cbuffer PerFrame : register(b1)
 	parameters.FoveatedCenterOffset = FoveatedCenterOffset.xy;
 	parameters.FoveatedEnabled = FoveatedData0.w > 0.5;
 
-#if defined(VR) || defined(REVERSE_Z)
 	// Disabled in VR: depth bias causes subtle shadow shifting at stereo seams on camera motion.
 	parameters.UsePrecisionOffset = false;
-#else
-	parameters.UsePrecisionOffset = true;
-#endif
 
 	WriteScreenSpaceShadow(parameters, groupID, groupThreadID);
 }

@@ -4,10 +4,10 @@
 
 ```bash
 # Fast shader-only deployment (recommended for dev iteration)
-cmake --build build/ALL-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
+cmake --build build/VR-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
 
 # Full deployment (DLL + tests + shaders)
-cmake --build build/ALL-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
+cmake --build build/VR-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
 
 # Prove an HLSL refactor changed no compiled bytecode
 pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl
@@ -17,10 +17,10 @@ pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl
 exec(open(r"<repo>/tools/taa-renderdoc-ab.py").read())
 
 # Compile only shaders affected by working-tree changes
-cmake --build ./build/ALL --target validate_changed
+cmake --build ./build/VR --target validate_changed
 
-# Build raw SE and VR shader-cache archives for release assembly
-python tools/build-shader-cache.py --runtime both --package
+# Build the raw VR shader-cache archive for release assembly
+python tools/build-shader-cache.py --runtime VR --package
 ```
 
 ## Prebuilt shader cache
@@ -108,8 +108,7 @@ compatible-shader requirement; startup precompiles must not relax that
 depth-safety contract.
 
 The [portable request compendium](../../config/shader-cache-captures/README.md)
-retains the collected SE/AE and VR release inputs. The first release cache
-targets VR with Reverse Z off and on; SE/AE follows later. Startup preparation
+retains the collected VR release inputs for both depth conventions. Startup preparation
 changes no HLSL, macro definitions or cache ABI; matching existing cache
 records remain compatible. The recorded inputs must still be explicitly
 integrated and validated during a release-cache build.
@@ -258,11 +257,11 @@ seconds; a shared `Common/*.hlsli` fans out to every shader that includes it.
 
 ```bash
 # Compile only shaders affected by working-tree changes vs HEAD
-cmake --build ./build/ALL --target validate_changed
+cmake --build ./build/VR --target validate_changed
 
-# Override the config (defaults to Flatrim / shader-validation.yaml)
-cmake -DVALIDATE_CHANGED_CONFIG=.github/configs/shader-validation-vr.yaml -S . -B build/ALL
-cmake --build ./build/ALL --target validate_changed
+# Override the config (defaults to shader-validation-vr.yaml)
+cmake -DVALIDATE_CHANGED_CONFIG=.github/configs/shader-validation-vr.yaml -S . -B build/VR
+cmake --build ./build/VR --target validate_changed
 ```
 
 The target depends on `prepare_shaders`, so the AIO shader tree is assembled
@@ -308,12 +307,12 @@ Two deployment targets for different workflows:
 
 ```bash
 # Fast iteration: Only copy changed shaders to game directory
-cmake --build build/ALL-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
+cmake --build build/VR-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
 
 # Or in Visual Studio: Right-click "COPY_SHADERS" target -> Build
 
 # Full deployment (same as running cmake --build with no target):
-cmake --build build/ALL-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
+cmake --build build/VR-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
 ```
 
 #### Automatic (VSCode)
@@ -324,7 +323,7 @@ You can configure VSCode to automatically deploy shaders when you save `.hlsl` o
 
 ### Prerequisites
 
-1. Run `cmake --preset ALL-WITH-AUTO-DEPLOYMENT` at least once to create build directory
+1. Run `cmake --preset VR-WITH-AUTO-DEPLOYMENT` at least once to create build directory
 2. Set `CommunityShadersOutputDir` environment variable to your Skyrim `Data` directory
 3. Ensure `AUTO_PLUGIN_DEPLOYMENT=ON` in your CMake preset
 

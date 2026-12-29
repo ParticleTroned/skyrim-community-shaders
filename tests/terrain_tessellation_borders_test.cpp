@@ -14,23 +14,23 @@
 namespace REL
 {
 	inline uint32_t nativeTechniqueCalls = 0;
-	struct VariantID
+	struct Offset
 	{
-		uint64_t se, ae, vr;
+		std::uintptr_t value;
 	};
 	template <class T>
 	struct Relocation
 	{
-		VariantID id;
+		Offset offset;
 		uint32_t operator()(uint32_t raw) const
 		{
 			++nativeTechniqueCalls;
-			const bool lightingVertex = id.se == 101632 && id.ae == 108699 && id.vr == 0x1371E60;
-			const bool lightingPixel = id.se == 101633 && id.ae == 108700 && id.vr == 0x1371E90;
+			const bool lightingVertex = offset.value == 0x1371E60;
+			const bool lightingPixel = offset.value == 0x1371E90;
 			if (lightingVertex || lightingPixel)
 				return raw == 0x13006009 ? (lightingVertex ? 0x13000001 : 0x13006009) : raw;
-			const bool vertex = id.se == 101730 && id.ae == 109050 && id.vr == 0x1372A90;
-			if (!vertex && !(id.se == 101731 && id.ae == 109051 && id.vr == 0x1372B00))
+			const bool vertex = offset.value == 0x1372A90;
+			if (!vertex && offset.value != 0x1372B00)
 				throw std::runtime_error("Unexpected native Utility technique relocation");
 			// Native depth and clamped-shadow stage pairs differ from their raw techniques.
 			if (raw == 0x203B || raw == 0x2001)
@@ -64,22 +64,6 @@ namespace RE
 			uint32_t id = 1;
 		};
 		std::vector<Pixel*> pixelShaders;
-	};
-	struct BSLightingShader
-	{
-		static inline volatile bool addressLibraryAvailable = false;
-		static uint32_t GetVertexTechnique(uint32_t value)
-		{
-			if (!addressLibraryAvailable)
-				throw std::runtime_error("Missing Lighting Address Library ID 101632");
-			return value;
-		}
-		static uint32_t GetPixelTechnique(uint32_t value)
-		{
-			if (!addressLibraryAvailable)
-				throw std::runtime_error("Missing Lighting Address Library ID 101633");
-			return value;
-		}
 	};
 	class BSRenderPass;
 	struct BSShaderProperty

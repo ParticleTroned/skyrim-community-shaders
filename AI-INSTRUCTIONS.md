@@ -14,7 +14,7 @@ provides information on:
 
 -   Build commands and development setup
 -   Architecture overview and critical dependencies (CommonLibSSE-NG)
--   Runtime targeting system for SE/AE/VR compatibility
+-   Skyrim VR targeting and stereo rendering
 -   Core architecture including Globals system and feature registry
 -   Shader architecture (base shaders in `package/Shaders/`, feature shaders, compute shader patterns)
 -   Development workflows and best practices
@@ -24,7 +24,7 @@ provides information on:
 
 ### Project Type
 
-SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/AE/VR.
+SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim VR.
 
 ### Essential Commands
 
@@ -41,7 +41,7 @@ SKSE plugin providing advanced DirectX 11 graphics modifications for Skyrim SE/A
 
 ### Build Options
 
-**Runtime Presets**: `ALL` (universal), `SE`, `AE`, `VR`, `PRE-AE`, `FLATRIM`, `ALL-TRACY`
+**Build presets** include `VR`, `VR-VS2022`, `VR-TRACY` and `Package-nr`.
 
 **CMake Options** (set in user preset):
 
@@ -63,7 +63,7 @@ For full details about manual packaging targets (Package-Core, Package-AIO-Manua
 
 **Act as an experienced graphics programming and Skyrim modding expert.**
 
-**Key Focus**: Performance impact awareness, runtime compatibility (SE/AE/VR), complete working solutions, DirectX/HLSL best practices.
+**Key Focus**: Performance impact awareness, runtime compatibility (VR), complete working solutions, DirectX/HLSL best practices.
 
 For behavioral rules, refer to `AGENTS.md`. For detailed technical explanations
 and examples, refer to `.claude/CLAUDE.md`.

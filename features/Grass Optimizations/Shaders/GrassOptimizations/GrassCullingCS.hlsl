@@ -6,21 +6,15 @@
 #include "GrassOptimizations/GrassInstance.hlsli"
 #include "GrassOptimizations/GrassOcclusion.hlsli"
 
-#ifdef VR
-#	define EYES 2
-#else
-#	define EYES 1
-#endif
+#define EYES 2
 #include "GrassOptimizations/GrassCullingInputs.hlsli"
 
-#ifdef VR
 cbuffer StereoParameters : register(b1)
 {
 	float AlphaRef, StereoEnabled;
 	float2 EyeOffsetScale;
 	float4 EyeClipEdge[2];
 };
-#endif
 ByteAddressBuffer Records : register(t0);
 StructuredBuffer<GrassInstanceSlice> Slices : register(t1);
 Texture2D<float> DepthPyramid : register(t2);
@@ -54,11 +48,7 @@ uint Hash(uint x)
 }
 uint Eye(uint eye)
 {
-#ifdef VR
 	return StereoEnabled == 0 ? 0 : eye;
-#else
-	return eye;
-#endif
 }
 bool Outside(float4 clip, float radius, uint eye)
 {
@@ -88,12 +78,10 @@ bool Hidden(float2 lo, float2 hi, float nearest, uint eye, out uint reason, out 
 {
 	reason = 0;
 	cells = 0;
-#ifdef VR
 	if (StereoEnabled != 1 || any(EyeOffsetScale != float2(-.5, .5))) {
 		reason = 13;
 		return false;
 	}
-#endif
 	if (GrassParameter(DepthMips) == 0 || any(lo < -1) || any(hi > 1) || !isfinite(nearest) || nearest < 0 || nearest > 1) {
 		reason = 13;
 		return false;
@@ -211,19 +199,15 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	float pixels = 1e20;
 	float distance = 0;
 	uint activeEyes = EYES;
-#ifdef VR
 	activeEyes = StereoEnabled == 0 ? 1 : EYES;
-#endif
 	if (valid) {
 		distance = rootDistance;
 		bool finiteDistances = isfinite(rootDistance);
-#ifdef VR
 		if (StereoEnabled != 0) {
 			float otherDistance = length(mul(GrassGeometry(World)[1], float4(root, 1)).xyz);
 			distance = min(distance, otherDistance);
 			finiteDistances = finiteDistances && isfinite(otherDistance);
 		}
-#endif
 		// Cost scaling only shortens the base range; leave its floating-point boundary to the exact test.
 		float baseDistance = GrassParameter(RenderDistance);
 		if (finiteDistances && isfinite(baseDistance) && baseDistance > 0 && distance > baseDistance + max(baseDistance * 1e-5, .001)) {
@@ -234,10 +218,8 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 		pixels = 0;
 		[unroll] for (uint eye = 0; eye < EYES; ++eye)
 		{
-#ifdef VR
 			if (StereoEnabled == 0 && eye != 0)
 				continue;
-#endif
 			float4 projectionW = GrassGeometry(WorldViewProj)[Eye(eye)][3];
 			float clipW = dot(projectionW, float4(root, 1));
 			float focal = length(GrassGeometry(WorldViewProj)[Eye(eye)][1].xyz) * GrassParameter(ViewHeight) * .5;
@@ -293,10 +275,8 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	float2 wind = 0;
 	[unroll] for (uint eye = 0; eye < EYES; ++eye)
 	{
-#ifdef VR
 		if (StereoEnabled == 0 && eye != 0)
 			continue;
-#endif
 		Count(0);
 		if (valid && GrassParameter(FrustumEnabled) && OutsideCullingPlanes(center, radius, eye)) {
 			Count(1);
@@ -309,11 +289,7 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 		float fade = slice.originFade.w * densityFade;
 		if (valid && GrassParameter(RenderDistance) > 0) {
 			float nativeDistance;
-#ifdef VR
 			nativeDistance = rootDistance;
-#else
-			nativeDistance = length(mul(GrassGeometry(WorldViewProj)[0], float4(root, 1)).xyz);
-#endif
 			float distanceFade = 1 - saturate((nativeDistance - GrassGeometry(AlphaParam1)) / max(GrassGeometry(AlphaParam2), 1e-4));
 			if (GrassParameter(OverrideDistance))
 				distanceFade = 1;

@@ -20,6 +20,10 @@ namespace Presets
 	};
 	/** Limits profile snapshots to reviewed feature serializers. */
 	bool HasProfileSettings(std::string_view feature);
+	/** Normalize profile sources before validating strict scene and personal patches. */
+	void MigrateVisualPatch(std::string_view feature, Json& values);
+	/** Ignore unsupported backend and retired VR entries before validating scene edits. */
+	bool SkipInteriorEdit(const Json& entry);
 	/** Supplies native shapes for dynamic settings even when the recipient has no saved entries. */
 	Json CompleteSettingsSchema(std::string_view feature, Json captured);
 	/** Model identities have a native validator instead of a fixed snapshot key set. */

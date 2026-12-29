@@ -91,11 +91,10 @@ namespace
 		}
 	};
 
-	void CheckRoots(Fixture& test, bool vr, bool reverse)
+	void CheckRoots(Fixture& test, bool reverse)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		auto code = Compile(L"tests/shaders/FurRootOcclusionTest.hlsl", defines);
@@ -124,14 +123,14 @@ namespace
 		test.context->PSSetShader(pixel.Get(), nullptr, 0);
 		test.context->PSSetShaderResources(125, 1, test.depthView.GetAddressOf());
 		for (float scale : { 1.0f, 0.5f, 0.67f })
-			for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
+			for (UINT eye = 0; eye < 2u; ++eye)
 				for (Pair gradient : { Pair{ 2.0f, 0.5f }, Pair{ 0.0f, 0.0f } })
 					for (float gap : { 0.0f, 1.0f, -1.0f, OccludingGap }) {
 						std::array<float, Width * Height> depths{};
 						for (UINT y = 0; y < Height; ++y)
 							for (UINT x = 0; x < Width; ++x) {
 								float z = 100.0f + (float(x) + 0.5f) * gradient[0] + (float(y) + 0.5f) * gradient[1] - gap;
-								if (vr && (x >= UINT(Width * scale) / 2) != (eye != 0))
+								if ((x >= UINT(Width * scale) / 2) != (eye != 0))
 									z = 1.0f;
 								depths[y * Width + x] = reverse ? 1.0f / z : 1.0f - 1.0f / z;
 							}
@@ -156,7 +155,7 @@ namespace
 						fur.Bind(test.context.Get(), D3D11ShaderTest::Stage::Pixel);
 						if (gradient[0] == 0) {
 							cases.SetVariable("TexelStep", Pair{ 0, 0 });
-							const float eyeWidth = Width * scale / (vr ? 2.0f : 1.0f);
+							const float eyeWidth = Width * scale / 2.0f;
 							for (Pair edge : { Pair{ eye * eyeWidth, 0 }, Pair{ (eye + 1) * eyeWidth, Height * scale } }) {
 								cases.SetVariable("TexelOrigin", edge);
 								cases.Bind(test.context.Get(), D3D11ShaderTest::Stage::Pixel);
@@ -186,7 +185,7 @@ namespace
 								try {
 									test.CheckCoverage(gap == OccludingGap, "Unstable root mapping must use conservative depth rejection");
 								} catch (const std::exception&) {
-									std::cerr << "VR=" << vr << " reverse=" << reverse << " scale=" << scale << " eye=" << eye << " gap=" << gap
+									std::cerr << "reverse=" << reverse << " scale=" << scale << " eye=" << eye << " gap=" << gap
 											  << " step=" << mapping.step[0] << ',' << mapping.step[1] << " shear=" << mapping.shear[0] << ',' << mapping.shear[1] << '\n';
 									throw;
 								}
@@ -194,7 +193,7 @@ namespace
 							cases.SetVariable("TexelShear", Pair{ 0, 0 });
 						}
 					}
-		if (vr) {
+		{
 			cases.SetVariable("Eye", 0u);
 			cases.SetVariable("TexelStep", Pair{ 1, 1 });
 			cases.SetVariable("DepthGradient", Pair{ 2, 0.5f });
@@ -235,11 +234,11 @@ namespace
 			}
 		test.context->UpdateSubresource(test.depth.Get(), 0, nullptr, depths.data(), Width * sizeof(float), 0);
 		for (float scale : { 1.0f, 0.5f, 0.67f })
-			for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+			for (UINT eye = 0; eye < 2u; ++eye) {
 				setResolution(scale);
 				cases.SetVariable("Eye", eye);
 				for (float offset : { 0.0f, 0.2f, -0.2f }) {
-					cases.SetVariable("TexelOrigin", Pair{ (vr ? eye * Width * scale * 0.5f : 0) + 8 + offset, 8 + offset });
+					cases.SetVariable("TexelOrigin", Pair{ (eye * Width * scale * 0.5f) + 8 + offset, 8 + offset });
 					cases.Bind(test.context.Get(), D3D11ShaderTest::Stage::Pixel);
 					test.CheckCoverage(false);
 				}
@@ -248,25 +247,23 @@ namespace
 
 	void CheckLighting()
 	{
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true })
-				for (bool deferred : { false, true })
-					for (bool pbr : { false, true })
-						for (const char* material : { "SKINNED", "MODELSPACENORMALS" })
-							for (const auto [stage, depth] : { std::pair{ "VSHADER", false }, std::pair{ "PSHADER", false }, std::pair{ "PSHADER", true } }) {
-								std::vector<D3D_SHADER_MACRO> defines{ { stage, "1" }, { "FUR_SHELLS", "1" }, { material, "1" }, { "DO_ALPHA_TEST", "1" } };
-								if (depth)
-									defines.push_back({ "FUR_SHELLS_DEPTH", "1" });
-								if (pbr)
-									defines.push_back({ "TRUE_PBR", "1" });
-								if (vr)
-									defines.push_back({ "VR", "1" });
-								if (reverse)
-									defines.push_back({ "REVERSE_Z", "1" });
-								if (deferred)
-									defines.push_back({ "DEFERRED", "1" });
-								Compile(L"package/Shaders/Lighting.hlsl", defines, stage[0] == 'V' ? "vs_5_0" : "ps_5_0");
-							}
+		for (bool reverse : { false, true })
+			for (bool deferred : { false, true })
+				for (bool pbr : { false, true })
+					for (const char* material : { "SKINNED", "MODELSPACENORMALS" })
+						for (const auto [stage, depth] : { std::pair{ "VSHADER", false }, std::pair{ "PSHADER", false }, std::pair{ "PSHADER", true } }) {
+							std::vector<D3D_SHADER_MACRO> defines{ { stage, "1" }, { "FUR_SHELLS", "1" }, { material, "1" }, { "DO_ALPHA_TEST", "1" } };
+							if (depth)
+								defines.push_back({ "FUR_SHELLS_DEPTH", "1" });
+							if (pbr)
+								defines.push_back({ "TRUE_PBR", "1" });
+							defines.push_back({ "VR", "1" });
+							if (reverse)
+								defines.push_back({ "REVERSE_Z", "1" });
+							if (deferred)
+								defines.push_back({ "DEFERRED", "1" });
+							Compile(L"package/Shaders/Lighting.hlsl", defines, stage[0] == 'V' ? "vs_5_0" : "ps_5_0");
+						}
 		std::cout << "96 fur lighting and depth permutations compiled\n";
 	}
 }
@@ -275,11 +272,10 @@ int main()
 {
 	try {
 		Fixture test;
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true }) {
-				CheckRoots(test, vr, reverse);
-				std::cout << "Fur root GPU checks passed: VR=" << vr << " reverse=" << reverse << '\n';
-			}
+		for (bool reverse : { false, true }) {
+			CheckRoots(test, reverse);
+			std::cout << "Fur root GPU checks passed: reverse=" << reverse << '\n';
+		}
 		CheckLighting();
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

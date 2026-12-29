@@ -13,8 +13,6 @@ endforeach()
 
 foreach(_required IN ITEMS
     "reflexBackend.Update(options, currentFrame, GetTickCount64())"
-    "reflexBackend.Disable(GetTickCount64())"
-    "return outcome.disabled && !frameGenerationQuarantinedByReflex.load"
     "slGetNativeInterface(a_device"
     "reflexBackend.BindDevice(nativeDevice.Get(), adapterSupportsReflex)"
     "reflexBackend.Shutdown()"

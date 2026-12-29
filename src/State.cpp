@@ -401,7 +401,7 @@ namespace
 			return false;
 		} else {
 			auto* state = globals::state;
-			return globals::game::isVR && state && state->IsDeveloperMode();
+			return state && state->IsDeveloperMode();
 		}
 	}
 
@@ -553,7 +553,7 @@ void State::Draw(bool isCompute)
 		}
 		{
 			ScopedStateDrawPhaseTimer phaseDiag(StateDrawPhase::PerfModeRelatch, stateDrawDiagFrame, stateDrawDiagActive);
-			if (globals::game::isVR && globals::features::upscaling.HasPendingPerfModeRenderTargetWork())
+			if (globals::features::upscaling.HasPendingPerfModeRenderTargetWork())
 				globals::features::upscaling.ApplyPendingPerfModeRenderTargetRecreate("State::Draw");
 			shaderCache->ServicePendingDisable();
 		}
@@ -633,10 +633,10 @@ void State::Draw(bool isCompute)
 
 		if (currentShader && globals::profiler->HasDrawObservers()) {
 			if (auto* shadowState = globals::game::shadowState) {
-				const uint32_t depthStencil = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
-				const uint32_t renderTarget = static_cast<uint32_t>(globals::game::isVR ? shadowState->GetVRRuntimeData().renderTargets[0] : shadowState->GetRuntimeData().renderTargets[0]);
-				const auto cubeTarget = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTarget : shadowState->GetRuntimeData().cubeMapRenderTarget;
-				const auto cubeView = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTargetView : shadowState->GetRuntimeData().cubeMapRenderTargetView;
+				const uint32_t depthStencil = shadowState->GetVRRuntimeData().depthStencil;
+				const uint32_t renderTarget = static_cast<uint32_t>(shadowState->GetVRRuntimeData().renderTargets[0]);
+				const auto cubeTarget = shadowState->GetVRRuntimeData().cubeMapRenderTarget;
+				const auto cubeView = shadowState->GetVRRuntimeData().cubeMapRenderTargetView;
 				const uint32_t cubeFace = cubeTarget < RE::RENDER_TARGETS_CUBEMAP::kTOTAL && cubeView < 6 ? cubeView : UINT32_MAX;
 				globals::profiler->ObserveDraw(static_cast<uint32_t>(currentShader->shaderType.get()), depthStencil, renderTarget, isCompute, cubeFace);
 			}
@@ -663,7 +663,7 @@ void State::Draw(bool isCompute)
 				auto& depths = globals::game::renderer->GetDepthStencilData().depthStencils;
 				auto readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
 				if (auto* shadowState = globals::game::shadowState) {
-					const uint32_t boundDepth = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
+					const uint32_t boundDepth = shadowState->GetVRRuntimeData().depthStencil;
 					// Glare can write either depth surface; sample the other when its view exists.
 					if (boundDepth == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN && depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV)
 						readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY;
@@ -968,8 +968,7 @@ void State::Reset()
 	CSX::Diagnostics::PerformanceCosts::ProcessPendingChanges();
 #endif
 	selectedCustomPixelShaderType = RE::BSShader::Type::None;
-	if (globals::game::isVR)
-		globals::profiler->EndFrame(frameCount);
+	globals::profiler->EndFrame(frameCount);
 
 	// Reset callbacks need current menu transitions, without repeating fixed-string lookups.
 	if (auto ui = globals::game::ui) {
@@ -997,8 +996,7 @@ void State::Reset()
 	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
 	frameCount++;
 	frameCountAtomic.store(frameCount, std::memory_order_relaxed);
-	if (globals::game::isVR)
-		VRRigidMotionHistory::Reset(frameCount, IsMainOrLoadingMenuOpen() || IsWorldLoadTransitionActive());
+	VRRigidMotionHistory::Reset(frameCount, IsMainOrLoadingMenuOpen() || IsWorldLoadTransitionActive());
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	CSX::Diagnostics::GpuCrash::Checkpoint("Frame::Reset");
 #endif
@@ -1020,13 +1018,6 @@ void State::Reset()
 	}
 
 	// Disable "improved" snow shader, unsupported
-	if (!globals::game::isVR) {
-		static RE::Setting* improvedSnow = nullptr;
-		if (!improvedSnow)
-			improvedSnow = RE::GetINISetting("bEnableImprovedSnow:Display");
-		if (improvedSnow)
-			improvedSnow->data.b = false;
-	}
 
 	activeReflections = false;
 }
@@ -1456,7 +1447,7 @@ bool State::RestoreDefaultSettings(std::string& a_error)
 			return false;
 		}
 	}
-	// Restoring tuning must not reopen the first-time setup dialog.
+	// Keep the saved theme and shortcut initialization state across tuning restores.
 	if (globals::menu)
 		defaults["Menu"]["FirstTimeSetupCompleted"] = globals::menu->GetSettings().FirstTimeSetupCompleted;
 	if (!globals::menu->PrepareSettingsMutation()) {
@@ -2030,32 +2021,6 @@ void State::LoadFromJson(
 	}
 }
 
-bool State::SaveFirstTimeSetupSettings(const json& a_values, std::string& a_error)
-{
-	a_error.clear();
-	try {
-		const auto isBinding = [](const json& binding) {
-			const auto isKey = [](const json& key) {
-				return key.is_number_integer() && key >= 0 && key <= (std::numeric_limits<uint32_t>::max)();
-			};
-			return isKey(binding) || (binding.is_array() && binding.size() <= 4 && std::all_of(binding.begin(), binding.end(), isKey));
-		};
-		if (!a_values.is_object() || a_values.size() != 3 ||
-			!a_values.contains("FirstTimeSetupCompleted") || a_values.at("FirstTimeSetupCompleted") != true ||
-			!a_values.contains("ToggleKey") || !isBinding(a_values.at("ToggleKey")) ||
-			!a_values.contains("CSEditorToggleKey") || !isBinding(a_values.at("CSEditorToggleKey"))) {
-			a_error = "The setup settings are incomplete.";
-			return false;
-		}
-		return SaveSettingsPatch(json{ { "Menu", a_values } }, a_error);
-	} catch (const std::exception& error) {
-		a_error = error.what();
-	} catch (...) {
-		a_error = "An unknown error prevented saving setup settings.";
-	}
-	return false;
-}
-
 bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
 {
 	a_error.clear();
@@ -2310,7 +2275,7 @@ void State::WriteDiskCacheInfo(CSimpleIniA& a_ini)
 
 void State::SetLogLevel(spdlog::level::level_enum a_level)
 {
-	if (globals::game::isVR && a_level > spdlog::level::debug)
+	if (a_level > spdlog::level::debug)
 		Upscaling::DisableVRMenuPresentationTraceDiagnostics();
 
 	logLevel = a_level;
@@ -2326,7 +2291,7 @@ void State::SetLogLevel(spdlog::level::level_enum a_level)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	// Testers can enable debug logging after the D3D device was initialized.
 	// Install the otherwise dormant trace hooks at that point as well.
-	if (globals::game::isVR && IsDeveloperMode() && globals::d3d::context)
+	if (IsDeveloperMode() && globals::d3d::context)
 		Upscaling::InstallVRMenuPresentationTraceD3DHooks(globals::d3d::context);
 #endif
 }
@@ -2528,7 +2493,7 @@ void State::SetupResources()
 	RefreshDrawAnnotations();
 
 	if (globals::profiler && globals::d3d::device && globals::d3d::context) {
-		globals::profiler->Initialize(globals::d3d::device, globals::d3d::context, !globals::game::isVR);
+		globals::profiler->Initialize(globals::d3d::device, globals::d3d::context);
 		if (frameAnnotations) {
 			globals::profiler->SetPerfEventCallbacks(
 				[this](std::string_view a_title) { BeginPerfEvent(a_title); },
@@ -2943,7 +2908,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		// Covers both interior water (where TES::GetWaterHeight returns -NI_INFINITY) and exterior
 		// partial submersion. Stored as eye-0 camera-relative Z to match WaterData[].w.
 		data.WaterSystemHeight = -RE::NI_INFINITY;
-		if (globals::game::isVR) {
+		{
 			if (auto player = RE::PlayerCharacter::GetSingleton()) {
 				auto waterSystem = globals::game::waterSystem;
 				const bool waterSystemInWater = waterSystem &&
@@ -3021,7 +2986,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto& wetterness = globals::features::wetterness;
 		const bool dynamicSSRActive = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxActive = vr.settings.EnableWaterParallaxFoveation && waterEffects.loaded;
-		const bool canFoveate = globals::game::isVR && vr.loaded && upscaling.loaded;
+		const bool canFoveate = vr.loaded && upscaling.loaded;
 		const bool wetternessFoveationActive = canFoveate && vr.settings.EnableWetternessFoveation && wetterness.IsRuntimeProcessingActive();
 		const bool anyFoveatedShaderDetailEnabled =
 			vr.settings.EnableLightingFoveation ||

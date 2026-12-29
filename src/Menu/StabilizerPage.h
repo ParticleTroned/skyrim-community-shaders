@@ -11,7 +11,6 @@ namespace MenuUI
 		std::string GetName() override { return "VR FPS Stabilizer"; }
 		std::string GetShortName() override { return "VRFpsStabilizer"; }
 		std::string_view GetCategory() const override { return FeatureCategories::kUtility; }
-		bool SupportsVR() override { return true; }
 		std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
 		SettingsHeaderStatus GetSettingsHeaderStatus() const override;
 		void DrawSettingsEnabledControl() override;

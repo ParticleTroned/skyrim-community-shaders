@@ -30,7 +30,7 @@ namespace VRToggleTest
 			SsgiPresetTest::ScreenSpaceGI::Settings settings;
 			auto GetFoveationStatus() const
 			{
-				return ScreenSpaceGIFoveation::Resolve(settings, ::REL::Module::IsVR(), maskActive, loaded && settings.Enabled);
+				return ScreenSpaceGIFoveation::Resolve(settings, maskActive, loaded && settings.Enabled);
 			}
 		} screenSpaceGI;
 	}
@@ -60,7 +60,6 @@ namespace VRToggleTest
 void TestBypassedSsgiRequestInVRProfiles()
 {
 	using namespace MenuUI::PerformancePage;
-	REL::Module::vr = SsgiPresetTest::REL::Module::vr = true;
 	VRToggleTest::VR vr;
 	auto& gi = VRToggleTest::globals::features::screenSpaceGI;
 	Feature::features = { &vr };
@@ -95,58 +94,52 @@ void TestBypassedSsgiRequestInVRProfiles()
 	Load(json::object());
 	Feature::features.clear();
 	globals::features::upscaling.loaded = upscalingLoaded;
-	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
 }
 
 void TestSsgiVisualsAndNativePresets()
 {
 	using SsgiPresetTest::ScreenSpaceGI;
 	auto& look = Presets::LookProfiles::Get();
-	for (const bool vr : { false, true }) {
-		REL::Module::vr = SsgiPresetTest::REL::Module::vr = vr;
-		for (const bool enabled : { false, true }) {
-			ScreenSpaceGI effect;
-			Feature::features = { &effect };
-			look.switches["ScreenSpaceGI"] = enabled;
-			effect.LatchResourceProfile();
+	for (const bool enabled : { false, true }) {
+		ScreenSpaceGI effect;
+		Feature::features = { &effect };
+		look.switches["ScreenSpaceGI"] = enabled;
+		effect.LatchResourceProfile();
+		effect.SetGIEnabled(true);
+		effect.settings.AOPower = .65f;
+		auto initial = json(effect.settings);
+		initial["Enabled"] = enabled;
+		effect.LoadSettings(initial);
+		for (const auto preset : { "AO only", "AO + GI", "Reference", "Automatic" }) {
 			effect.SetGIEnabled(true);
-			effect.settings.AOPower = .65f;
-			auto initial = json(effect.settings);
-			initial["Enabled"] = enabled;
-			effect.LoadSettings(initial);
-			for (const auto preset : { "AO only", "AO + GI", "Reference", "Automatic" }) {
-				effect.SetGIEnabled(true);
-				Require(MenuUI::FeaturePresets::Apply(effect, preset), "native SSGI performance preset applies through its real settings serializer");
-				Require(effect.settings.EnableGI && effect.settings.ResourceProfile == effect.kResourceProfileFullGI &&
-						effect.IsResourceProfileRestartPending() == vr && effect.IsEnabledRequested() == enabled && effect.settings.AOPower == .65f,
-					"Performance presets preserve Visuals GI, enabled preference, appearance and restart-latched resources");
-				Require(!SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive(), "Visuals GI blocks masked AO independently of the sampling preset");
-				json saved;
-				effect.SaveSettings(saved);
-				Require(!saved.contains("CenterFullResMaskScale") && saved.value("EnableFoveated", false) == vr,
-					"SSGI serialization retains requested VR FOV without exporting derived coverage");
-				auto appearance = Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Appearance);
-				appearance["EnableGI"] = false;
-				auto ao = Presets::ReplaceAppearance("ScreenSpaceGI", saved, appearance);
-				effect.LoadSettings(ao);
-				json restored;
-				effect.SaveSettings(restored);
-				Require(Presets::SelectDomain("ScreenSpaceGI", restored, Presets::SettingsDomain::Performance) ==
-								Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Performance) &&
-							SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive() == vr,
-					"Visuals appearance changes preserve performance choices and reactivate compatible saved FOV");
-			}
+			Require(MenuUI::FeaturePresets::Apply(effect, preset), "native SSGI performance preset applies through its real settings serializer");
+			Require(effect.settings.EnableGI && effect.settings.ResourceProfile == effect.kResourceProfileFullGI &&
+						effect.IsResourceProfileRestartPending() && effect.IsEnabledRequested() == enabled && effect.settings.AOPower == .65f,
+				"Performance presets preserve Visuals GI, enabled preference, appearance and restart-latched resources");
+			Require(!SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive(), "Visuals GI blocks masked AO independently of the sampling preset");
+			json saved;
+			effect.SaveSettings(saved);
+			Require(!saved.contains("CenterFullResMaskScale") && saved.value("EnableFoveated", false),
+				"SSGI serialization retains requested VR FOV without exporting derived coverage");
+			auto appearance = Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Appearance);
+			appearance["EnableGI"] = false;
+			auto ao = Presets::ReplaceAppearance("ScreenSpaceGI", saved, appearance);
+			effect.LoadSettings(ao);
+			json restored;
+			effect.SaveSettings(restored);
+			Require(Presets::SelectDomain("ScreenSpaceGI", restored, Presets::SettingsDomain::Performance) ==
+							Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Performance) &&
+						SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive(),
+				"Visuals appearance changes preserve performance choices and reactivate compatible saved FOV");
 		}
 	}
 	look.switches.clear();
 	Feature::features.clear();
-	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
 }
 
 void TestHistoricalSsgiPerformanceProfiles()
 {
 	using namespace MenuUI::PerformancePage;
-	REL::Module::vr = SsgiPresetTest::REL::Module::vr = true;
 	const bool upscalingLoaded = globals::features::upscaling.loaded;
 	globals::features::upscaling.loaded = false;
 	auto& look = Presets::LookProfiles::Get();
@@ -161,8 +154,11 @@ void TestHistoricalSsgiPerformanceProfiles()
 		effect.LatchResourceProfile();
 		json original;
 		effect.SaveSettings(original);
-		Require(original == historical && !effect.IsResourceProfileRestartPending(),
-			"historical SSGI settings load without losing saved quality, FOV or resource choices");
+		// The frozen fixture has one obsolete option. All 31 supported settings must round-trip exactly.
+		Require(original.size() == 31 && !effect.IsResourceProfileRestartPending(),
+			"historical VR SSGI settings must retain the full supported profile");
+		for (const auto& [key, value] : original.items())
+			Require(historical.at(key) == value, "historical SSGI settings must retain saved quality, FOV and resource choices");
 		Require(CaptureCurrentSettings()["accepted"], "historical SSGI settings can be captured in MyPerformance");
 		json saved;
 		Save(saved);
@@ -192,7 +188,6 @@ void TestHistoricalSsgiPerformanceProfiles()
 	Load(json::object());
 	Feature::features.clear();
 	globals::features::upscaling.loaded = upscalingLoaded;
-	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
 }
 
 void TestTransactionTimingFeedback()
@@ -543,139 +538,132 @@ void TestDetectedHardwareWithStreamingOff()
 	globals::stateStorage.disabled.clear();
 	upscaling.rejectTransition = false;
 	upscaling.compatibilityBlock = nullptr;
-	for (const bool vr : { false, true }) {
-		REL::Module::vr = vr;
-		for (const auto& machine : machines) {
-			for (const unsigned ram : { 16u, 32u, 64u, 128u }) {
-				PerformancePage::Load(json::object());
-				PerformanceTuningRenderer::configurations.clear();
-				Inventory inventory{ true, machine.gpu, machine.cpu, ram * GiB, ram * GiB - GiB / 4 };
-				const auto hardware = Classify(inventory);
-				Require(hardware.rendering == machine.rendering && hardware.textureMemory == machine.textures,
-					"real hardware classification must keep rendering and VRAM recommendations independent");
-				testHardware = std::make_shared<const Assessment>(hardware);
-				streaming.settings = { { "enabled", StreamingTextures::DefaultEnabled }, { "preset", "Custom" } };
-				PerformancePage::QueueAutomaticDefaults(true);
-				PerformancePage::ApplyStartupDefaults();
-				Require(PerformancePage::Status()["selected"] == "Automatic" && !streaming.IsPerformanceToggleEnabled() &&
-							streaming.settings["preset"] == Name(machine.textures) && sky.settings["preset"] == Name(machine.rendering) &&
-							upscaling.settings["qualityMode"] == (machine.rendering == Tier::Performance ? 4 : machine.rendering == Tier::Balanced ? 3 :
-																																					 2),
-					"Automatic must apply hardware tiers and upscaling with streaming left off");
-				const auto preset = StreamingTextures::MakePreset(streaming.settings["preset"].get<std::string>(), hardware, {});
-				Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
-																					   1024u) &&
-							preset.modes.continuous == (machine.textures != Tier::Quality) && preset.modes.onPressure == (machine.textures == Tier::Quality),
-					"disabled streaming retains the correct RAM cache size and VRAM-based trigger policy");
-				Require(PerformanceTuningRenderer::SetFeatureEnabled(&streaming, true), "manually enabling the assigned streaming preset must succeed");
-				const auto enabledSettings = streaming.settings;
-				PerformancePage::ApplyStartupDefaults();
-				Require(streaming.settings == enabledSettings && streaming.settings["preset"] == Name(machine.textures),
-					"manual opt-in must retain assigned tuning and survive subsequent startup checks");
-			}
+	for (const auto& machine : machines) {
+		for (const unsigned ram : { 16u, 32u, 64u, 128u }) {
+			PerformancePage::Load(json::object());
+			PerformanceTuningRenderer::configurations.clear();
+			Inventory inventory{ true, machine.gpu, machine.cpu, ram * GiB, ram * GiB - GiB / 4 };
+			const auto hardware = Classify(inventory);
+			Require(hardware.rendering == machine.rendering && hardware.textureMemory == machine.textures,
+				"real hardware classification must keep rendering and VRAM recommendations independent");
+			testHardware = std::make_shared<const Assessment>(hardware);
+			streaming.settings = { { "enabled", StreamingTextures::DefaultEnabled }, { "preset", "Custom" } };
+			PerformancePage::QueueAutomaticDefaults(true);
+			PerformancePage::ApplyStartupDefaults();
+			Require(PerformancePage::Status()["selected"] == "Automatic" && !streaming.IsPerformanceToggleEnabled() &&
+						streaming.settings["preset"] == Name(machine.textures) && sky.settings["preset"] == Name(machine.rendering) &&
+						upscaling.settings["qualityMode"] == (machine.rendering == Tier::Performance ? 4 : machine.rendering == Tier::Balanced ? 3 :
+																																				 2),
+				"Automatic must apply hardware tiers and upscaling with streaming left off");
+			const auto preset = StreamingTextures::MakePreset(streaming.settings["preset"].get<std::string>(), hardware, {});
+			Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
+																				   1024u) &&
+						preset.modes.continuous == (machine.textures != Tier::Quality) && preset.modes.onPressure == (machine.textures == Tier::Quality),
+				"disabled streaming retains the correct RAM cache size and VRAM-based trigger policy");
+			Require(PerformanceTuningRenderer::SetFeatureEnabled(&streaming, true), "manually enabling the assigned streaming preset must succeed");
+			const auto enabledSettings = streaming.settings;
+			PerformancePage::ApplyStartupDefaults();
+			Require(streaming.settings == enabledSettings && streaming.settings["preset"] == Name(machine.textures),
+				"manual opt-in must retain assigned tuning and survive subsequent startup checks");
 		}
-		for (const auto name : TierNames) {
-			Require(PerformancePage::Apply(name)["accepted"] && !streaming.IsPerformanceToggleEnabled() && streaming.settings["preset"].get<std::string>() == name,
-				"explicit global presets must prepare their own streaming tier while switching it off");
-		}
-		for (const auto version : { 1, 2 }) {
-			for (const bool enabled : { false, true }) {
-				auto profile = json{ { "version", version }, { "base", "Balanced" },
-					{ "choices", { { "features", { { "TextureStreaming", enabled } } }, { "presets", { { "TextureStreaming", "Quality" } } } } } };
-				if (version == 2)
-					profile["settings"] = json::object();
-				PerformancePage::Load({ { "Performance Profiles", profile } });
-				Require(PerformancePage::Apply("MyPerformance")["accepted"] && streaming.IsPerformanceToggleEnabled() == enabled && streaming.settings["preset"] == "Quality",
-					"personal profiles must override the new defaults with their saved streaming switch and preset");
-			}
-		}
-		for (bool savedEnabled : { false, true })
-			TestStreamingConflictInProfiles(sky, streaming, savedEnabled);
-		TestUnavailableProfileFeatures();
-		Feature::features = { &sky, &streaming, &upscaling };
 	}
+	for (const auto name : TierNames) {
+		Require(PerformancePage::Apply(name)["accepted"] && !streaming.IsPerformanceToggleEnabled() && streaming.settings["preset"].get<std::string>() == name,
+			"explicit global presets must prepare their own streaming tier while switching it off");
+	}
+	for (const auto version : { 1, 2 }) {
+		for (const bool enabled : { false, true }) {
+			auto profile = json{ { "version", version }, { "base", "Balanced" },
+				{ "choices", { { "features", { { "TextureStreaming", enabled } } }, { "presets", { { "TextureStreaming", "Quality" } } } } } };
+			if (version == 2)
+				profile["settings"] = json::object();
+			PerformancePage::Load({ { "Performance Profiles", profile } });
+			Require(PerformancePage::Apply("MyPerformance")["accepted"] && streaming.IsPerformanceToggleEnabled() == enabled && streaming.settings["preset"] == "Quality",
+				"personal profiles must override the new defaults with their saved streaming switch and preset");
+		}
+	}
+	for (bool savedEnabled : { false, true })
+		TestStreamingConflictInProfiles(sky, streaming, savedEnabled);
+	TestUnavailableProfileFeatures();
+	Feature::features = { &sky, &streaming, &upscaling };
 	PerformancePage::Load(json::object());
 	PerformanceTuningRenderer::configurations.clear();
 	Feature::features.clear();
-	REL::Module::vr = false;
 }
 
 void TestSsgiPresets()
 {
 	using namespace SsgiPresetTest;
-	for (bool vr : { false, true }) {
-		SsgiPresetTest::REL::Module::vr = vr;
-		ScreenSpaceGI feature;
-		feature.settings.Enabled = false;
-		Require(feature.GetPerformancePresetNames() == std::vector<std::string>{ "AO only", "AO + GI", "Reference" },
-			"profile capture exposes all native SSGI presets on each runtime");
-		for (const auto& name : feature.GetPerformancePresetNames()) {
-			feature.recompileFlag = false;
-			Require(feature.ApplyPerformancePreset(name) && feature.GetPerformancePresetName() == name &&
-						!feature.settings.Enabled && feature.recompileFlag,
-				"native profile presets preserve disabled state and match runtime-specific defaults");
-			feature.settings.Enabled = true;
-			Require(feature.ApplyPerformancePreset(name) && feature.settings.Enabled,
-				"native profile presets preserve enabled state");
-			feature.settings.Enabled = false;
-		}
-		feature.settings.ResourceProfile = feature.kResourceProfileFullGI;
-		feature.ApplyPerformancePreset("AO only");
-		Require(feature.settings.ResourceProfile == feature.kResourceProfileFullGI && feature.GetPerformancePresetName() == "AO only",
-			"AO effect presets retain full resources and remain selected");
-		feature.settings.EnableFoveated = true;
-		feature.settings.EnableGI = true;
-		Require(feature.GetPerformancePresetName() == "AO only" &&
-				!ScreenSpaceGIFoveation::Resolve(feature.settings, vr, true).IsActive(),
-			"AO sampling preset labels cannot admit masked AO when Visuals requests GI");
-		feature.settings.EnableGI = false;
-		Require(ScreenSpaceGIFoveation::Resolve(feature.settings, vr, true).IsActive() == vr && feature.settings.EnableFoveated,
-			"restoring compatible AO reactivates the saved FOV request only in VR");
-		feature.settings.ResourceProfile = feature.kResourceProfileAOOnly;
-		Require(feature.ResolveAutomaticPerformancePreset("AO + GI") == "AO only",
-			"Automatic respects an explicit AO-only resource choice");
-		feature.ApplyPerformancePreset(feature.ResolveAutomaticPerformancePreset("AO + GI"));
-		Require(!feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileAOOnly,
-			"Automatic cannot re-enable GI resources");
-		feature.ApplyPerformancePreset("AO + GI");
-		Require(feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileFullGI,
-			"explicit GI presets request full resources");
+	ScreenSpaceGI feature;
+	feature.settings.Enabled = false;
+	Require(feature.GetPerformancePresetNames() == std::vector<std::string>{ "AO only", "AO + GI", "Reference" },
+		"profile capture exposes all native SSGI presets in VR");
+	for (const auto& name : feature.GetPerformancePresetNames()) {
 		feature.recompileFlag = false;
-		const auto before = feature.GetPerformancePresetName();
-		Require(!feature.ApplyPerformancePreset("Unknown") && feature.GetPerformancePresetName() == before && !feature.recompileFlag,
-			"an unknown preset preserves settings and shader state");
+		Require(feature.ApplyPerformancePreset(name) && feature.GetPerformancePresetName() == name &&
+					!feature.settings.Enabled && feature.recompileFlag,
+			"native profile presets preserve disabled state and match VR defaults");
+		feature.settings.Enabled = true;
+		Require(feature.ApplyPerformancePreset(name) && feature.settings.Enabled,
+			"native profile presets preserve enabled state");
+		feature.settings.Enabled = false;
+	}
+	feature.settings.ResourceProfile = feature.kResourceProfileFullGI;
+	feature.ApplyPerformancePreset("AO only");
+	Require(feature.settings.ResourceProfile == feature.kResourceProfileFullGI && feature.GetPerformancePresetName() == "AO only",
+		"AO effect presets retain full resources and remain selected");
+	feature.settings.EnableFoveated = true;
+	feature.settings.EnableGI = true;
+	Require(feature.GetPerformancePresetName() == "AO only" &&
+				!ScreenSpaceGIFoveation::Resolve(feature.settings, true).IsActive(),
+		"AO sampling preset labels cannot admit masked AO when Visuals requests GI");
+	feature.settings.EnableGI = false;
+	Require(ScreenSpaceGIFoveation::Resolve(feature.settings, true).IsActive() && feature.settings.EnableFoveated,
+		"restoring compatible AO reactivates the saved FOV request only in VR");
+	feature.settings.ResourceProfile = feature.kResourceProfileAOOnly;
+	Require(feature.ResolveAutomaticPerformancePreset("AO + GI") == "AO only",
+		"Automatic respects an explicit AO-only resource choice");
+	feature.ApplyPerformancePreset(feature.ResolveAutomaticPerformancePreset("AO + GI"));
+	Require(!feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileAOOnly,
+		"Automatic cannot re-enable GI resources");
+	feature.ApplyPerformancePreset("AO + GI");
+	Require(feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileFullGI,
+		"explicit GI presets request full resources");
+	feature.recompileFlag = false;
+	const auto before = feature.GetPerformancePresetName();
+	Require(!feature.ApplyPerformancePreset("Unknown") && feature.GetPerformancePresetName() == before && !feature.recompileFlag,
+		"an unknown preset preserves settings and shader state");
 
-		for (int preset = 0; preset < 3; ++preset) {
-			ScreenSpaceGI::Settings settings;
-			settings.Enabled = false;
-			settings.EnableAdaptiveSampling = false;
-			settings.ExperimentalOCUEffectFoveation = true;
-			settings.EnableExperimentalSpecularGI = true;
-			settings.EnableTemporalDenoiser = true;
-			settings.VRCullDistance = 17;
-			settings.AOPower = .5f;
-			const auto apply = preset == 0 ? ApplyAOOnlyPreset : preset == 1 ? ApplyAOGIPreset :
-			                                                                   ApplyReferencePreset;
-			const auto matches = preset == 0 ? IsAOOnlyPreset : preset == 1 ? IsAOGIPreset :
-			                                                                  IsReferencePreset;
-			apply(settings);
-			Require(!settings.Enabled && matches(settings, vr), "SSGI preset must match after application and preserve Enabled");
-			settings.EnableGI = !settings.EnableGI;
-			settings.EnableExperimentalSpecularGI = !settings.EnableExperimentalSpecularGI;
-			settings.AOPower = .5f;
-			settings.ResourceProfile = settings.ResourceProfile == ScreenSpaceGI::kResourceProfileFullGI ? ScreenSpaceGI::kResourceProfileAOOnly : ScreenSpaceGI::kResourceProfileFullGI;
-			Require(matches(settings, vr), "appearance and resource dependencies must not invalidate sampling quality");
-			settings.CenterFullResMaskScale = .7f;
-			Require(matches(settings, vr), "Derived shared FOV cache must not invalidate a preset");
-			settings.ExperimentalOCUEffectFoveation = true;
-			Require(!matches(settings, vr), "Experimental OCU sampling must invalidate the preset");
-			apply(settings);
-			settings.EnableAdaptiveSampling = false;
-			Require(!matches(settings, vr), "Changed adaptive sampling must invalidate the preset");
-			apply(settings);
-			settings.EnableTemporalDenoiser = true;
-			Require(!matches(settings, vr), "Changed denoising must invalidate the preset");
-		}
+	for (int preset = 0; preset < 3; ++preset) {
+		ScreenSpaceGI::Settings settings;
+		settings.Enabled = false;
+		settings.EnableAdaptiveSampling = false;
+		settings.ExperimentalOCUEffectFoveation = true;
+		settings.EnableExperimentalSpecularGI = true;
+		settings.EnableTemporalDenoiser = true;
+		settings.VRCullDistance = 17;
+		settings.AOPower = .5f;
+		const auto apply = preset == 0 ? ApplyAOOnlyPreset : preset == 1 ? ApplyAOGIPreset :
+		                                                                   ApplyReferencePreset;
+		const auto matches = preset == 0 ? IsAOOnlyPreset : preset == 1 ? IsAOGIPreset :
+		                                                                  IsReferencePreset;
+		apply(settings);
+		Require(!settings.Enabled && matches(settings), "SSGI preset must match after application and preserve Enabled");
+		settings.EnableGI = !settings.EnableGI;
+		settings.EnableExperimentalSpecularGI = !settings.EnableExperimentalSpecularGI;
+		settings.AOPower = .5f;
+		settings.ResourceProfile = settings.ResourceProfile == ScreenSpaceGI::kResourceProfileFullGI ? ScreenSpaceGI::kResourceProfileAOOnly : ScreenSpaceGI::kResourceProfileFullGI;
+		Require(matches(settings), "appearance and resource dependencies must not invalidate sampling quality");
+		settings.CenterFullResMaskScale = .7f;
+		Require(matches(settings), "Derived shared FOV cache must not invalidate a preset");
+		settings.ExperimentalOCUEffectFoveation = true;
+		Require(!matches(settings), "Experimental OCU sampling must invalidate the preset");
+		apply(settings);
+		settings.EnableAdaptiveSampling = false;
+		Require(!matches(settings), "Changed adaptive sampling must invalidate the preset");
+		apply(settings);
+		settings.EnableTemporalDenoiser = true;
+		Require(!matches(settings), "Changed denoising must invalidate the preset");
 	}
 }
 
@@ -686,43 +674,40 @@ void TestAutomaticPresets()
 	Util::Hardware::Assessment hardware;
 	hardware.rendering = Tier::Quality;
 	hardware.textureMemory = Tier::Performance;
-	Require(PerformancePresets::Resolve("Skylighting", "Automatic", hardware, false) == "Quality" &&
-				PerformancePresets::Resolve("TextureStreaming", "Automatic", hardware, false) == "Performance",
+	Require(PerformancePresets::Resolve("Skylighting", "Automatic", hardware) == "Quality" &&
+				PerformancePresets::Resolve("TextureStreaming", "Automatic", hardware) == "Performance",
 		"render and memory tiers must remain independent");
-	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware, false) == "AO + GI", "Automatic must not choose the diagnostic reference preset");
+	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware) == "AO only", "Automatic uses the VR resource profile");
 	for (const auto tier : { Tier::Performance, Tier::Balanced, Tier::Quality }) {
-		const auto profile = PerformanceProfiles::BuiltIn("Automatic", false, tier);
+		const auto profile = PerformanceProfiles::BuiltIn("Automatic", tier);
 		Require(PerformanceProfiles::ValidateChoices(profile) && profile["features"]["TextureStreaming"] == false &&
 					profile["presets"]["TextureStreaming"] == "Automatic",
 			"Automatic leaves streaming off while retaining centralized feature tier resolution");
-		for (const bool vr : { false, true }) {
-			auto assessed = hardware;
-			assessed.rendering = tier;
-			const auto native = PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", assessed, vr);
-			const auto manual = PerformanceProfiles::BuiltIn(Util::Hardware::Name(tier), vr, tier);
-			Require(manual["features"]["TextureStreaming"] == false && manual["presets"]["TextureStreaming"] == Util::Hardware::Name(tier),
-				"manual global presets leave streaming off and retain their class-specific tuning");
-			Require(manual["presets"]["ScreenSpaceGI"].get<std::string>() == native, "manual tiers and Automatic share the runtime-specific SSGI policy");
-			SsgiPresetTest::REL::Module::vr = vr;
-			SsgiPresetTest::ScreenSpaceGI gi;
-			Require(gi.ApplyPerformancePreset(native), "resolved SSGI preset must be supported by the native feature");
-			Require(gi.settings.ResolutionMode == 0 && gi.settings.EnableGI == (!vr && tier != Tier::Performance) &&
-						gi.settings.ResourceProfile == (vr ? gi.kResourceProfileAOOnly : gi.kResourceProfileFullGI),
-				"VR tiers select full-resolution AO; effect presets retain platform resource defaults");
-		}
+		auto assessed = hardware;
+		assessed.rendering = tier;
+		const auto native = PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", assessed);
+		const auto manual = PerformanceProfiles::BuiltIn(Util::Hardware::Name(tier), tier);
+		Require(manual["features"]["TextureStreaming"] == false && manual["presets"]["TextureStreaming"] == Util::Hardware::Name(tier),
+			"manual global presets leave streaming off and retain their class-specific tuning");
+		Require(manual["presets"]["ScreenSpaceGI"].get<std::string>() == native, "manual tiers and Automatic share the VR SSGI policy");
+		SsgiPresetTest::ScreenSpaceGI gi;
+		Require(gi.ApplyPerformancePreset(native), "resolved SSGI preset must be supported by the native feature");
+		Require(gi.settings.ResolutionMode == 0 && !gi.settings.EnableGI &&
+					gi.settings.ResourceProfile == gi.kResourceProfileAOOnly,
+			"VR tiers select full-resolution AO; effect presets retain platform resource defaults");
 	}
 	PerformanceProfiles::UserProfile vrUser;
 	vrUser.base = "Quality";
-	Require(vrUser.Resolve(true)["presets"]["ScreenSpaceGI"] == "AO only", "a personal VR profile inherits the safe Quality base");
+	Require(vrUser.Resolve()["presets"]["ScreenSpaceGI"] == "AO only", "a personal VR profile inherits the safe Quality base");
 	vrUser.choices["presets"]["ScreenSpaceGI"] = "AO + GI";
-	Require(vrUser.Resolve(true)["presets"]["ScreenSpaceGI"] == "AO + GI", "explicit feature choices remain independent of the base");
+	Require(vrUser.Resolve()["presets"]["ScreenSpaceGI"] == "AO + GI", "explicit feature choices remain independent of the base");
 	StreamingTextures::Options options;
 	options.maximumSize = 1024;
 	options.excludedPaths = StreamingTextures::PathExclusions({ "textures\\test.dds" });
 	auto qualityWith16GiB = hardware;
 	qualityWith16GiB.textureMemory = Tier::Balanced;
 	const auto balancedStreaming = StreamingTextures::MakePreset(
-		PerformancePresets::Resolve("TextureStreaming", "Automatic", qualityWith16GiB, false), qualityWith16GiB, options);
+		PerformancePresets::Resolve("TextureStreaming", "Automatic", qualityWith16GiB), qualityWith16GiB, options);
 	Require(balancedStreaming.modes.continuous && !balancedStreaming.modes.onPressure && balancedStreaming.options.minimumSize == 512,
 		"a Quality rendering GPU with Balanced VRAM keeps continuous streaming and Balanced texture sizes");
 	for (auto ram : { 0u, 16u, 32u, 64u }) {
@@ -921,7 +906,6 @@ void TestAutomaticPresets()
 		"saved settings hydration cancels pending defaults before later graphics readiness");
 	FeaturePresets::Load(json::object());
 	Feature::features.clear();
-	REL::Module::vr = true;
 	upscaling.rejectTransition = false;
 	Feature gi("ScreenSpaceGI");
 	Feature::features = { &gi };
@@ -938,7 +922,6 @@ void TestAutomaticPresets()
 	Require(gi.settings["preset"] == "AO only", "fresh Automatic startup defaults retain the VR AO-only resource contract");
 	FeaturePresets::Load(json::object());
 	Feature::features.clear();
-	REL::Module::vr = false;
 }
 
 int main()
@@ -951,25 +934,23 @@ int main()
 			std::tuple{ "Quality", 2u, true, true }
 		};
 		for (const auto& [name, quality, effects, gi] : tiers) {
-			for (const bool isVR : { false, true }) {
-				const auto choices = BuiltIn(name, isVR);
-				Require(ValidateChoices(choices), "built-in profile contains only allowed choices");
-				Require(choices.at("upscaling") == json{ { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 },
-													   { "qualityMode", quality }, { "dlssPreset", 1 }, { "fsr4RuntimeEnable", true } },
-					"performance tiers retain vendor fallback and explicit quality choices");
-				Require(choices.at("features") == json{ { "GrassCollision", effects }, { "ScreenSpaceGI", gi },
-													  { "ScreenSpaceShadows", true }, { "Skylighting", effects }, { "TerrainBlending", true },
-													  { "Wetterness", effects }, { "TextureStreaming", false } },
-					"performance tiers retain feature switches");
-				Require(choices.at("presets") == json{ { "Skylighting", name }, { "Wetterness", name },
-													 { "TextureStreaming", name }, { "ScreenSpaceGI", isVR || quality == 4 ? "AO only" : "AO + GI" } },
-					"quality choices preserve the VR AO-only resource contract");
-			}
+			const auto choices = BuiltIn(name);
+			Require(ValidateChoices(choices), "built-in profile contains only allowed choices");
+			Require(choices.at("upscaling") == json{ { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 },
+												   { "qualityMode", quality }, { "dlssPreset", 1 }, { "fsr4RuntimeEnable", true } },
+				"performance tiers retain vendor fallback and explicit quality choices");
+			Require(choices.at("features") == json{ { "GrassCollision", effects }, { "ScreenSpaceGI", gi },
+												  { "ScreenSpaceShadows", true }, { "Skylighting", effects }, { "TerrainBlending", true },
+												  { "Wetterness", effects }, { "TextureStreaming", false } },
+				"performance tiers retain feature switches");
+			Require(choices.at("presets") == json{ { "Skylighting", name }, { "Wetterness", name },
+												 { "TextureStreaming", name }, { "ScreenSpaceGI", "AO only" } },
+				"quality choices preserve the VR AO-only resource contract");
 		}
 		UserProfile user;
 		user.choices = { { "features", { { "ScreenSpaceGI", false } } }, { "presets", { { "Skylighting", "Hoshipa" } } } };
 		user.settings = { { "Skylighting", { { "enabled", false }, { "value", 0 }, { "extension", nullptr } } } };
-		const auto resolved = user.Resolve(false);
+		const auto resolved = user.Resolve();
 		Require(resolved["features"]["ScreenSpaceGI"] == false, "false selections survive base composition");
 		Require(resolved["presets"]["Skylighting"] == "Hoshipa", "named feature preset replaces the base selection");
 		Require(resolved["presets"]["Wetterness"] == "Balanced", "unmodified selections inherit the base");
@@ -1017,11 +998,7 @@ int main()
 		TestProfileApplication();
 		TestTransactionTimingFeedback();
 		TestAutomaticPresets();
-		for (const bool vr : { false, true }) {
-			REL::Module::vr = vr;
-			TestSavedSettingsSurviveAutomaticDetection();
-		}
-		REL::Module::vr = false;
+		TestSavedSettingsSurviveAutomaticDetection();
 		TestDetectedHardwareWithStreamingOff();
 		TestSsgiPresets();
 		TestSsgiVisualsAndNativePresets();

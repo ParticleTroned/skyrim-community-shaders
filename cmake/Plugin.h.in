@@ -2,6 +2,11 @@
 
 #include <string_view>
 #include <BuildProvenance.generated.h>
+#include <REL/Common.h>
+
+#ifndef EXCLUSIVE_SKYRIM_VR
+#  error "CSX requires the Skyrim VR-only CommonLib target."
+#endif
 
 namespace Plugin
 {

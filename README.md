@@ -8,7 +8,7 @@ NOTE: This repository does not contain any effects 11-related code from upstream
 
 SKSE core plugin for community-driven advanced graphics modifications.
 
-Community Shaders Expanded (CSX) restores (and extends) Particle Lights functionality removed after Community Shaders 1.3.6. It also enables Screen Space Shadows (SSS) in VR again while remaining compatible with SE and AE. While SSS is not perfect in VR, especially when using upscaling, the visual benefits outweigh the potential bugs for me. Using SSS version 1.2.1 is recommended.
+Community Shaders Expanded (CSX) targets Skyrim VR 1.4.15. It restores (and extends) Particle Lights functionality removed after Community Shaders 1.3.6. It also enables Screen Space Shadows (SSS) in VR again. While SSS is not perfect in VR, especially when using upscaling, the visual benefits outweigh the potential bugs for me. Using SSS version 1.2.1 is recommended.
 
 This fork inherits the original GPL-3.0-or-later license with the Modding Exception and Linking Exception (see below).
 
@@ -22,8 +22,8 @@ the median of up to 60 preceding valid eligible observations by more than
 the chosen amount. Detection needs at least 10 observations per baseline;
 sustained changes gradually become the new baseline. **Advanced jump
 thresholds** replaces the two shared controls with independent per-source
-limits: OpenVR CPU/GPU and engine-update CPU in VR, Present-based CPU/GPU
-in SE/AE, and CSX CPU/GPU passes on all runtimes. All default to 3 ms.
+limits for OpenVR CPU/GPU, engine-update CPU and CSX CPU/GPU passes.
+All default to 3 ms.
 
 Optionally enable **absolute CPU/GPU caps** to record timings above separate
 fixed limits, including during baseline warm-up. Caps default to 11.6 ms
@@ -44,11 +44,7 @@ with start/end timestamps and frame IDs; their arrival frame is not an exact
 mapping. Frame-context snapshots classify update intervals, and intervals with
 unknown eligibility do not trigger. Completed updates awaiting context when
 recording stops are saved separately as unclassified intervals. Update loss,
-unknown eligibility and unclassified counts are reported. In SE/AE, Present CPU
-covers the measured thread between accepted Present boundaries, excluding the
-Present call itself; Present GPU covers the D3D11 timestamp interval. Failed,
-unsupported or missing measurements remain unavailable rather than becoming
-zero. The DX12 frame-generation Present path is unsupported.
+unknown eligibility and unclassified counts are reported.
 
 Stop A/B testing before recording. Enable **Record stutters**, adjust the
 thresholds, then close the menu to start. Reopening the menu pauses detection.
@@ -137,7 +133,7 @@ Download the single `CSX_AIO-*.7z` asset from the
 [CSX releases page](https://github.com/ParticleTroned/skyrim-community-shaders/releases).
 All shipped features are bundled, including Adaptive Balance, Performance
 Tuning, Wetterness, Unified Water, Hair Specular and the terrain features.
-The FOMOD offers VR, SE/AE, or no prebuilt shader cache. Water Horizon is
+The FOMOD lets you install the VR cache or compile locally. Water Horizon is
 built into CSX and requires no companion plugin. Optional integrations
 still require their companion plugins. GitHub's source archives are for
 development, not installation.
@@ -147,8 +143,8 @@ lets the SDK select a compatible provider, including automatic driver upgrades.
 On supported AMD GPUs it can use FSR 4.1.2; on NVIDIA GPUs it normally uses
 FSR 3.1.6. **FSR 3.1.6** explicitly keeps that version selected. Upscaling
 and Performance Tuning show the active version, including host fallback and driver
-providers. Quality and Render Scale control resolution; frame generation is
-separate. Existing FSR4 preferences select Automatic, while saved FSR3
+providers. Quality and Render Scale control resolution.
+Existing FSR4 preferences select Automatic, while saved FSR3
 choices remain unchanged. The saved `fsr4RuntimeEnable` key retains its
 meaning: `true` selects Automatic and `false` selects FSR 3.1.6. Stabilizer
 profiles inherit this selection from Upscaling.
@@ -214,9 +210,8 @@ together; extract archives before importing.
 **Export mod folder** creates `<name>/SKSE/Plugins/CommunityShaders/`
 containing `SettingsModlist.json` and, when visuals are included,
 `Presets/<name>/`. The default export location is
-`Documents/My Games/Skyrim VR/SKSE/CSX/Visuals` in VR, or the corresponding
-runtime's SKSE log directory for SE/AE. The folder picker changes this
-location; **Open folder** opens that destination in File Explorer. Open
+`Documents/My Games/Skyrim VR/SKSE/CSX/Visuals`. The folder picker changes this
+location. **Open folder** opens the destination in File Explorer. Open
 `<name>` and zip its `SKSE` folder so `SKSE` is at the archive root, then
 install and enable it as a mod. Exports capture the current selected settings;
 they do not create a full `SettingsUser.json` or a ZIP.
@@ -296,8 +291,6 @@ Install them manually only if you want them in everywhere.
 
 ## User Requirements
 
--   [Address Library for SKSE](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
-    -   Needed for SSE/AE
 -   [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101)
     -   Version 0.269.0 or later is required for VR, including forced-weather sky model cleanup.
 
@@ -317,7 +310,7 @@ cd skyrim-community-shaders
 To build the project, just open `./skyrim-community-shaders` with Visual Studio's "Open Folder" feature. (Ensure you have `CMake Tools for Windows` selected when installing VS)
 
 Follow the prompts to `Configure` and `Build` the project.
-It should generate the AIO package in the `./build/ALL/aio` folder by default.
+It should generate the AIO package in the `./build/VR/aio` folder by default.
 
 #### Zip package & Optional targets
 
@@ -331,23 +324,23 @@ Open the "Developer PowerShell for VS 2026" or the "x64 Native Tools Command Pro
 Then from the repository root run:
 
 ```pwsh
-# Generate the build files (uses the ALL preset)
-cmake --preset ALL
+# Generate the build files (uses the VR preset)
+cmake --preset VR
 
 # Build using the preset
-cmake --build --preset ALL
+cmake --build --preset VR
 
-# Refresh the isolated AIO staging package in ./build/ALL/aio
-cmake --install ./build/ALL --config Release
+# Refresh the isolated AIO staging package in ./build/VR/aio
+cmake --install ./build/VR --config Release
 
 # Copy the staged package into the mod folder without deleting that folder
-cmake -E copy_directory ./build/ALL/aio $MOD_FOLDER
+cmake -E copy_directory ./build/VR/aio $MOD_FOLDER
 ```
 
 # Notes
 
 -   If you prefer to run the VC environment manually, launch Developer PowerShell or the x64 Native Tools prompt instead of calling vcvarsall.bat directly from PowerShell.
--   `BuildRelease.bat ALL` performs the configure and package build. Use an auto-deployment preset when the output should be copied directly to a mod folder.
+-   `BuildRelease.bat VR` performs the configure and package build. Use an auto-deployment preset when the output should be copied directly to a mod folder.
 
 #### Build a zip package
 
@@ -360,16 +353,16 @@ packages are internal build outputs; public CSX releases use the
 ```pwsh
 # Create a AIO package in ./dist/
 # Automated AIO zip (requires AIO_ZIP_TO_DIST=ON)
-cmake --build ./build/ALL --config Release --target AIO_ZIP_PACKAGE
+cmake --build ./build/VR --config Release --target AIO_ZIP_PACKAGE
 
 # Manual AIO package (install + tar)
-cmake --build ./build/ALL --config Release --target Package-AIO-Manual
+cmake --build ./build/VR --config Release --target Package-AIO-Manual
 
 # Create a CSX core package in ./dist/
-cmake --build ./build/ALL --config Release --target Package-Core
+cmake --build ./build/VR --config Release --target Package-Core
 
 # Create a feature package in ./dist/ (example: GrassLighting)
-cmake --build ./build/ALL --config Release --target Package-GrassLighting
+cmake --build ./build/VR --config Release --target Package-GrassLighting
 ```
 
 For more details about packaging targets, options, and the difference between automated and manual packaging, see the "Manual packaging targets (detailed)" section in `.claude/CLAUDE.md`.
@@ -386,13 +379,11 @@ If you want an example CMakeUserPreset to start off with you can copy the `CMake
 
 #### NVIDIA binding workaround
 
-VR-capable builds always include the NVIDIA binding workaround, independently
+CSX builds always include the NVIDIA binding workaround, independently
 of `DEVBENCH_BRIDGE`. In Skyrim VR it activates only for the exact verified
 616.92, 621.01, 621.14 and 621.24 driver binaries and retains its allocation
 safety checks. None, TAA, FSR and DLSS all receive the same protection; DLSS
-support is not required. Flat-only builds omit the workaround, and universal
-builds do not activate it in SE or AE. `CSX_NVIDIA_BINDING_WORKAROUND` is a
-derived build value, not an opt-in setting.
+support is not required.
 
 #### TRACY_SUPPORT
 
@@ -400,18 +391,18 @@ derived build value, not an opt-in setting.
 -   Enables Tracy instrumentation in the DLL. Reconfigure after changing it.
 -   With this option off, the DLL uses only Tracy's disabled macros and does not link the Tracy client. DevBench capture controls are independently gated by `DEVBENCH_BRIDGE`.
 -   The client is pinned to Tracy `0.14.2-a8db9bd8`, protocol **83**. Capture and viewer tools must use the same protocol.
--   The `ALL-TRACY` configure preset also selects the `tracy-tools` manifest feature, building the CLI tools and viewer from the same pinned source. Custom presets can select `VCPKG_MANIFEST_FEATURES=tracy-tools` alongside `TRACY_SUPPORT=ON`.
+-   The `VR-TRACY` configure preset also selects the `tracy-tools` manifest feature, building the CLI tools and viewer from the same pinned source. Custom presets can select `VCPKG_MANIFEST_FEATURES=tracy-tools` alongside `TRACY_SUPPORT=ON`.
 
 To build the matched profiling configuration:
 
 ```powershell
-pwsh ./tools/cmake.ps1 --preset ALL-TRACY
-pwsh ./tools/cmake.ps1 --build build/ALL-TRACY --config Release --target CommunityShaders
+pwsh ./tools/cmake.ps1 --preset VR-TRACY
+pwsh ./tools/cmake.ps1 --build build/VR-TRACY --config Release --target CommunityShaders
 ```
 
 With the default install layout, use `tracy-capture.exe`, `tracy-csvexport.exe`
 and `tracy-profiler.exe` under
-`build/ALL-TRACY/vcpkg_installed/x64-windows-static-md/tools/tracy`.
+`build/VR-TRACY/vcpkg_installed/x64-windows-static-md/tools/tracy`.
 The tools build in Release; production presets keep them optional and keep
 Tracy instrumentation disabled. Existing binaries remain at their original
 protocol until rebuilt, so retain their matched tools for older captures.
@@ -428,7 +419,7 @@ independent. Detailed captures can increase CPU overhead and memory use;
 this is a capture-volume control, not a measured gameplay speedup.
 
 When using custom preset you can call BuildRelease.bat with an parameter to specify which preset to configure eg:
-`.\BuildRelease.bat ALL-WITH-AUTO-DEPLOYMENT`
+`.\BuildRelease.bat VR-WITH-AUTO-DEPLOYMENT`
 
 When switching between different presets you might need to remove the build folder
 
@@ -472,9 +463,9 @@ docker run -it --rm --isolation=process -v .:C:/skyrim-community-shaders skyrim-
 
 ```pwsh
 # Change Working Directory
-cd "<Skyrim-SE-installation>"
+cd "<Skyrim-VR-installation>"
 # Launch SKSE with MO2
-ModOrganizer.exe --log run "<Skyrim-SE-installation>/skse64_loader.exe"
+ModOrganizer.exe --log run "<Skyrim-VR-installation>/sksevr_loader.exe"
 ```
 
 ### Capture with RenderDoc
@@ -482,8 +473,8 @@ ModOrganizer.exe --log run "<Skyrim-SE-installation>/skse64_loader.exe"
 In Launch Application Menu, use the following settings:
 
 -   Executable Path: `PATH/TO/ModOrganizer.exe`
--   Working Directory: `<Skyrim-SE-installation>`
--   Command-line Arguments: `--log run "<Skyrim-SE-installation>/skse64_loader.exe"`
+-   Working Directory: `<Skyrim-VR-installation>`
+-   Command-line Arguments: `--log run "<Skyrim-VR-installation>/sksevr_loader.exe"`
 -   [x] **Capture Child Process**
 
 ## License
@@ -494,7 +485,7 @@ In Launch Application Menu, use the following settings:
 Specifically, the “Modded Code” includes:
 
 -   The Elder Scrolls V: Skyrim (and its variants)
--   Third-party components used to enable optional upscaling / frame generation features, which are distributed under their own licenses, for example:
+-   Third-party components used to enable optional upscaling features, which are distributed under their own licenses, for example:
     -   NVIDIA DLSS (proprietary SDK/runtime; e.g., nvngx_dlss.dll) — https://developer.nvidia.com/rtx/dlss/get-started
     -   AMD FidelityFX FSR 3 (MIT-licensed, via GPUOpen) — https://gpuopen.com/fidelityfx-super-resolution-3/
 

@@ -40,7 +40,7 @@ extract("src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp"
     "void Upscaling::DrawNeuralRenderingSettings(" master_control)
 string(PREPEND master_control "${toggle_body}\n}\n")
 extract("src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp"
-    "\t\tNeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);\n\t\tconst bool dlssSelected = a_upscaleMethod == UpscaleMethod::kDLSS;"
+    "\t\tNeuralRendering::NormalizeRenderingCoverage(settings);\n\t\tconst bool dlssSelected = a_upscaleMethod == UpscaleMethod::kDLSS;"
     "\t\t{\n\t\t\tif (page.Is(\"diagnostics\")" selection_controls)
 extract("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"
     "bool Upscaling::IsNeuralRenderingEnabled("

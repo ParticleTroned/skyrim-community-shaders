@@ -2,7 +2,7 @@
 
 setlocal
 
-set preset="ALL"
+set preset="VR"
 if NOT "%1" == "" (
     set preset=%1
 )

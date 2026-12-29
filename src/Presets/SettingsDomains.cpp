@@ -2,6 +2,7 @@
 #include "Features/GrassPlacementSettings.h"
 #include "Features/SeasonalWeatherConfig.h"
 #include "Features/SnowCover/Config.h"
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "LocationSkyLighting.h"
 
 #include <algorithm>
@@ -16,6 +17,9 @@ namespace Presets
 {
 	namespace
 	{
+		// Earlier VR snapshots always serialized this disabled option.
+		constexpr auto kRetiredScreenSpaceKey = "EnableVanillaSSAO";
+
 		// New serialized controls stay local until their ownership has been reviewed.
 		const std::map<std::string_view, std::set<std::string_view>> profileKeys{
 			{ "AdaptiveBrightness", { "enabled", "bloomEnabled", "useAmbientEffectLighting", "godrayFinalBrightness", "volumetricClarity", "godrays", "moonReflectionStrength", "dayStartHour", "nightStartHour", "transitionHours", "globalProfile", "depthOfField", "imageSpaceTint", "profiles", "locationOverrides" } },
@@ -52,7 +56,7 @@ namespace Presets
 			{ "Wetterness", { "EnableWetterness", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadiusWorldUnits", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "StoneDryingMultiplier", "DirtDryingMultiplier", "GrassDryingMultiplier", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "EnableModernWetReflection", "EnableLegacyWetReflection", "RaindropFxRangeWorldUnits", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime", "PostRainPuddleWaterStrength", "RaindropTransitionFalloff", "WetDarkeningStrength", "WetHighlightReduction", "EnableForwardReflectionBias", "EnableVanillaReflectionCompensation", "WetFilmSpecularFloorScale", "RainContactWetnessScale", "ModernWetIndirectSpecularScale", "LegacyWetIndirectSpecularScale", "PuddleDryingHours", "PuddleLayout", "RainReflectionBalance", "PuddleSkyReflectionScale", "PostRainWaterClarity", "ShorePersistentDarkeningStrength", "WetnessDistanceFadeRange", "WetternessFadeRange", "RainGrassGlossiness", "RainGrassSpecularStrength", "RainGrassDarkening", "PuddleMaskMode", "RestrictPuddleSlopes", "PreserveWetnessHighlights", "EnableWeatherDrivenDryingModel" } },
 			{ "SnowCover", { "Enable", "EnableExpensiveFoliage", "AffectHavok", "AffectFloraTint", "SnowHeightOffset", "RooftopSnow", "RooftopHeight", "RooftopExposure", "EnableGlints", "EnableRooftops", "EnableFoliageTint", "EnableBoundsCulling", "FireMeltEnabled", "FireMeltRadiusScale", "FireMeltStrength", "MeltWetnessEnabled", "SurvivalEnabled", "Global", "Regions" } },
 			{ "ImageBasedLighting", { "EnableIBL", "PreserveFogLuminance", "UseStaticIBL", "DALCAmount", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation", "SkyIBLSaturation", "FogAmount", "DALCMode", "DisableInInteriors", "DisableInWorldMap", "DisableInLoadingScreen", "CaptureWeatherBaselineOnSliderChange" } },
-			{ "ScreenSpaceGI", { "Enabled", "EnableGI", "EnableExperimentalSpecularGI", "EnableVanillaSSAO", "AOInteriorsOnly", "ILInteriorsOnly", "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile", "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject", "MinScreenRadius", "AORadius", "GIRadius", "Thickness", "DepthFadeRange", "GISaturation", "GIDistanceCompensation", "AOPower", "GIStrength", "EnableTemporalDenoiser", "EnableBlur", "DepthDisocclusion", "NormalDisocclusion", "MaxAccumFrames", "BlurRadius", "DistanceNormalisation" } },
+			{ "ScreenSpaceGI", { "Enabled", "EnableGI", "EnableExperimentalSpecularGI", "AOInteriorsOnly", "ILInteriorsOnly", "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile", "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject", "MinScreenRadius", "AORadius", "GIRadius", "Thickness", "DepthFadeRange", "GISaturation", "GIDistanceCompensation", "AOPower", "GIStrength", "EnableTemporalDenoiser", "EnableBlur", "DepthDisocclusion", "NormalDisocclusion", "MaxAccumFrames", "BlurRadius", "DistanceNormalisation" } },
 			{ "ScreenSpaceShadows", { "Enable", "SampleCount", "VRBaseSamplesAtReference", "VRCullDistance", "EnableFoveated", "SurfaceThickness", "BilinearThreshold", "ShadowContrast" } },
 			{ "Skylighting", { "MaxZenith", "MinDiffuseVisibility", "MinSpecularVisibility", "ProbeFieldSize", "ProbeGridQuality", "EnableSkylighting", "EnableIncrementalProbeUpdates", "EnableReceiverCulling", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval", "IncludeMarkedRoofOccluders" } },
 			{ "DetailMaps", { "Enabled", "Tiling", "AlbedoStrength", "NormalStrength", "RoughnessStrength", "FadeStart", "FadeEnd" } },
@@ -213,6 +217,26 @@ namespace Presets
 	bool HasProfileSettings(std::string_view feature)
 	{
 		return profileKeys.contains(feature);
+	}
+
+	void MigrateVisualPatch(std::string_view feature, Json& values)
+	{
+		if (feature == "UnifiedWater")
+			UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
+		else if (feature == "ScreenSpaceGI") {
+			if (const auto field = values.find(kRetiredScreenSpaceKey); field != values.end() && *field == false)
+				values.erase(field);
+		}
+	}
+
+	bool SkipInteriorEdit(const Json& entry)
+	{
+		const auto feature = entry.find("feature");
+		if (feature == entry.end())
+			return false;
+		return *feature == "NeuralRendering" ||
+		       (*feature == "ScreenSpaceGI" && entry.contains("setting") && entry.at("setting") == kRetiredScreenSpaceKey &&
+				   entry.contains("value") && entry.at("value") == false);
 	}
 
 	Json CompleteSettingsSchema(std::string_view feature, Json captured)

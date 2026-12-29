@@ -392,7 +392,7 @@ namespace UpscalingDetail
 
 	std::string GetVRMenuPresentationTraceRenderTargetName(int a_targetIndex)
 	{
-		if (globals::game::isVR && a_targetIndex == RE::RENDER_TARGETS::kVR_FRAMEBUFFER)
+		if (a_targetIndex == RE::RENDER_TARGETS::kVR_FRAMEBUFFER)
 			return "kVR_FRAMEBUFFER";
 
 		const auto name = magic_enum::enum_name(static_cast<RE::RENDER_TARGETS::RENDER_TARGET>(a_targetIndex));
@@ -502,7 +502,6 @@ namespace UpscalingDetail
 	{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (!kEnableVRMenuPresentationTraceDiagnostics ||
-			!globals::game::isVR ||
 			!g_vrMenuPresentationTraceDiagnosticsEnabled.load(std::memory_order_relaxed)) {
 			return false;
 		}
@@ -777,7 +776,7 @@ namespace UpscalingDetail
 
 	void ArmVRMenuPresentationTrace(std::string_view a_triggerMenu, uint32_t a_menuMask)
 	{
-		if (!kEnableVRMenuPresentationTraceDiagnostics || !globals::game::isVR || a_menuMask == 0)
+		if (!kEnableVRMenuPresentationTraceDiagnostics || a_menuMask == 0)
 			return;
 		if (!ShouldEmitUpscalingDiagLogs()) {
 			FlushVRMenuPresentationTraceProducerPass("developer-mode-disabled");
@@ -867,7 +866,7 @@ namespace UpscalingDetail
 
 	void StartVRMenuPresentationTraceRaceSexPreRoll(uint32_t a_frame)
 	{
-		if (!kEnableVRMenuPresentationTraceDiagnostics || !globals::game::isVR ||
+		if (!kEnableVRMenuPresentationTraceDiagnostics ||
 			!ShouldEmitUpscalingDiagLogs() ||
 			!g_vrMenuPresentationTraceRaceSexPreRollPending.exchange(false, std::memory_order_acq_rel)) {
 			return;
@@ -4735,7 +4734,7 @@ namespace
 
 bool Upscaling::InstallAcceptedDrawD3DHooks(ID3D11DeviceContext* a_context)
 {
-	if (!globals::game::isVR || !a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+	if (!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
 		return false;
 	std::scoped_lock lock(g_vrMenuPresentationTraceD3DHookInstallMutex);
 	const auto* vtable = *reinterpret_cast<std::uintptr_t**>(a_context);
@@ -4764,7 +4763,7 @@ bool Upscaling::InstallAcceptedDrawD3DHooks(ID3D11DeviceContext* a_context)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 void Upscaling::InstallVRMenuPresentationTraceD3DHooks(ID3D11DeviceContext* a_context)
 {
-	if (!kEnableVRMenuPresentationTraceDiagnostics || !globals::game::isVR ||
+	if (!kEnableVRMenuPresentationTraceDiagnostics ||
 		!a_context || !ShouldEmitUpscalingDiagLogs())
 		return;
 	g_vrMenuPresentationTraceDiagnosticsEnabled.store(true, std::memory_order_relaxed);
@@ -5424,8 +5423,6 @@ struct VRMenuBridgeHigherCallHook
 
 bool TryInstallVRMenuBridgeHigherCallHook()
 {
-	if (!globals::game::isVR)
-		return true;
 
 	static bool attempted = false;
 	static bool installed = false;
@@ -5558,8 +5555,6 @@ struct VRMenuBridgeDirectDrawHook
 
 bool TryInstallVRMenuBridgeDirectDrawHook()
 {
-	if (!globals::game::isVR)
-		return true;
 
 	static bool attempted = false;
 	static bool installed = false;
@@ -5621,7 +5616,7 @@ namespace UpscalingDetail
 		}
 
 		const bool traceDiagnostics = kEnableVRMenuPresentationTraceDiagnostics &&
-		                              a_event && globals::game::isVR &&
+		                              a_event &&
 		                              (ShouldEmitUpscalingDiagLogs() ||
 										  g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire) != 0);
 		const uint32_t traceMenuBit = traceDiagnostics ? GetVRMenuPresentationTraceMenuBit(a_event->menuName.c_str()) : 0;
@@ -5690,8 +5685,7 @@ namespace UpscalingDetail
 
 	void ArmVRMenuTraceFromCurrentMenus()
 	{
-		if (kEnableVRMenuPresentationTraceDiagnostics &&
-			globals::game::isVR && ShouldEmitUpscalingDiagLogs()) {
+		if (kEnableVRMenuPresentationTraceDiagnostics && ShouldEmitUpscalingDiagLogs()) {
 			const uint32_t initialMenuMask = ReadVRMenuPresentationTraceMenuMask();
 			if (initialMenuMask != 0 &&
 				g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire) == 0) {

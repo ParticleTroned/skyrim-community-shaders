@@ -148,7 +148,7 @@ namespace VRAlphaPassListFix
 	{
 		static_assert(offsetof(Group, count) == 0x24 && offsetof(Group, flags) == 0x26);
 		static_assert(offsetof(RE::BSRenderPass, passGroupNext) == 0x30);
-		if (installed || !REL::Module::IsVR())
+		if (installed)
 			return;
 		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 			installationError = "Verified alpha-list entrypoint requires Skyrim VR 1.4.15";

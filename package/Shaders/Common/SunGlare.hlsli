@@ -24,9 +24,7 @@ namespace SunGlare
 		if (!all(isfinite(resolutionScale)) || any(resolutionScale <= 0.0) || any(resolutionScale > 1.0))
 			return 1.0;
 		bool stereo = false;
-#if defined(VR)
 		stereo = StereoEnabled != 0.0;
-#endif
 		uint2 activeSize = uint2(float2(width, height) * resolutionScale);
 		if (activeSize.x < (stereo ? 2u : 1u) || activeSize.y == 0)
 			return 1.0;
@@ -41,11 +39,9 @@ namespace SunGlare
 			} else {
 				float2 depthUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(
 					stereo ? Stereo::ConvertToStereoUV(sampleUV, eyeIndex) : sampleUV, stereo);
-#if defined(VR)
 				if (stereo)
 					depthUV = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 						depthUV, eyeIndex, uint2(width, height), resolutionScale);
-#endif
 				uint2 pixel = min(uint2(depthUV * float2(width, height)), activeSize - 1);
 				float depth = SceneDepth.Load(int3(pixel, 0)).x;
 				visibility += !FrameBuffer::IsNearerDepth(depth, FrameBuffer::FarPlaneDepth());

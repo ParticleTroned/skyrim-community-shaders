@@ -307,7 +307,7 @@ struct ShaderCache
 		Explicit,
 		FeatureChange
 	};
-	void Clear(ClearReason = ClearReason::Explicit);
+	void Clear(ClearReason a_reason = ClearReason::Explicit);
 	bool IsDiskCacheActive() const { return false; }
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration) const;
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration, RE::BSShader::Type a_type) const;

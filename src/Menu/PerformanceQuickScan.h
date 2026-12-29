@@ -55,38 +55,28 @@ namespace PerformanceQuickScan
 		};
 		Channel frame, cpu, gpu;
 		std::uint64_t epoch = 0;
-		bool vr = false, valid = false;
+		bool valid = false;
 		template <class Summary>
 		void Begin(const Summary& summary)
 		{
 			*this = {};
-			vr = summary.vrTiming;
-			epoch = vr ? summary.vrTimingEpoch : summary.flatTimingEpoch;
-			const auto baselineFrameId = vr ? (summary.vrSamples.empty() ? summary.vrLatestFrameIndex : summary.vrSamples.back().frameIndex) : summary.flatPresentId;
+
+			epoch = summary.vrTimingEpoch;
+			const auto baselineFrameId = (summary.vrSamples.empty() ? summary.vrLatestFrameIndex : summary.vrSamples.back().frameIndex);
 			frame.lastId = cpu.lastId = gpu.lastId = baselineFrameId;
 			valid = true;
 		}
 		template <class Summary>
 		void Push(const Summary& summary)
 		{
-			if (!valid || vr != summary.vrTiming || epoch != (vr ? summary.vrTimingEpoch : summary.flatTimingEpoch)) {
+			if (!valid || epoch != summary.vrTimingEpoch) {
 				valid = false;
 				return;
 			}
-			if (vr) {
-				for (const auto& sample : summary.vrSamples) {
-					frame.Push(sample.frameIndex, sample.frameMs, sample.hasFrame);
-					cpu.Push(sample.frameIndex, sample.cpuMs, sample.hasCpu);
-					gpu.Push(sample.frameIndex, sample.gpuMs, sample.hasGpu);
-				}
-			} else {
-				for (const auto& sample : summary.flatSamples) {
-					if (!sample.resolved)
-						break;
-					frame.Push(sample.presentId, sample.frameMs, sample.hasFrame);
-					cpu.Push(sample.presentId, sample.cpuMs, sample.hasCpu);
-					gpu.Push(sample.presentId, sample.gpuMs, sample.hasGpu);
-				}
+			for (const auto& sample : summary.vrSamples) {
+				frame.Push(sample.frameIndex, sample.frameMs, sample.hasFrame);
+				cpu.Push(sample.frameIndex, sample.cpuMs, sample.hasCpu);
+				gpu.Push(sample.frameIndex, sample.gpuMs, sample.hasGpu);
 			}
 		}
 		std::optional<double> Mean(const Channel& channel) const

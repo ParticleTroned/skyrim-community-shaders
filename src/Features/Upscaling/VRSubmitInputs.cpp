@@ -17,14 +17,14 @@
 
 using namespace UpscalingDetail;
 
-bool Upscaling::EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Resource* motionVectors, ID3D11Resource* depthSource,
+bool Upscaling::EncodeSubmitStageVRInputs(UpscaleMethod upscaleMethod, ID3D11Resource* colorSource, ID3D11Resource* motionVectors, ID3D11Resource* depthSource,
 	uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool copyDepthInput, bool allowFoveatedRegionEncode, bool* encodedFoveatedRegions, uint32_t contractGeneration, uint32_t eyeMask)
 {
 	InvalidatePreparedEyeInputs();
 	if (encodedFoveatedRegions)
 		*encodedFoveatedRegions = false;
 	eyeMask &= 0x3u;
-	if (!globals::game::isVR || !colorSource || !motionVectors || !depthSource || !inputWidthPerEye || !inputHeight || !outputWidthPerEye || !outputHeight)
+	if (!colorSource || !motionVectors || !depthSource || !inputWidthPerEye || !inputHeight || !outputWidthPerEye || !outputHeight)
 		return false;
 	if (eyeMask == 0)
 		return false;
@@ -67,11 +67,10 @@ bool Upscaling::EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Res
 	if (!IsVRDepthEncodeSourceValid(REX::W32::AsReal(depth.depthSRV), depthSource, inputStereoLayout.width, inputStereoLayout.height))
 		return false;
 
-	const auto upscaleMethod = GetRuntimeUpscaleMethod();
 	ID3D11ComputeShader* encodeShader = nullptr;
 	static bool loggedEncodeShaderFailure = false;
 	try {
-		encodeShader = GetEncodeTexturesCS();
+		encodeShader = GetEncodeTexturesCS(upscaleMethod);
 	} catch (const std::exception& e) {
 		LogWarnOnce(
 			loggedEncodeShaderFailure,
@@ -107,7 +106,7 @@ bool Upscaling::EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Res
 	}
 
 	try {
-		EnsureVRIntermediateTextures(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight,
+		EnsureVRIntermediateTextures(upscaleMethod, inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight,
 			colorSource, motionVectors, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), contractGeneration, &sourceDescriptions);
 	} catch (const std::exception& e) {
 		logger::warn("[Upscaling] Submit-stage vendor upscaling failed to create intermediates: {}", e.what());

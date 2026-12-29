@@ -154,13 +154,6 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 
 	float snowMask = 0;
-#	if !defined(VR)
-	if (EyePosition.w != 0) {
-		float2 specSnow = snowSpecAlphaTex.Sample(snowSpecAlphaSampler, screenPosition).xy;
-		composedColor.xyz += specSnow.x * specSnow.y;
-		snowMask = specSnow.y;
-	}
-#	endif
 
 #	if defined(APPLY_SAO)
 	if (EyePosition.w != 0 && 1e-5 < snowMask) {
@@ -185,36 +178,6 @@ PS_OUTPUT main(PS_INPUT input)
 	if (depth < 0.999999) {
 		composedColor.xyz = FogNearColor.w * lerp(composedColor.xyz, fogColor, Color::FogAlpha(fogFactor));
 	}
-#	endif
-
-#	if !defined(VR)
-	float sparklesInput = 0;
-	if (EyePosition.w != 0 && snowMask != 0 && 1e-5 < SparklesParameters2.z) {
-		float shadowMask = shadowMaskTex.SampleLevel(shadowMaskSampler, screenPosition, 0).x;
-
-		float4 vsPosition = float4(2 * input.TexCoord.x - 1, 1 - 2 * input.TexCoord.y, nativeDepth, 1);
-
-		float4 csPosition = mul(FrameBuffer::CameraViewProjInverse[0], vsPosition);
-		csPosition.xyz /= csPosition.w;
-		csPosition.xyz += FrameBuffer::CameraPosAdjust[0].xyz;
-
-		float3 noiseSeed = 0.07 * (SparklesParameters2.x * csPosition.xyz);
-		float noiseValue = 0.5 * (SimplexNoise(noiseSeed) + 1);
-		float sparklesSpecular = pow(abs(noiseValue * saturate(rcp(noiseValue))), SparklesParameters1.z);
-
-		float sparklesAttenuation = 1 - smoothstep(0, 1, length(csPosition.xyz - EyePosition.xyz) / SparklesParameters3.y);
-
-		float sparklesShadowing = lerp(shadowMask, 1, SparklesParameters4.x);
-
-		sparklesInput = SparklesParameters1.x * sparklesSpecular * step(SparklesParameters1.w, sparklesSpecular);
-		sparklesInput *= sparklesShadowing;
-		sparklesInput *= sparklesAttenuation;
-	}
-	sparklesInput *= snowMask;
-	float4 sparklesColor = float4(SparklesParameters4.yzw * sparklesInput, sparklesInput);
-
-	composedColor *= 1 - SparklesParameters2.w;
-	composedColor += sparklesColor;
 #	endif
 
 	psout.Color = composedColor;

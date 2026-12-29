@@ -223,7 +223,6 @@ namespace FeatureSettingsSaveTest
 		bool CanSaveSettingsDuringStartup() const { return startupSaveReady; }
 		bool IsStartupMenuInitializationComplete() const { return startupComplete; }
 		bool Save(ConfigMode mode = ConfigMode::USER, Feature* feature = nullptr);
-		bool SaveFirstTimeSetupSettings(const json& values, std::string& error);
 		bool SaveUIPreferences(const json& values, std::string& error);
 		bool SaveSettingsPatch(const json& values, std::string& error);
 		bool IsPersistentMutationBlocked() const { return blocked; }
@@ -251,13 +250,6 @@ namespace FeatureSettingsSaveTest
 			};
 			Prefs* iniPrefSettingCollection = nullptr;
 		}
-	}
-	namespace REL
-	{
-		struct Module
-		{
-			static bool IsVR() { return true; }
-		};
 	}
 	namespace Util
 	{
@@ -351,84 +343,6 @@ namespace FeatureSettingsSaveTest
 		Feature::features.clear();
 	}
 
-	void RunSetup(auto require)
-	{
-		State state;
-		std::string error;
-		const json saved = {
-			{ "Menu", { { "Theme", "saved theme" }, { "FirstTimeSetupCompleted", false } } },
-			{ "Feature", { { "value", 7 } } }, { "Unknown", { false, 0, nullptr } }
-		};
-		const int resets = globals::menu->resets;
-		const json single{ { "FirstTimeSetupCompleted", true }, { "ToggleKey", 35 }, { "CSEditorToggleKey", 0 } };
-		const json chord{ { "FirstTimeSetupCompleted", true }, { "ToggleKey", { 17, 35 } }, { "CSEditorToggleKey", { 17, 16, 35 } } };
-		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
-		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
-		const int checks = SettingsSerialization::checkedWrites;
-		for (const auto& setup : { single, chord }) {
-			Util::FileHelpers::file = saved;
-			require(state.SaveFirstTimeSetupSettings(setup, error) && error.empty(), "setup accepts canonical single-key and chord encodings");
-			auto expected = saved;
-			expected["Menu"].update(setup);
-			require(Util::FileHelpers::file == expected && globals::menu->resets == resets,
-				"setup changes only its three fields without clearing unrelated dirty state");
-			const int writes = SettingsSerialization::writes;
-			require(state.SaveFirstTimeSetupSettings(setup, error) && SettingsSerialization::writes == writes, "unchanged setup avoids another disk write");
-		}
-		require(SettingsSerialization::checkedWrites == checks, "ordinary setup needs no extra source read");
-		auto recoverable = saved;
-		recoverable["Settings Format"] = { { "version", 1u }, { "settingsRevision", PresetCompatibility::kSettingsContractRevision }, { "runtime", "VR" } };
-		recoverable["Disable at Boot"] = nullptr;
-		Util::FileHelpers::file = recoverable;
-		PresetCompatibility::Publish(PresetCompatibility::Evaluate(recoverable, Plugin::VERSION_LABEL));
-		const int backups = SettingsSerialization::backups;
-		auto expected = recoverable;
-		expected["Menu"].update(single);
-		SettingsSerialization::fail = true;
-		require(!state.SaveFirstTimeSetupSettings(single, error) && !error.empty() && Util::FileHelpers::file == recoverable,
-			"failed setup writes retain the recoverable source for retry");
-		SettingsSerialization::fail = false;
-		require(state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == expected &&
-					SettingsSerialization::checkedWrites == checks + 2 && SettingsSerialization::backups == backups,
-			"invalid boot flags must not block setup or widen its menu patch");
-		require(PresetCompatibility::Evaluate(Util::FileHelpers::file, Plugin::VERSION_LABEL).ShouldApply(),
-			"setup completion must remain readable on restart before a full save");
-		state.globalSettings["Disable at Boot"] = { { "Upscaling", true } };
-		require(state.Save() && SettingsSerialization::backups == backups + 1 &&
-					Util::FileHelpers::file.at("Disable at Boot") == state.globalSettings.at("Disable at Boot") &&
-					Util::FileHelpers::file.at("Menu") == expected.at("Menu") && Util::FileHelpers::file.at("Unknown") == saved.at("Unknown") &&
-					!PresetCompatibility::NeedsUserMigration(Util::FileHelpers::file),
-			"explicit save backs up even a current-format file before repairing the boot section");
-		for (const json malformed : { json::array(), json{ { "Menu", nullptr } }, json{ { "Preset Compatibility", false } } }) {
-			Util::FileHelpers::file = malformed;
-			const int writes = SettingsSerialization::writes;
-			require(!state.SaveFirstTimeSetupSettings(single, error) && !error.empty() &&
-						Util::FileHelpers::file == malformed && SettingsSerialization::writes == writes,
-				"setup protects malformed and rejected on-disk settings");
-		}
-		Util::FileHelpers::file = saved;
-		for (const json badKey : { json("End"), json(-1), json(0x100000000ULL), json{ 17, "End" } }) {
-			auto invalid = single;
-			invalid["ToggleKey"] = badKey;
-			require(!state.SaveFirstTimeSetupSettings(invalid, error) && Util::FileHelpers::file == saved, "setup rejects malformed shortcut storage");
-		}
-		auto extra = single;
-		extra["Theme"] = "unsaved theme";
-		require(!state.SaveFirstTimeSetupSettings(extra, error) && Util::FileHelpers::file == saved, "setup cannot persist extra Menu fields");
-		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Error;
-		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "setup retains unreadable settings");
-		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
-		SettingsSerialization::fail = true;
-		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "failed setup write preserves the saved document");
-		SettingsSerialization::fail = false;
-		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json{ { "Preset Compatibility", false } }, Plugin::VERSION_LABEL));
-		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "setup honors a rejected loaded profile");
-		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
-		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::NotFound;
-		require(state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == json{ { "Menu", single } }, "new setup writes only its owned values");
-		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
-	}
-
 	void RunUIPreferences(auto require)
 	{
 		State state;
@@ -440,6 +354,7 @@ namespace FeatureSettingsSaveTest
 		};
 		const json patch{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true } } },
 			{ "Performance Overlay", { { "ShowInOverlay", false } } } };
+		const int checks = SettingsSerialization::checkedWrites;
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
 		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
 		Util::FileHelpers::file = saved;
@@ -450,6 +365,32 @@ namespace FeatureSettingsSaveTest
 		const int writes = SettingsSerialization::writes;
 		require(state.SaveUIPreferences(patch, error) && SettingsSerialization::writes == writes,
 			"identical disk values avoid an atomic replacement");
+		require(SettingsSerialization::checkedWrites == checks, "ordinary UI saves need no extra source read");
+		auto recoverable = saved;
+		recoverable["Settings Format"] = { { "version", 1u }, { "settingsRevision", PresetCompatibility::kSettingsContractRevision }, { "runtime", "VR" } };
+		recoverable["Disable at Boot"] = nullptr;
+		Util::FileHelpers::file = recoverable;
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(recoverable, Plugin::VERSION_LABEL));
+		const int backups = SettingsSerialization::backups;
+		auto repaired = recoverable;
+		repaired.merge_patch(patch);
+		SettingsSerialization::fail = true;
+		require(!state.SaveUIPreferences(patch, error) && !error.empty() && Util::FileHelpers::file == recoverable,
+			"failed preference writes retain the recoverable source for retry");
+		SettingsSerialization::fail = false;
+		require(state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == repaired &&
+					SettingsSerialization::checkedWrites == checks + 2 && SettingsSerialization::backups == backups,
+			"invalid boot flags must not block UI saves or widen the preference patch");
+		require(PresetCompatibility::Evaluate(Util::FileHelpers::file, Plugin::VERSION_LABEL).ShouldApply(),
+			"the patched document must remain readable on restart before a full save");
+		state.globalSettings["Disable at Boot"] = { { "Upscaling", true } };
+		require(state.Save() && SettingsSerialization::backups == backups + 1 &&
+					Util::FileHelpers::file.at("Disable at Boot") == state.globalSettings.at("Disable at Boot") &&
+					Util::FileHelpers::file.at("Menu") == repaired.at("Menu") && Util::FileHelpers::file.at("Unknown") == saved.at("Unknown") &&
+					!PresetCompatibility::NeedsUserMigration(Util::FileHelpers::file),
+			"explicit save backs up even a current-format file before repairing the boot section");
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		Util::FileHelpers::file = expected;
 		for (const json invalid : { json::array(), json::object(), json{ { "Menu", json::object() } },
 				 json{ { "Menu", { { "Theme", false } } } }, json{ { "Menu", { { "SkipConstraintWarning", 1 } } } },
 				 json{ { "Performance Overlay", { { "ShowInOverlay", nullptr } } } } }) {
@@ -663,7 +604,6 @@ namespace FeatureSettingsSaveTest
 		reverseZ.settings["EnableReverseZBuffer"] = true;
 		require(state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file["Reverse Z"]["EnableReverseZBuffer"] == false && reverseZ.notified == 2,
 			"saving VR preserves retained Reverse Z settings when its package is unavailable");
-		RunSetup(require);
 		RunUIPreferences(require);
 		Feature::features.clear();
 	}

@@ -52,7 +52,7 @@ namespace WaterRainRipples
 			logger::info("[WaterRainRipples] Native ripples are controlled by Splashes of Storms");
 			return;
 		}
-		REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(25638, 26179), REL::VariantOffset(0x238, 0x223, 0x238) };
+		REL::Relocation<std::uintptr_t> target{ REL::ID(25638), REL::Offset(0x238) };
 		stl::write_thunk_call<ToggleWaterSplashes>(target.address());
 		owner.store(HookOwner::CSX, std::memory_order_release);
 		logger::info("[WaterRainRipples] Installed native rain-ripple control");

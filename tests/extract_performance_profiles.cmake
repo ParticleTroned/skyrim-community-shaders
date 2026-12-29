@@ -33,11 +33,10 @@ file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_functions.h" preset_functions)
 include("${PROJECT_ROOT}/tests/extract_ssgi_settings_reload.cmake")
 file(WRITE "${OUTPUT_DIRECTORY}/ssgi_presets_under_test.h"
     "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; using json = nlohmann::json;
-namespace REL { struct Module { static inline bool vr = false; static bool IsVR() { return vr; } }; }
 struct ScreenSpaceGI : ::Feature {
     ScreenSpaceGI() : Feature(\"ScreenSpaceGI\") {}
 #include \"ssgi_settings.h\"
-    Util::RuntimeToggle runtimeToggle{ !REL::Module::IsVR() };
+    Util::RuntimeToggle runtimeToggle{ false };
     bool recompileFlag = false;
     std::atomic_bool queuedResetHistory{ false };
     bool IsEnabledRequested() const { return runtimeToggle.Get(); }

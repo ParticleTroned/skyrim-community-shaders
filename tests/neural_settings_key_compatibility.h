@@ -10,8 +10,8 @@ void CheckNormalizationAndKeys()
 		{ std::numeric_limits<float>::infinity(), false },
 		{ -std::numeric_limits<float>::infinity(), false }
 	};
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (bool foveation : { false, true }) {
 			for (uint mode : { 0u, 1u, 2u, 99u, std::numeric_limits<uint>::max() }) {
 				for (unsigned flags = 0; flags != 4; ++flags) {
@@ -23,10 +23,10 @@ void CheckNormalizationAndKeys()
 						requested.foveatedVendorDispatch = foveation;
 						requested.foveatedCenterArea = coverage;
 						auto normalized = requested;
-						NeuralRendering::NormalizeRenderingCoverage(normalized, vr);
+						NeuralRendering::NormalizeRenderingCoverage(normalized);
 						Require(normalized.neuralRenderingMode == (mode == 2 ? 2u : 0u));
-						Require(normalized.neuralRenderingFovOnly == (vr && foveation && active));
-						Require(normalized.neuralRenderingRenderscaleFov == (vr && foveation && active));
+						Require(normalized.neuralRenderingFovOnly == (foveation && active));
+						Require(normalized.neuralRenderingRenderscaleFov == (foveation && active));
 						for (bool enabled : { false, true }) {
 							requested.neuralRenderingEnabled = normalized.neuralRenderingEnabled = enabled;
 							for (bool crop : { false, true })
@@ -37,7 +37,7 @@ void CheckNormalizationAndKeys()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	Upscaling::Settings disabled;
 	disabled.neuralRenderingEnabled = false;
 	disabled.neuralRenderingMode = 2;
@@ -53,8 +53,8 @@ void CheckNormalizationAndKeys()
 
 void CheckKeyBranches()
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (uint mode : { 0u, 1u, 2u, 99u }) {
 			for (unsigned branches = 0; branches != 256; ++branches) {
 				Upscaling::Settings settings;
@@ -79,15 +79,15 @@ void CheckKeyBranches()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	Upscaling::Settings settings;
 	settings.neuralRenderingEnabled = true;
 	settings.neuralCharacterRenderingEnabled = true;
 	settings.foveatedVendorDispatch = true;
 	settings.foveatedBlendCurveEnabled = true;
 	settings.neuralRenderingCentralAreaPercent = 50;
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (uint mode : { 0u, 2u }) {
 			settings.neuralRenderingMode = mode;
 			for (bool taa : { false, true }) {
@@ -145,8 +145,8 @@ json ExportVisualRendering(const Upscaling::Settings& settings)
 
 void CheckVisualsRenderingExchange()
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (bool enabled : { false, true }) {
 			for (bool characters : { false, true }) {
 				auto authored = SettingsWithCalibration();
@@ -160,7 +160,7 @@ void CheckVisualsRenderingExchange()
 				authored.neuralCharacterRenderingEnabled = characters;
 				authored.neuralCharacterSceneStrengthsEnabled = !characters;
 				authored.neuralCharacterFaceStrength = 0.375f;
-				authored.foveatedVendorDispatch = !vr;
+				authored.foveatedVendorDispatch = false;
 				const auto exported = ExportVisualRendering(authored);
 				const json expectedAppearance{
 					{ "neuralRenderingPreset", 2u }, { "neuralRenderingIntensity", 0.75f },
@@ -177,7 +177,7 @@ void CheckVisualsRenderingExchange()
 				recipient.neuralRenderingEnabled = !enabled;
 				recipient.neuralRenderingMode = 2;
 				recipient.neuralRenderingModelResolutionPercent = 75;
-				recipient.foveatedVendorDispatch = vr;
+				recipient.foveatedVendorDispatch = true;
 				recipient.foveatedCenterArea = 0.65f;
 				recipient.foveatedLeftEyeMaskOffsetX = 0.1f;
 				for (auto& outline : recipient.foveatedCalibrationReference.headsetOutlines)
@@ -201,7 +201,7 @@ void CheckVisualsRenderingExchange()
 				auto applied = configuration.get<Upscaling::Settings>();
 				// Visuals transfers the feature switch separately from appearance fields.
 				applied.neuralRenderingEnabled = authored.neuralRenderingEnabled;
-				NeuralRendering::NormalizeRenderingCoverage(applied, vr);
+				NeuralRendering::NormalizeRenderingCoverage(applied);
 				Require(ExportVisualRendering(applied) == exported);
 				Require(applied.neuralRenderingMode == recipient.neuralRenderingMode);
 				Require(applied.neuralRenderingModelResolutionPercent == recipient.neuralRenderingModelResolutionPercent);
@@ -233,8 +233,8 @@ void CheckNoAllocations()
 	const auto snapshot = settings;
 	const auto copyAllocations = allocations.load() - copyStart;
 	Require(copyAllocations >= 2 && snapshot == settings);
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (bool enabled : { false, true }) {
 			for (uint mode : { 0u, 1u, 2u, 99u }) {
 				settings.neuralRenderingEnabled = enabled;

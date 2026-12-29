@@ -286,12 +286,11 @@ namespace
 		const std::array vertexIgnored{ "INDEXED_TEXTURE", "ADDBLEND", "MULTBLEND", "PARTICLES", "BLOOD", "MULTBLEND_DECAL", "MSN_SPU_SKINNED" };
 		const std::array pixelIgnored{ "STRIP_PARTICLES", "BINORMAL_TANGENT", "SKY_OBJECT", "MSN_SPU_SKINNED" };
 		for (bool vertex : { false, true }) {
-			for (bool vr : { false, true }) {
+			{
 				for (unsigned material = 0; material < 4; ++material) {
 					for (unsigned output = 0; output < (vertex ? 1u : 3u); ++output) {
 						std::vector<D3D_SHADER_MACRO> defines{ { vertex ? "VSHADER" : "PSHADER", "1" }, { "TEXCOORD", "1" }, { "TEXTURE", "1" }, { "VC", "1" } };
-						if (vr)
-							defines.push_back({ "VR", "1" });
+						defines.push_back({ "VR", "1" });
 						if (output != 0)
 							defines.push_back({ "DEFERRED", "1" });
 						if (output == 2)
@@ -447,100 +446,98 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
     return EffectMain(input).Diffuse;
 })";
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool texture : { false, true })
-				for (bool deferred : { false, true }) {
-					std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "VC", "1" }, { "TEXCOORD", "1" } };
-					if (vr)
-						defines.push_back({ "VR", "1" });
-					if (texture)
-						defines.push_back({ "TEXTURE", "1" });
-					if (deferred)
-						defines.push_back({ "DEFERRED", "1" });
-					const auto dynamicCode = compile("#define main EffectMain\n" + current + wrapper, defines, "ps_5_0");
-					for (unsigned gray = 0; gray < 4; ++gray) {
-						auto reference = original;
-						for (const auto& [name, enabled] : { std::pair{ "GrayscaleToColor", gray & 1 }, { "GrayscaleToAlpha", gray & 2 } }) {
-							const std::string expression = std::string("Permutation::PixelShaderDescriptor & Permutation::EffectFlags::") + name;
-							for (auto at = reference.find(expression); at != std::string::npos; at = reference.find(expression))
-								reference.replace(at, expression.size(), enabled ? "true" : "false");
-						}
-						auto referenceDefines = defines;
-						if (gray & 1)
-							referenceDefines.push_back({ "GRAYSCALE_TO_COLOR", "1" });
-						if (gray & 2)
-							referenceDefines.push_back({ "GRAYSCALE_TO_ALPHA", "1" });
-						const auto referenceCode = compile("#define main EffectMain\n" + reference + wrapper, referenceDefines, "ps_5_0");
-						for (bool ignoreAlpha : { false, true })
-							for (bool absent : { false, true }) {
-								std::array<std::array<float, 4>, 2> pixels{};
-								for (unsigned variant = 0; variant < 2; ++variant) {
-									context->ClearState();
-									const auto& code = variant ? dynamicCode : referenceCode;
-									ComPtr<ID3D11PixelShader> shader;
-									ComPtr<ID3D11ShaderReflection> reflection;
-									Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
-									Util::SetResourceName(shader.Get(), "EffectTest::Pixel");
-									Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
-									D3D11_SHADER_DESC shaderDesc{};
-									Check(reflection->GetDesc(&shaderDesc));
-									std::vector<std::unique_ptr<D3D11ShaderTest::ConstantBuffer>> constants;
-									for (unsigned i = 0; i < shaderDesc.ConstantBuffers; ++i) {
-										D3D11_SHADER_BUFFER_DESC cb{};
-										Check(reflection->GetConstantBufferByIndex(i)->GetDesc(&cb));
-										auto buffer = std::make_unique<D3D11ShaderTest::ConstantBuffer>(device.Get(), reflection.Get(), cb.Name);
-										for (const char* name : { "BaseColor", "BaseColorScale", "PropertyColor" }) {
-											D3D11_SHADER_VARIABLE_DESC variable{};
-											if (SUCCEEDED(buffer->reflection->GetVariableByName(name)->GetDesc(&variable)))
-												buffer->SetVariable(name, std::array{ 1.f, 1.f, 1.f, 1.f });
-										}
-										D3D11_SHADER_VARIABLE_DESC variable{};
-										if (SUCCEEDED(buffer->reflection->GetVariableByName("Permutation::PixelShaderDescriptor")->GetDesc(&variable)))
-											buffer->SetVariable("Permutation::PixelShaderDescriptor", (gray << 19) | (ignoreAlpha ? 1u << 21 : 0u));
-										buffer->Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
-										constants.push_back(std::move(buffer));
-									}
-									ID3D11ShaderResourceView* base = absent ? nullptr : views[0].Get();
-									ID3D11ShaderResourceView* palette = absent || !gray ? nullptr : views[1].Get();
-									context->PSSetShaderResources(0, 1, &base);
-									context->PSSetShaderResources(4, 1, &palette);
-									context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-									context->PSSetSamplers(4, 1, sampler.GetAddressOf());
-									context->VSSetShader(vertex.Get(), nullptr, 0);
-									context->PSSetShader(shader.Get(), nullptr, 0);
-									context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-									D3D11_VIEWPORT viewport{ 0, 0, 1, 1, 0, 1 };
-									context->RSSetViewports(1, &viewport);
-									context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
-									context->ClearRenderTargetView(target.Get(), std::array{ -9.f, -9.f, -9.f, -9.f }.data());
-									context->Draw(3, 0);
-									context->CopyResource(staging.Get(), output.Get());
-									D3D11_MAPPED_SUBRESOURCE mapped{};
-									Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
-									std::memcpy(pixels[variant].data(), mapped.pData, sizeof(pixels[variant]));
-									context->Unmap(staging.Get(), 0);
-								}
-								for (unsigned channel = 0; channel < 4; ++channel)
-									if (!std::isfinite(pixels[1][channel]) || pixels[1][channel] == -9.f ||
-										std::abs(pixels[0][channel] - pixels[1][channel]) > 1e-6f)
-										throw std::runtime_error("Effect runtime palette differs from its specialized reference");
-								std::array<float, 4> expected{ 1, 1, 1, 1 };
-								if (texture || gray)
-									expected = absent ? std::array<float, 4>{} : texels[0];
-								if (ignoreAlpha && (texture || gray))
-									expected[3] = 1;
-								if (gray & 1)
-									for (unsigned channel = 0; channel < 3; ++channel)
-										expected[channel] = absent ? 0.f : texels[1][channel];
-								if (gray & 2)
-									expected[3] = absent ? 0.f : texels[1][3];
-								for (unsigned channel = 0; channel < 4; ++channel)
-									if (std::abs(pixels[1][channel] - expected[channel]) > 1e-6f)
-										throw std::runtime_error("Effect palette produced an unexpected color or alpha");
-								++cases;
-							}
+		for (bool texture : { false, true })
+			for (bool deferred : { false, true }) {
+				std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "VC", "1" }, { "TEXCOORD", "1" } };
+				defines.push_back({ "VR", "1" });
+				if (texture)
+					defines.push_back({ "TEXTURE", "1" });
+				if (deferred)
+					defines.push_back({ "DEFERRED", "1" });
+				const auto dynamicCode = compile("#define main EffectMain\n" + current + wrapper, defines, "ps_5_0");
+				for (unsigned gray = 0; gray < 4; ++gray) {
+					auto reference = original;
+					for (const auto& [name, enabled] : { std::pair{ "GrayscaleToColor", gray & 1 }, { "GrayscaleToAlpha", gray & 2 } }) {
+						const std::string expression = std::string("Permutation::PixelShaderDescriptor & Permutation::EffectFlags::") + name;
+						for (auto at = reference.find(expression); at != std::string::npos; at = reference.find(expression))
+							reference.replace(at, expression.size(), enabled ? "true" : "false");
 					}
+					auto referenceDefines = defines;
+					if (gray & 1)
+						referenceDefines.push_back({ "GRAYSCALE_TO_COLOR", "1" });
+					if (gray & 2)
+						referenceDefines.push_back({ "GRAYSCALE_TO_ALPHA", "1" });
+					const auto referenceCode = compile("#define main EffectMain\n" + reference + wrapper, referenceDefines, "ps_5_0");
+					for (bool ignoreAlpha : { false, true })
+						for (bool absent : { false, true }) {
+							std::array<std::array<float, 4>, 2> pixels{};
+							for (unsigned variant = 0; variant < 2; ++variant) {
+								context->ClearState();
+								const auto& code = variant ? dynamicCode : referenceCode;
+								ComPtr<ID3D11PixelShader> shader;
+								ComPtr<ID3D11ShaderReflection> reflection;
+								Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
+								Util::SetResourceName(shader.Get(), "EffectTest::Pixel");
+								Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+								D3D11_SHADER_DESC shaderDesc{};
+								Check(reflection->GetDesc(&shaderDesc));
+								std::vector<std::unique_ptr<D3D11ShaderTest::ConstantBuffer>> constants;
+								for (unsigned i = 0; i < shaderDesc.ConstantBuffers; ++i) {
+									D3D11_SHADER_BUFFER_DESC cb{};
+									Check(reflection->GetConstantBufferByIndex(i)->GetDesc(&cb));
+									auto buffer = std::make_unique<D3D11ShaderTest::ConstantBuffer>(device.Get(), reflection.Get(), cb.Name);
+									for (const char* name : { "BaseColor", "BaseColorScale", "PropertyColor" }) {
+										D3D11_SHADER_VARIABLE_DESC variable{};
+										if (SUCCEEDED(buffer->reflection->GetVariableByName(name)->GetDesc(&variable)))
+											buffer->SetVariable(name, std::array{ 1.f, 1.f, 1.f, 1.f });
+									}
+									D3D11_SHADER_VARIABLE_DESC variable{};
+									if (SUCCEEDED(buffer->reflection->GetVariableByName("Permutation::PixelShaderDescriptor")->GetDesc(&variable)))
+										buffer->SetVariable("Permutation::PixelShaderDescriptor", (gray << 19) | (ignoreAlpha ? 1u << 21 : 0u));
+									buffer->Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+									constants.push_back(std::move(buffer));
+								}
+								ID3D11ShaderResourceView* base = absent ? nullptr : views[0].Get();
+								ID3D11ShaderResourceView* palette = absent || !gray ? nullptr : views[1].Get();
+								context->PSSetShaderResources(0, 1, &base);
+								context->PSSetShaderResources(4, 1, &palette);
+								context->PSSetSamplers(0, 1, sampler.GetAddressOf());
+								context->PSSetSamplers(4, 1, sampler.GetAddressOf());
+								context->VSSetShader(vertex.Get(), nullptr, 0);
+								context->PSSetShader(shader.Get(), nullptr, 0);
+								context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+								D3D11_VIEWPORT viewport{ 0, 0, 1, 1, 0, 1 };
+								context->RSSetViewports(1, &viewport);
+								context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
+								context->ClearRenderTargetView(target.Get(), std::array{ -9.f, -9.f, -9.f, -9.f }.data());
+								context->Draw(3, 0);
+								context->CopyResource(staging.Get(), output.Get());
+								D3D11_MAPPED_SUBRESOURCE mapped{};
+								Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+								std::memcpy(pixels[variant].data(), mapped.pData, sizeof(pixels[variant]));
+								context->Unmap(staging.Get(), 0);
+							}
+							for (unsigned channel = 0; channel < 4; ++channel)
+								if (!std::isfinite(pixels[1][channel]) || pixels[1][channel] == -9.f ||
+									std::abs(pixels[0][channel] - pixels[1][channel]) > 1e-6f)
+									throw std::runtime_error("Effect runtime palette differs from its specialized reference");
+							std::array<float, 4> expected{ 1, 1, 1, 1 };
+							if (texture || gray)
+								expected = absent ? std::array<float, 4>{} : texels[0];
+							if (ignoreAlpha && (texture || gray))
+								expected[3] = 1;
+							if (gray & 1)
+								for (unsigned channel = 0; channel < 3; ++channel)
+									expected[channel] = absent ? 0.f : texels[1][channel];
+							if (gray & 2)
+								expected[3] = absent ? 0.f : texels[1][3];
+							for (unsigned channel = 0; channel < 4; ++channel)
+								if (std::abs(pixels[1][channel] - expected[channel]) > 1e-6f)
+									throw std::runtime_error("Effect palette produced an unexpected color or alpha");
+							++cases;
+						}
 				}
+			}
 		for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i) {
 			SIZE_T size = 0;
 			Check(messages->GetMessage(i, nullptr, &size));
@@ -563,7 +560,7 @@ int main(int argc, char** argv)
 		TestPreviousOutputBinding();
 		TestEffectPixels(argc > 1 ? argv[1] : nullptr);
 		TestEffectStageEquivalence();
-		for (bool vr : { false, true }) {
+		{
 			for (unsigned grayscale = 0; grayscale < 4; ++grayscale) {
 				for (bool deferred : { false, true }) {
 					for (unsigned materialLayout = 0; materialLayout < 3; ++materialLayout) {
@@ -575,8 +572,7 @@ int main(int argc, char** argv)
 							defines.push_back({ "FALLOFF", "1" });
 							defines.push_back({ "SOFT", "1" });
 						}
-						if (vr)
-							defines.push_back({ "VR", "1" });
+						defines.push_back({ "VR", "1" });
 						if (deferred)
 							defines.push_back({ "DEFERRED", "1" });
 						if (grayscale & 1)
@@ -595,8 +591,7 @@ int main(int argc, char** argv)
 			}
 			for (bool unorm : { false, true }) {
 				std::vector<D3D_SHADER_MACRO> defines;
-				if (vr)
-					defines.push_back({ "VR", "1" });
+				defines.push_back({ "VR", "1" });
 				if (unorm)
 					defines.push_back({ "OUTPUT_UNORM", "1" });
 				auto shader = Reflect(L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "cs_5_0", defines);

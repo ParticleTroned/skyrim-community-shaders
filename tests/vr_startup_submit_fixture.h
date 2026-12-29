@@ -3,13 +3,13 @@
 // GPU dispatch and vendor observations are injected; admission, repair proof,
 // candidate scheduling and accepted stereo publication compile from production.
 
-#include "vr_submit_resource_fixture.h"
 #include "Features/Upscaling/VRLoadingState.h"
 #include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/Upscaling/VRRenderScaleTransitionTypes.h"
 #include "Features/Upscaling/VRRenderScaleTypes.h"
 #include "Features/Upscaling/VRSubmitInputReusePolicy.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
+#include "vr_submit_resource_fixture.h"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,10 @@
 #include <mutex>
 #include <optional>
 
-struct float2 { float x = 0, y = 0; };
+struct float2
+{
+	float x = 0, y = 0;
+};
 #include "Features/Upscaling/FoveatedRegionPlan.h"
 struct State
 {
@@ -34,22 +37,63 @@ struct State
 };
 namespace vr
 {
-	enum EVREye { Eye_Left, Eye_Right };
-	enum EVRCompositorError {
-		VRCompositorError_None, VRCompositorError_AlreadySubmitted, VRCompositorError_RequestFailed,
-		VRCompositorError_DoNotHaveFocus, VRCompositorError_InvalidTexture,
-		VRCompositorError_TextureIsOnWrongDevice, VRCompositorError_TextureUsesUnsupportedFormat,
-		VRCompositorError_SharedTexturesNotSupported, VRCompositorError_InvalidBounds,
-		VRCompositorError_IncompatibleVersion, VRCompositorError_IsNotSceneApplication, VRCompositorError_IndexOutOfRange
+	enum EVREye
+	{
+		Eye_Left,
+		Eye_Right
 	};
-	enum EColorSpace { ColorSpace_Auto, ColorSpace_Gamma };
-	enum ETextureType { TextureType_DirectX, TextureType_OpenGL };
-	struct Texture_t { void* handle = nullptr; ETextureType eType = TextureType_DirectX; EColorSpace eColorSpace = ColorSpace_Gamma; };
-	struct VRTextureBounds_t { float uMin = 0, vMin = 0, uMax = 1, vMax = 1; };
+	enum EVRCompositorError
+	{
+		VRCompositorError_None,
+		VRCompositorError_AlreadySubmitted,
+		VRCompositorError_RequestFailed,
+		VRCompositorError_DoNotHaveFocus,
+		VRCompositorError_InvalidTexture,
+		VRCompositorError_TextureIsOnWrongDevice,
+		VRCompositorError_TextureUsesUnsupportedFormat,
+		VRCompositorError_SharedTexturesNotSupported,
+		VRCompositorError_InvalidBounds,
+		VRCompositorError_IncompatibleVersion,
+		VRCompositorError_IsNotSceneApplication,
+		VRCompositorError_IndexOutOfRange
+	};
+	enum EColorSpace
+	{
+		ColorSpace_Auto,
+		ColorSpace_Gamma
+	};
+	enum ETextureType
+	{
+		TextureType_DirectX,
+		TextureType_OpenGL
+	};
+	struct Texture_t
+	{
+		void* handle = nullptr;
+		ETextureType eType = TextureType_DirectX;
+		EColorSpace eColorSpace = ColorSpace_Gamma;
+	};
+	struct VRTextureBounds_t
+	{
+		float uMin = 0, vMin = 0, uMax = 1, vMax = 1;
+	};
 }
-namespace RE::RENDER_TARGETS_DEPTHSTENCIL { inline constexpr unsigned kMAIN = 0; }
-namespace RE::RENDER_TARGETS { inline constexpr unsigned kVR_FRAMEBUFFER = 0; }
-namespace REX::W32 { template<class T> T* AsReal(T* input) { return input; } }
+namespace RE::RENDER_TARGETS_DEPTHSTENCIL
+{
+	inline constexpr unsigned kMAIN = 0;
+}
+namespace RE::RENDER_TARGETS
+{
+	inline constexpr unsigned kVR_FRAMEBUFFER = 0;
+}
+namespace REX::W32
+{
+	template <class T>
+	T* AsReal(T* input)
+	{
+		return input;
+	}
+}
 inline bool FAILED(long result) { return result < 0; }
 #define IID_PPV_ARGS(output) output
 struct DepthTarget
@@ -59,8 +103,14 @@ struct DepthTarget
 };
 struct FixtureRenderer
 {
-	struct Depths { std::array<DepthTarget, 1> depthStencils; } depths;
-	struct Targets { std::array<DepthTarget, 1> renderTargets; } targets;
+	struct Depths
+	{
+		std::array<DepthTarget, 1> depthStencils;
+	} depths;
+	struct Targets
+	{
+		std::array<DepthTarget, 1> renderTargets;
+	} targets;
 	auto& GetDepthStencilData() { return depths; }
 	auto& GetRuntimeData() { return targets; }
 };
@@ -69,7 +119,6 @@ namespace globals
 	inline State* state = nullptr;
 	namespace game
 	{
-		inline bool isVR = true;
 		inline void* ui = nullptr;
 		inline FixtureRenderer* renderer = nullptr;
 	}
@@ -106,7 +155,8 @@ inline uint32_t ElapsedFrames(uint32_t first, uint32_t last) { return last >= fi
 inline uintptr_t GetCOMIdentityAddress(ID3D11Resource* input) { return reinterpret_cast<uintptr_t>(input); }
 inline bool TryGetTexture2DDesc(ID3D11Resource* input, D3D11_TEXTURE2D_DESC& desc)
 {
-	if (!input) return false;
+	if (!input)
+		return false;
 	desc = static_cast<ID3D11Texture2D*>(input)->desc;
 	return true;
 }
@@ -116,7 +166,10 @@ inline constexpr uint32_t kVRRenderTransitionCompositorStableStereoFrames = 2, k
 #ifdef DEVBENCH_BRIDGE_ENABLED
 namespace VRRenderScaleDevBenchBridge
 {
-	enum class SubmitFreshnessWork { InputSanitizationEyes };
+	enum class SubmitFreshnessWork
+	{
+		InputSanitizationEyes
+	};
 	inline void RecordSubmitFreshnessWork(SubmitFreshnessWork, uint32_t) {}
 }
 #endif
@@ -150,7 +203,11 @@ struct Upscaling
 	VRRenderScaleTransitionState ReadVRRenderScaleState() const { return presentationContract.state; }
 	static uint32_t ClampDLSSPresetUInt(uint32_t value) { return value; }
 	std::array<std::unique_ptr<Texture2D>, 2> vrIntermediateColorIn, vrIntermediateColorOut;
-	struct VendorEye { const Texture2D* colorIn; const Texture2D* colorOut; };
+	struct VendorEye
+	{
+		const Texture2D* colorIn;
+		const Texture2D* colorOut;
+	};
 	VendorEye BorrowVendorEye(uint32_t eye) const { return { vrIntermediateColorIn[eye].get(), vrIntermediateColorOut[eye].get() }; }
 	uint32_t vrIntermediateTextureGeneration = 9;
 	bool lost = false, vendorReset = false, pendingTransition = false, latched = true, presentation = true;
@@ -201,8 +258,8 @@ struct Upscaling
 	VRPostLoadHMDMaskRepairEvidence vrPostLoadCompositorHoldFixedRepair, vrPostLoadCompositorHoldSubmitRepair;
 	uint64_t vrPostLoadCompositorKeepaliveOccupiedCycleToken = 0, vrPostLoadCompositorInFlightCycleToken = 0;
 	uint32_t vrPostLoadCompositorKeepaliveOccupiedEyeMask = 0, vrPostLoadCompositorReleaseOccupiedEyeMask = 0,
-		vrPostLoadCompositorUnknownOccupiedEyeMask = 0, vrPostLoadCompositorPrePoseKeepaliveOccupiedEyeMask = 0,
-		vrPostLoadCompositorPrePoseUnknownOccupiedEyeMask = 0, vrPostLoadCompositorInFlightSubmitCount = 0;
+			 vrPostLoadCompositorUnknownOccupiedEyeMask = 0, vrPostLoadCompositorPrePoseKeepaliveOccupiedEyeMask = 0,
+			 vrPostLoadCompositorPrePoseUnknownOccupiedEyeMask = 0, vrPostLoadCompositorInFlightSubmitCount = 0;
 	std::array<uint64_t, 2> vrPostLoadCompositorReleaseOccupiedEpoch{};
 	bool vrInitialSaveLoadHold = false;
 	ReleasedStartupMask vrReleasedStartupMask;
@@ -240,9 +297,11 @@ struct Upscaling
 		uint64_t, VRPostLoadCompositorKeepaliveSubmission& result)
 	{
 		++keepaliveAttempts;
-		if (!keepaliveSucceeds) return false;
+		if (!keepaliveSucceeds)
+			return false;
 		result.texture = *texture;
-		if (bounds) result.bounds = *bounds;
+		if (bounds)
+			result.bounds = *bounds;
 		result.lifetime.copy_from(static_cast<ID3D11Texture2D*>(texture->handle));
 		result.token = vrPostLoadCompositorHoldEpoch.load();
 		return true;
@@ -266,7 +325,8 @@ struct Upscaling
 		lastMaskDispatch = { color, depth, inputWidth, inputHeight, outputWidth, outputHeight,
 			inputX, outputX, inputY, outputY, bypass, final };
 		++clearDispatches;
-		if (bypass) ++inputDeferralBypasses;
+		if (bypass)
+			++inputDeferralBypasses;
 		return clearSucceeds;
 	}
 };
@@ -283,8 +343,14 @@ inline bool IsVRFixedVendorRuntimeStableForPostLoad(const Upscaling&) { return f
 inline bool IsVRFixedVendorOutputSubmitTexture(const Upscaling&, ID3D11Texture2D*) { return false; }
 inline bool IsVRNativeEngineOutputSubmitTexture(ID3D11Texture2D*) { return false; }
 inline bool IsVRFixedVendorResolutionPlanOwnerExact(const Upscaling::RuntimeResolutionPlan&, Upscaling::UpscaleMethod) { return false; }
-template<class... Args> bool IsVRFixedVendorMaskRepairContractExact(Args&&...) { return false; }
-template<class... Args> void LogWarnOnceFmt(bool&, const char*, Args&&...) {}
+template <class... Args>
+bool IsVRFixedVendorMaskRepairContractExact(Args&&...)
+{
+	return false;
+}
+template <class... Args>
+void LogWarnOnceFmt(bool&, const char*, Args&&...)
+{}
 
 #include "vr_startup_submit_helpers.h"
 #include "vr_startup_submit_methods.h"
@@ -299,7 +365,11 @@ inline bool Upscaling::SanitizeInput(uint32_t eyeIndex, bool peerInputFreshnessP
 	const auto* state = globals::state;
 	const uint32_t eyeWidthIn = perfMode.boot.renderEyeWidth, eyeHeightIn = perfMode.boot.renderEyeHeight;
 	auto& depth = globals::game::renderer->depths.depthStencils[0];
-	struct Identity { bool valid; bool IsValid() const { return valid; } } currentEyeInputIdentity{ currentProven };
+	struct Identity
+	{
+		bool valid;
+		bool IsValid() const { return valid; }
+	} currentEyeInputIdentity{ currentProven };
 #include "vr_startup_input_sanitation.h"
 	return sanitizeSubmitStageInputEye(targetEye,
 		{ .depthOffsetX = targetEye * eyeWidthIn, .depthWidth = eyeWidthIn, .depthHeight = eyeHeightIn });

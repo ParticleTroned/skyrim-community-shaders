@@ -3,7 +3,7 @@
 #include "Utils/UI.h"
 // Screenshot Feature
 // Staging and bounded readback use the renderer owner; image preparation,
-// encoding and disk I/O run on an isolated worker for SE, AE and VR.
+// encoding and disk I/O run on an isolated worker for Skyrim VR.
 
 #include "Api/ScreenshotService.h"
 #include "Features/ScreenshotApi.h"
@@ -158,11 +158,6 @@ namespace
 	{
 		ID3D11Texture2D* texture = nullptr;
 		ID3D11ShaderResourceView* srv = nullptr;
-		// kFRAMEBUFFER's SRV aliases the swap-chain backbuffer, which ImGui's DX11
-		// backend can't sample directly. When true, the preview path copies through
-		// the SRV-readable cache instead.
-		bool needsPreviewCache = false;
-		const char* description = "(none)";
 	};
 
 	void StripAlphaForBmp(DirectX::ScratchImage& image)
@@ -1603,10 +1598,7 @@ namespace
 			temporaryPath, outputPath, encoded.GetBufferPointer(), encoded.GetBufferSize(), false);
 	}
 
-	// Resolves the slot's underlying texture, falling back to QueryInterface on
-	// SRV/RTV when slot.texture is null (kFRAMEBUFFER on flat aliases the swap-
-	// chain backbuffer that way). `holder` keeps the QI refcount alive across
-	// the caller's use of the returned pointer.
+	// Retain the texture through its view when the slot has no direct texture pointer.
 	ID3D11Texture2D* ResolveSlotTexture(
 		const RE::BSGraphics::RenderTargetData& slot,
 		winrt::com_ptr<ID3D11Texture2D>& holder)
@@ -1634,11 +1626,7 @@ namespace
 		return resolveFromView(REX::W32::AsReal(slot.RTV));
 	}
 
-	// Picks the capture source for this branch:
-	//   VR        -> kFRAMEBUFFER (SBS).
-	//   flat      -> kFRAMEBUFFER (usually already tonemapped UNORM).
-	// Dedicated HDR capture is intentionally omitted in 3.15-VR; if a
-	// future source is FP16, the save path still tonemaps before SDR encoding.
+	// Interactive previews use the side-by-side framebuffer.
 	CaptureSource SelectCaptureSource(winrt::com_ptr<ID3D11Texture2D>& holder)
 	{
 		CaptureSource src;
@@ -1647,19 +1635,9 @@ namespace
 			return src;
 		}
 
-		if (globals::game::isVR) {
-			auto& slot = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
-			src.texture = ResolveSlotTexture(slot, holder);
-			src.srv = REX::W32::AsReal(slot.SRV);
-			src.description = "VR SBS framebuffer";
-			return src;
-		}
-
 		auto& slot = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER];
 		src.texture = ResolveSlotTexture(slot, holder);
 		src.srv = REX::W32::AsReal(slot.SRV);
-		src.needsPreviewCache = true;
-		src.description = "kFRAMEBUFFER";
 		return src;
 	}
 
@@ -1709,7 +1687,6 @@ json ScreenshotFeature::BuildCaptureDescriptor(
 	bool a_usePng,
 	bool a_clipboard) const
 {
-	const bool vrRuntime = globals::game::isVR;
 	const bool framed = vrCaptureSource == VRCaptureSource::FramedEye ||
 	                    vrCaptureSource == VRCaptureSource::FramedStereo;
 	json outputs = json::array();
@@ -1726,7 +1703,7 @@ json ScreenshotFeature::BuildCaptureDescriptor(
 		outputs.push_back(std::move(output));
 	};
 
-	if (!vrRuntime || vrCaptureSource == VRCaptureSource::DesktopMirror) {
+	if (vrCaptureSource == VRCaptureSource::DesktopMirror) {
 		append("source_native", "desktop");
 	} else if (framed) {
 		if (a_eye == CaptureEye::Both)
@@ -1746,7 +1723,7 @@ json ScreenshotFeature::BuildCaptureDescriptor(
 
 	return {
 		{ "source", {
-						{ "kind", vrRuntime && vrCaptureSource != VRCaptureSource::DesktopMirror ? "hmd_submission" : "desktop_mirror" },
+						{ "kind", vrCaptureSource != VRCaptureSource::DesktopMirror ? "hmd_submission" : "desktop_mirror" },
 						{ "fallback", "reject" },
 					} },
 		{ "outputs", std::move(outputs) },
@@ -1845,13 +1822,11 @@ void ScreenshotFeature::PostPostLoad()
 	// only dispatches to LoadSettings when the JSON already has a settings
 	// block, so a fresh install would skip a seed placed there. Left first so
 	// it's the initial selection (matches vanilla Skyrim VR's left-eye save).
-	if (REL::Module::IsVR()) {
-		subrect.SeedDefaultPresets({
-			{ .name = "Left Eye", .uv = { 0.0f, 0.0f, 0.5f, 1.0f } },
-			{ .name = "Right Eye", .uv = { 0.5f, 0.0f, 0.5f, 1.0f } },
-			{ .name = "Both Eyes (Side-by-Side)", .uv = { 0.0f, 0.0f, 1.0f, 1.0f } },
-		});
-	}
+	subrect.SeedDefaultPresets({
+		{ .name = "Left Eye", .uv = { 0.0f, 0.0f, 0.5f, 1.0f } },
+		{ .name = "Right Eye", .uv = { 0.5f, 0.0f, 0.5f, 1.0f } },
+		{ .name = "Both Eyes (Side-by-Side)", .uv = { 0.0f, 0.0f, 1.0f, 1.0f } },
+	});
 }
 
 void ScreenshotFeature::LoadSettings(json& a_json)
@@ -2083,46 +2058,44 @@ void ScreenshotFeature::DrawCaptureSourceSettings()
 			"This hotkey also triggers vanilla PrintScreen. Set bAllowScreenShot=0 in Skyrim.ini to prevent the vanilla save, or choose another hotkey.");
 	}
 
-	if (globals::game::isVR) {
-		int captureSource = IsFramedCapture(vrCaptureSource) ?
-		                        1 :
-		                        (vrCaptureSource == VRCaptureSource::DesktopMirror ? 2 : 0);
-		const MenuUI::Choice sources[] = {
-			{ "hmd", "HMD submission", "Final image sent to the headset", "Capture the selected eye, or both as separate files." },
-			{ "framed", "Framed view", "4K or native image", "Save a left, right or combined 16:9 view." },
-			{ "mirror", "Desktop mirror", "Current desktop picture", "Capture Skyrim's desktop backbuffer." }
-		};
-		const int chosen = MenuUI::ChoiceCards("CaptureSource", captureSource, sources);
-		if (chosen >= 0)
-			captureSource = chosen;
-		if (captureSource == 0) {
-			vrCaptureSource = VRCaptureSource::HMDSubmission;
-		} else if (captureSource == 2) {
-			vrCaptureSource = VRCaptureSource::DesktopMirror;
-		} else if (!IsFramedCapture(vrCaptureSource)) {
-			vrCaptureSource = vrFramedView == VRFramedView::Combined ?
-			                      VRCaptureSource::FramedStereo :
-			                      VRCaptureSource::FramedEye;
-		}
+	int captureSource = IsFramedCapture(vrCaptureSource) ?
+	                        1 :
+	                        (vrCaptureSource == VRCaptureSource::DesktopMirror ? 2 : 0);
+	const MenuUI::Choice sources[] = {
+		{ "hmd", "HMD submission", "Final image sent to the headset", "Capture the selected eye, or both as separate files." },
+		{ "framed", "Framed view", "4K or native image", "Save a left, right or combined 16:9 view." },
+		{ "mirror", "Desktop mirror", "Current desktop picture", "Capture Skyrim's desktop backbuffer." }
+	};
+	const int chosen = MenuUI::ChoiceCards("CaptureSource", captureSource, sources);
+	if (chosen >= 0)
+		captureSource = chosen;
+	if (captureSource == 0) {
+		vrCaptureSource = VRCaptureSource::HMDSubmission;
+	} else if (captureSource == 2) {
+		vrCaptureSource = VRCaptureSource::DesktopMirror;
+	} else if (!IsFramedCapture(vrCaptureSource)) {
+		vrCaptureSource = vrFramedView == VRFramedView::Combined ?
+		                      VRCaptureSource::FramedStereo :
+		                      VRCaptureSource::FramedEye;
+	}
 
-		if (vrCaptureSource != VRCaptureSource::DesktopMirror) {
-			int eye = static_cast<int>(screenshotEye);
-			MenuUI::ChoiceSetting("Screenshot eye", &eye, "Left\0Right\0Both\0");
-			screenshotEye = static_cast<CaptureEye>(eye);
-			vrFramedView = eye == 2 ?
-			                   VRFramedView::Combined :
-			                   (eye == 1 ? VRFramedView::Right : VRFramedView::Left);
-			if (IsFramedCapture(vrCaptureSource)) {
-				vrCaptureSource = eye == 2 ? VRCaptureSource::FramedStereo : VRCaptureSource::FramedEye;
+	if (vrCaptureSource != VRCaptureSource::DesktopMirror) {
+		int eye = static_cast<int>(screenshotEye);
+		MenuUI::ChoiceSetting("Screenshot eye", &eye, "Left\0Right\0Both\0");
+		screenshotEye = static_cast<CaptureEye>(eye);
+		vrFramedView = eye == 2 ?
+		                   VRFramedView::Combined :
+		                   (eye == 1 ? VRFramedView::Right : VRFramedView::Left);
+		if (IsFramedCapture(vrCaptureSource)) {
+			vrCaptureSource = eye == 2 ? VRCaptureSource::FramedStereo : VRCaptureSource::FramedEye;
+		}
+		if (IsFramedCapture(vrCaptureSource) && eye == 2) {
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::TextUnformatted("Combined keeps the dominant eye through the shared view and fills its outer edge from the other eye.");
 			}
-			if (IsFramedCapture(vrCaptureSource) && eye == 2) {
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::TextUnformatted("Combined keeps the dominant eye through the shared view and fills its outer edge from the other eye.");
-				}
-				int dominantEye = vrFramedDominantEye == vr::Eye_Right ? 1 : 0;
-				MenuUI::ChoiceSetting("Dominant eye", &dominantEye, "Left\0Right\0");
-				vrFramedDominantEye = dominantEye == 1 ? vr::Eye_Right : vr::Eye_Left;
-			}
+			int dominantEye = vrFramedDominantEye == vr::Eye_Right ? 1 : 0;
+			MenuUI::ChoiceSetting("Dominant eye", &dominantEye, "Left\0Right\0");
+			vrFramedDominantEye = dominantEye == 1 ? vr::Eye_Right : vr::Eye_Left;
 		}
 	}
 }
@@ -2183,7 +2156,7 @@ void ScreenshotFeature::DrawFramingSettings()
 {
 	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Framing and crop");
-	const bool usesFixedEyeFraming = globals::game::isVR && IsFramedCapture(vrCaptureSource);
+	const bool usesFixedEyeFraming = IsFramedCapture(vrCaptureSource);
 	if (usesFixedEyeFraming) {
 		bool fixedCropDisabled = false;
 		ImGui::BeginDisabled();
@@ -2211,13 +2184,13 @@ void ScreenshotFeature::DrawFramingSettings()
 	winrt::com_ptr<ID3D11Texture2D> previewTextureKeepAlive;
 	static bool showPreview = false;
 	Util::Widgets::Checkbox("Live crop preview", &showPreview);
-	Util::AddTooltip(globals::game::isVR && vrCaptureSource == VRCaptureSource::HMDSubmission ?
+	Util::AddTooltip(vrCaptureSource == VRCaptureSource::HMDSubmission ?
 						 "Show the interactive crop image. Copies the current image while enabled. The preview uses the desktop SBS layout; saved pixels come from the HMD submission." :
 						 "Show the interactive crop image. Copies the current image while this preview is enabled.");
 	const auto src = showPreview ? SelectCaptureSource(previewTextureKeepAlive) : CaptureSource{};
 
 	ID3D11ShaderResourceView* previewView = src.srv;
-	if (src.texture && (src.needsPreviewCache || !previewView)) {
+	if (src.texture && !previewView) {
 		EnsurePreviewCache(src.texture);
 		if (previewCacheSRV && previewCacheTexture) {
 			globals::d3d::context->CopySubresourceRegion(
@@ -2277,11 +2250,9 @@ void ScreenshotFeature::DrawSequenceSettings()
 	int sequenceFormat = frameCaptureUsePng ? 1 : 0;
 	MenuUI::ChoiceSetting("Sequence format", &sequenceFormat, "BMP (fast)\0PNG (compact)\0");
 	frameCaptureUsePng = sequenceFormat != 0;
-	if (globals::game::isVR) {
-		int eye = static_cast<int>(frameCaptureEye);
-		MenuUI::ChoiceSetting("Sequence eye", &eye, "Left\0Right\0Both\0");
-		frameCaptureEye = static_cast<CaptureEye>(eye);
-	}
+	int eye = static_cast<int>(frameCaptureEye);
+	MenuUI::ChoiceSetting("Sequence eye", &eye, "Left\0Right\0Both\0");
+	frameCaptureEye = static_cast<CaptureEye>(eye);
 
 	char sequencePath[260];
 	strncpy_s(sequencePath, sizeof(sequencePath), frameCapturePath.c_str(), _TRUNCATE);
@@ -2566,7 +2537,7 @@ ScreenshotFeature::CaptureStartResult ScreenshotFeature::TryStartApiCapture(
 	options.sequenceOrdinal = a_sequenceOrdinal;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	if (a_effectiveDescriptor.contains("burst"))
-		options.burst = ScreenshotBurst::Parse(a_effectiveDescriptor.at("burst"), 1, globals::game::isVR ? 2u : 1u);
+		options.burst = ScreenshotBurst::Parse(a_effectiveDescriptor.at("burst"), 1, 2u);
 
 	options.strictNative = bool(options.burst) || a_effectiveDescriptor.contains("referenceOutputPath");
 #endif
@@ -2683,7 +2654,7 @@ ScreenshotFeature::CaptureStartResult ScreenshotFeature::TryStartApiCapture(
 	activeCapture.source = requestedSource;
 	activeCapture.sourceDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
-	if (globals::game::isVR && globals::state && globals::state->isLoadingMenuOpen) {
+	if (globals::state && globals::state->isLoadingMenuOpen) {
 		if (activeCapture.source == VRCaptureSource::HMDSubmission && fallback == "desktop_mirror") {
 			activeCapture.source = VRCaptureSource::DesktopMirror;
 			EnsureScreenshotApi();
@@ -3897,18 +3868,6 @@ bool ScreenshotFeature::QueueDesktopCapture(
 				sourceTexture.put_void());
 		}
 
-		winrt::com_ptr<ID3D11Texture2D> slotTextureKeepAlive;
-		if (!sourceTexture && !globals::game::isVR
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			&& !a_options.strictNative
-#endif
-		) {
-			const auto source = SelectCaptureSource(slotTextureKeepAlive);
-			if (source.texture) {
-				sourceTexture.copy_from(source.texture);
-				sourceDescription = source.description;
-			}
-		}
 		if (!sourceTexture) {
 			logger::error("Failed to acquire the DXGI desktop backbuffer for screenshot capture.");
 			return false;
@@ -3999,7 +3958,6 @@ void ScreenshotFeature::ObserveAcceptedVRSubmit(
 	const nlohmann::json& a_neuralEvidence)
 {
 	if (!HasPendingCapture() ||
-		!globals::game::isVR ||
 		!a_texture ||
 		(a_eye != vr::Eye_Left && a_eye != vr::Eye_Right) ||
 		(globals::state && globals::state->isLoadingMenuOpen)) {
@@ -4287,40 +4245,5 @@ void ScreenshotFeature::DrawPostCaptureIndicator()
 {
 	EnsureScreenshotApi();
 	const bool recording = screenshotApi->IsSequenceRecording();
-	if (globals::game::isVR) {
-		globals::features::vr.SubmitCaptureIndicator(recording);
-		return;
-	}
-	if (!recording)
-		return;
-
-	ImGuiContext* context = ImGui::GetCurrentContext();
-	if (!context)
-		return;
-	ImGuiIO& io = ImGui::GetIO();
-	if (!io.Fonts || !io.Fonts->IsBuilt() || io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f)
-		return;
-
-	ImDrawList drawList(ImGui::GetDrawListSharedData());
-	drawList._OwnerName = "CSXCaptureIndicator";
-	drawList._ResetForNewFrame();
-	drawList.PushTextureID(io.Fonts->TexID);
-	drawList.PushClipRectFullScreen();
-	const float radius = std::clamp(io.DisplaySize.y * 0.009f, 6.0f, 12.0f);
-	const ImVec2 centre(io.DisplaySize.x * 0.375f, io.DisplaySize.y * 0.5f);
-	drawList.AddCircleFilled(centre, radius, IM_COL32(235, 38, 38, 255), 24);
-	drawList.PopClipRect();
-	drawList.PopTextureID();
-	drawList._PopUnusedDrawCmd();
-
-	ImDrawData drawData{};
-	drawData.Valid = true;
-	drawData.CmdLists.push_back(&drawList);
-	drawData.CmdListsCount = 1;
-	drawData.TotalIdxCount = drawList.IdxBuffer.Size;
-	drawData.TotalVtxCount = drawList.VtxBuffer.Size;
-	drawData.DisplayPos = ImVec2(0.0f, 0.0f);
-	drawData.DisplaySize = io.DisplaySize;
-	drawData.FramebufferScale = io.DisplayFramebufferScale;
-	ImGui_ImplDX11_RenderDrawData(&drawData);
+	globals::features::vr.SubmitCaptureIndicator(recording);
 }

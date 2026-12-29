@@ -13,16 +13,16 @@ namespace NeuralRendering
 {
 	/** Configuration eligibility is shared by execution and controls, independently of logging. */
 	template <class Settings>
-	[[nodiscard]] const char* PrewarmConfigurationBlocker(const Settings& settings, bool isVR) noexcept
+	[[nodiscard]] const char* PrewarmConfigurationBlocker(const Settings& settings) noexcept
 	{
 		if (!IsValidModelResolutionPercent(settings.neuralRenderingModelResolutionPercent) ||
 			settings.neuralRenderingPeripheralCompressionPercent > kMaximumPeripheralCompressionPercent ||
 			settings.neuralRenderingFaceDetailProtectionPercent > kMaximumFaceDetailProtectionPercent)
 			return "invalid_model_geometry_policy";
 		const auto mode = ConfiguredRenderingMode(settings.neuralRenderingMode);
-		if (!isVR || mode != RenderingMode::ReducedResolution ||
+		if (mode != RenderingMode::ReducedResolution ||
 			settings.neuralRenderingCentralAreaPercent != 100 || settings.neuralRenderingSingleSubrectScale != 1.0f ||
-			RequiresFoveatedMask(mode, settings.neuralRenderingFovOnly, isVR, settings.neuralRenderingRenderscaleFov))
+			RequiresFoveatedMask(mode, settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov))
 			return "exact_route_not_supported";
 		if (settings.neuralCharacterRenderingEnabled || settings.neuralCharacterSceneStrengthsEnabled ||
 			!settings.neuralRenderingAutoMask || settings.neuralRenderingUICorrection)

@@ -221,8 +221,7 @@ namespace TerrainTessellationDecals
 			return !state->failed.load(std::memory_order_acquire);
 		if (state->failed.load(std::memory_order_acquire))
 			return false;
-		if ((!REL::Module::IsSE() && !REL::Module::IsAE() && !REL::Module::IsVR()) ||
-			(REL::Module::IsVR() && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)) {
+		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 			Fail("unsupported runtime");
 			return false;
 		}
@@ -243,7 +242,7 @@ namespace TerrainTessellationDecals
 			Fail("cannot install decal surface hooks");
 			return false;
 		}
-		const auto collector = Util::InstallDetour(REL::VariantID(29259, 30114, 0x45F2D0).address(),
+		const auto collector = Util::InstallDetour(REL::Offset(0x45F2D0).address(),
 			reinterpret_cast<void**>(&CollectHook::original), reinterpret_cast<void*>(&CollectHook::thunk));
 		if (collector.error != NO_ERROR) {
 			Fail("cannot install terrain decal collector hook");

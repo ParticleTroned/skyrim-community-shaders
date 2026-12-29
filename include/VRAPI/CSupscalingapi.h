@@ -35,8 +35,6 @@ namespace CSX::UpscalingAPI
 	enum class RuntimeKind : std::uint32_t
 	{
 		kUnknown = 0,
-		kSkyrimSE = 1,
-		kSkyrimAE = 2,
 		kSkyrimVR = 3
 	};
 

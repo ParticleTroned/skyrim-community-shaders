@@ -9,6 +9,7 @@
 #include "Utils/HeightMap.h"
 #include <array>
 #include <atomic>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -75,7 +76,6 @@ public:
 	{
 		return type == RE::BSShader::Type::Lighting || type == RE::BSShader::Type::Grass || type == RE::BSShader::Type::DistantTree;
 	}
-	bool SupportsVR() override { return true; }
 	std::string GetDisplayName() override { return "Snow Cover"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -228,7 +228,8 @@ public:
 	bool useLandscapeSnowColor = true;
 	/** Match loaded legacy sources after the caller checks matching is active. Render thread only. */
 	bool MatchesLegacySnowSource(const RE::BSFixedString& normalizedPath) const;
-	std::array<RE::BSFixedString, 2> landscapeSnowColorKeys{};
+	// Even an empty BSFixedString releases through the engine on destruction.
+	std::optional<std::array<RE::BSFixedString, 2>> landscapeSnowColorKeys;
 	std::array<std::string, 2> landscapeSnowColorPaths{};
 
 	float snowingSpeed = 1.0f;

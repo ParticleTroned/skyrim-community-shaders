@@ -26,7 +26,7 @@ namespace CSX::Screenshot
 	}
 
 	/** Validate host parameters before admission and preserve the host request ID as the command ID. */
-	inline nlohmann::json ProviderBurstCommand(const nlohmann::json& request, bool vr)
+	inline nlohmann::json ProviderBurstCommand(const nlohmann::json& request)
 	{
 		using json = nlohmann::json;
 		const auto count = ScreenshotBurst::Read(request, "count", 1, 600);
@@ -51,8 +51,7 @@ namespace CSX::Screenshot
 			!ScreenshotPolicy::IsSafeWindowsFilenameSegment(filename) || Util::ToLowerAscii(manifest.extension().string()) != ".json")
 			throw std::invalid_argument("burst manifestPath must be an absolute JSON path with a safe filename");
 		auto command = ReferenceCommand({ { "requestId", request.at("requestId") },
-											{ "outputPath", Util::PathToUtf8(directory / ProviderFrameName(prefix, 1)) } },
-			vr);
+											{ "outputPath", Util::PathToUtf8(directory / ProviderFrameName(prefix, 1)) } });
 		command["clientId"] = "devbench.capture.burst";
 		command["action"] = "sequence_start";
 		command["sequence"] = {

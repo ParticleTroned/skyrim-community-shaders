@@ -156,7 +156,7 @@ void Upscaling::CaptureSubmitTemporalSnapshot()
 {
 	auto* state = globals::state;
 	auto* renderer = globals::game::renderer;
-	if (!globals::game::isVR || !state || !renderer || !IsPresentationUpscalingActive())
+	if (!state || !renderer || !IsPresentationUpscalingActive())
 		return;
 	if (state->lastWorldRenderFrame != state->frameCount)
 		return;

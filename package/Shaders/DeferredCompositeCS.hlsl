@@ -163,11 +163,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 reflectance = saturate(ReflectanceTexture[dispatchID.xy]);
 #endif
 #if defined(SKYLIGHTING)
-#	if defined(VR)
 	float3 positionMSSkylight = positionWS.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#	else
-	float3 positionMSSkylight = positionWS.xyz;
-#	endif
 	bool needsDiffuseSkylighting = false;
 #	if defined(SSGI) && defined(IBL)
 	needsDiffuseSkylighting = SharedData::iblSettings.EnableIBL;
@@ -342,9 +338,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 
 #if defined(DEBUG)
 
-#	if defined(VR)
 	uv.x += (eyeIndex ? 0.1 : -0.1);
-#	endif  // VR
 
 	if (uv.x < 0.5 && uv.y < 0.5) {
 		color = color;

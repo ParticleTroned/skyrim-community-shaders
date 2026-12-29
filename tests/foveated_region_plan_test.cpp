@@ -93,7 +93,7 @@ namespace
 		Require(RectangularSupportPadding(maximum, maximum, maximum) == maximum);
 
 		const Mask mask{ .75f, 0.0f, 1.0f, {} };
-		const auto plan = FoveatedRegionPlan::Build(8192, 8192, 16384, 16384, true,
+		const auto plan = FoveatedRegionPlan::Build(8192, 8192, 16384, 16384,
 			.25f, 0.0f, 1.0f, {}, 0, mask.scale);
 		Require(plan.IsValid());
 		const auto& outer = plan.eyes[0].peripheryTAAOuterOutput;
@@ -114,7 +114,7 @@ namespace
 				 Case{ 10000, 16000, { .8f, 0.0f, 1.8f, { -.3f, .3f } } },
 				 Case{ 6144, 4096, { .98f, 0.0f, 2.0f, {} } },
 				 Case{ 3, 2, { .25f, 0.0f, 1.0f, {} } } }) {
-			const auto geometry = FoveatedRegionPlan::Build(test.width, test.height, test.width, test.height, true,
+			const auto geometry = FoveatedRegionPlan::Build(test.width, test.height, test.width, test.height,
 				.25f, 0.0f, test.mask.horizontalScale, { test.mask.offset, test.mask.offset }, 0, test.mask.scale);
 			Require(geometry.IsValid());
 			const auto& rect = geometry.eyes[0].peripheryTAAOuterOutput;
@@ -196,7 +196,7 @@ namespace
 							Require(writes[y * width + x] == (x < hole.minX || x >= hole.maxX || y < hole.minY || y >= hole.maxY));
 					CheckExteriorDispatchSize(bands);
 				}
-		const auto nearFull = FoveatedRegionPlan::Build(1032, 1032, 2064, 2064, true,
+		const auto nearFull = FoveatedRegionPlan::Build(1032, 1032, 2064, 2064,
 			.25f, 0.0f, 1.0f, {}, 0, .99f);
 		Require(nearFull.IsValid());
 		const auto narrowExterior = FoveatedExterior::Bands::Build(2064, 2064, nearFull.eyes[0].peripheryTAAOuterOutput);
@@ -224,9 +224,9 @@ namespace
 	{
 		const std::array<float2, 2> offsets{ float2{}, float2{ -0.25f, 0.25f } };
 		const auto fov = FoveatedRegionPlan::Build(
-			512u, 512u, 1024u, 1024u, true, 0.5f, 0.0f, 1.0f, offsets);
+			512u, 512u, 1024u, 1024u, 0.5f, 0.0f, 1.0f, offsets);
 		const auto taa = FoveatedRegionPlan::Build(
-			512u, 512u, 1024u, 1024u, true, 0.25f, 0.05f, 1.0f, offsets, 0u, 0.5f);
+			512u, 512u, 1024u, 1024u, 0.25f, 0.05f, 1.0f, offsets, 0u, 0.5f);
 		Require(fov.IsValid() && taa.IsValid());
 		Require(Equal(fov.eyes[0].output, { 256u, 256u, 768u, 768u }));
 		Require(Equal(fov.eyes[1].output, { 0u, 512u, 512u, 1024u }));
@@ -248,7 +248,7 @@ namespace
 		}
 
 		const auto tiny = FoveatedRegionPlan::Build(
-			3u, 2u, 9u, 5u, true, 0.25f, 0.05f, 1.0f, offsets, 0u, 0.5f);
+			3u, 2u, 9u, 5u, 0.25f, 0.05f, 1.0f, offsets, 0u, 0.5f);
 		Require(tiny.IsValid());
 		for (const auto& eye : tiny.eyes) {
 			Require(eye.peripheryTAAHistoryOutput.CoversExtent(9u, 5u));
@@ -349,7 +349,7 @@ namespace
 		Require(shaderDistance <= 1.0f + 1e-4f);
 		Require(ExteriorShaderPolicyTest::FoveatedComputeCenterBlendWeight(historyUV,
 			0.25f, 0.01f, mask.horizontalScale, mask.offset) < 1.0f);
-		const auto plan = FoveatedRegionPlan::Build(width, height, width, height, true,
+		const auto plan = FoveatedRegionPlan::Build(width, height, width, height,
 			0.25f, 0.01f, mask.horizontalScale, { mask.offset, mask.offset }, 0u, mask.scale);
 		const auto& historyRect = plan.eyes[0].peripheryTAAHistoryOutput;
 		const float historyX = historyUV.x * width;
@@ -451,7 +451,7 @@ int main()
 	Require(!FoveatedRegionPlan::Rect{ 0u, 0u, 8u, 5u }.CoversExtent(9u, 5u));
 	Require(!FoveatedRegionPlan::Rect{ 0u, 0u, 9u, 4u }.CoversExtent(9u, 5u));
 	Require(!FoveatedRegionPlan::Rect{ 0u, 0u, 10u, 5u }.CoversExtent(9u, 5u));
-	const auto fullImage = FoveatedRegionPlan::Build(9u, 5u, 17u, 11u, true,
+	const auto fullImage = FoveatedRegionPlan::Build(9u, 5u, 17u, 11u,
 		1.0f, 0.0f, 1.0f, {});
 	Require(fullImage.IsValid());
 	for (const auto& eye : fullImage.eyes) {
@@ -462,7 +462,7 @@ int main()
 		float2{ 0.04f, 0.02f }
 	};
 	const auto baseline = FoveatedRegionPlan::Build(
-		960u, 1080u, 1920u, 2160u, true,
+		960u, 1080u, 1920u, 2160u,
 		0.60f, 0.05f, 1.20f, offsets);
 	Require(baseline.IsValid());
 	for (const auto& eye : baseline.eyes) {
@@ -483,7 +483,7 @@ int main()
 			for (const float horizontal : { 0.5f, 1.0f, 2.0f })
 				for (const float offset : { -0.3f, 0.0f, 0.3f })
 					for (const float feather : { 0.0f, 0.05f, 0.15f }) {
-						const auto plan = FoveatedRegionPlan::Build(width, height, width, height, true,
+						const auto plan = FoveatedRegionPlan::Build(width, height, width, height,
 							scale, feather, horizontal, { float2{ offset, -offset }, float2{ -offset, offset } });
 						for (const auto& eye : plan.eyes) {
 							const auto& hole = eye.centerUnderlayHoleOutput;
@@ -500,10 +500,10 @@ int main()
 	}
 
 	const auto narrowFeather = FoveatedRegionPlan::Build(
-		960u, 1080u, 1920u, 2160u, true,
+		960u, 1080u, 1920u, 2160u,
 		0.60f, 0.02f, 1.20f, offsets);
 	const auto wideFeather = FoveatedRegionPlan::Build(
-		960u, 1080u, 1920u, 2160u, true,
+		960u, 1080u, 1920u, 2160u,
 		0.60f, 0.08f, 1.20f, offsets);
 	Require(narrowFeather.IsValid());
 	Require(wideFeather.IsValid());
@@ -515,7 +515,7 @@ int main()
 	}
 
 	const auto edgeClamped = FoveatedRegionPlan::Build(
-		960u, 1080u, 1920u, 2160u, false,
+		960u, 1080u, 1920u, 2160u,
 		0.60f, 0.05f, 1.0f,
 		{ float2{ -0.30f, -0.30f }, float2{} },
 		0u, 0.0f);
@@ -525,7 +525,7 @@ int main()
 	Require(edgeEye.output.minY == 0u);
 	Require(edgeEye.input.minX == 0u && edgeEye.input.minY == 0u);
 	const auto taa = FoveatedRegionPlan::Build(
-		960u, 1080u, 1920u, 2160u, true, 0.35f, 0.05f, 1.20f, offsets, 0u, 0.80f);
+		960u, 1080u, 1920u, 2160u, 0.35f, 0.05f, 1.20f, offsets, 0u, 0.80f);
 	Require(taa.IsValid());
 	for (const auto& eye : taa.eyes) {
 		Require(Contains(eye.peripheryTAAOuterOutput, eye.output));

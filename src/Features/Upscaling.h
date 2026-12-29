@@ -22,7 +22,6 @@
 #include "Upscaling/NeuralRendering/MainDepthPresentation.h"
 #include "Upscaling/NeuralRendering/ModelResolutionPolicy.h"
 #include "Upscaling/NeuralRendering/PipelinePolicy.h"
-#include "Upscaling/NeuralRendering/PreDlssInputHistory.h"
 #include "Upscaling/NeuralRendering/Style.h"
 #include "Upscaling/RCAS/RCAS.h"
 #include "Upscaling/Streamline.h"
@@ -33,23 +32,23 @@
 #include "Upscaling/VROrdinarySaveRecovery.h"
 #include "Upscaling/VRPresentationStretchTelemetryPolicy.h"
 #include "Upscaling/VRPresentationTypes.h"
+#include "Upscaling/VRRelatchReleasePolicy.h"
+#include "Upscaling/VRRenderScaleAuthorityPolicy.h"
+#include "Upscaling/VRRenderScalePreparationPolicy.h"
 #include "Upscaling/VRRenderScalePreparationTypes.h"
 #include "Upscaling/VRRenderScaleProfiles.h"
 #include "Upscaling/VRRenderScaleResourceOwners.h"
 #include "Upscaling/VRRenderScaleTransitionTypes.h"
-#include "Upscaling/VRSubmitPresentationTypes.h"
-#include "Upscaling/VRSubmitSourceTypes.h"
-#include "Upscaling/VendorDispatchInputs.h"
-#include "Upscaling/VRRelatchReleasePolicy.h"
-#include "Upscaling/VRRenderScaleAuthorityPolicy.h"
-#include "Upscaling/VRRenderScalePreparationPolicy.h"
 #include "Upscaling/VRSubmitCamera.h"
 #include "Upscaling/VRSubmitColorContract.h"
 #include "Upscaling/VRSubmitInputFreshnessPolicy.h"
 #include "Upscaling/VRSubmitInputReusePolicy.h"
+#include "Upscaling/VRSubmitPresentationTypes.h"
+#include "Upscaling/VRSubmitSourceTypes.h"
 #include "Upscaling/VRSubmitStereoBatch.h"
 #include "Upscaling/VRSubmitTemporalSnapshot.h"
 #include "Upscaling/VRVendorRelatchPolicy.h"
+#include "Upscaling/VendorDispatchInputs.h"
 #include "Utils/CaptureRetention.h"
 #include "Utils/LazyShader.h"
 #include "VR/InSceneOverlaySubmitPolicy.h"
@@ -100,7 +99,7 @@ namespace NeuralRendering
 /**
  * @brief Provides upscaling functionality including DLSS, FSR and TAA.
  *
- * This feature handles various upscaling methods and frame generation technologies
+ * This feature handles various upscaling methods and anti-aliasing
  * to improve performance while maintaining visual quality.
  */
 struct Upscaling : Feature
@@ -109,7 +108,6 @@ public:
 	// Feature interface
 	virtual inline std::string GetName() override { return "Upscaling"; }
 	virtual inline std::string GetShortName() override { return "Upscaling"; }
-	virtual inline bool SupportsVR() override { return true; }
 	virtual inline bool IsCore() const override { return true; }
 	virtual inline std::string_view GetCategory() const override { return FeatureCategories::kDisplay; }
 
@@ -119,8 +117,7 @@ public:
 			"Balances image quality and performance with upscaling and anti-aliasing.",
 			{ "DLSS (Deep Learning Super Sampling) support",
 				"FSR (FidelityFX Super Resolution) support",
-				"TAA (Temporal Anti-Aliasing) support",
-				"Frame generation for supported systems" }
+				"TAA (Temporal Anti-Aliasing) support" }
 		};
 	}
 
@@ -154,8 +151,7 @@ public:
 		GamePaused,
 		TemporalSourceStale,
 		MaskVisualization,
-		FrameGeneration,
-		SubmitDeviceUnavailable,
+		SubmitDeviceUnavailable = 9,
 		SubmitPresentationGate,
 		SubmitSourceContractRejected,
 		SubmitResourcePreparationFailed,
@@ -194,8 +190,6 @@ public:
 		bool colorBuffersHDRKnown = false;
 		bool colorBuffersHDR = false;
 		bool hdrRequired = false;
-		bool frameGenerationActive = false;
-		bool frameGenerationGatePassed = false;
 		bool hardMenuBlocked = false;
 		bool lateMenuCompositeReady = false;
 		bool csOverlayOpen = false;
@@ -437,16 +431,11 @@ public:
 		uint renderScaleMode = 1;
 		bool renderScaleLinkedToUpscaling = true;
 		uint perfMode = 1;
-		uint frameLimitMode = 1;
-		uint frameGenerationMode = 0;  // Disabled by default
-		uint frameGenerationForceEnable = 0;
-		bool frameGenerationAllowInMenus = false;
-		bool antiLag2Enabled = false;
 		uint streamlineLogLevel = 0;  // 0=Off, 1=Default, 2=Verbose
-		float sharpnessFSR = REL::Module::IsVR() ? 0.9f : 0.0f;
+		float sharpnessFSR = 0.9f;
 		bool fsrSharedGuideInputs = true;
 		FSRTemporalTuningPolicy::Settings fsrTemporalTuning{};
-		float sharpnessDLSS = REL::Module::IsVR() ? 0.9f : 0.5f;
+		float sharpnessDLSS = 0.9f;
 		uint dlssSharpener = static_cast<uint>(DLSSSharpenerMode::RCAS);
 		bool motionAdaptiveRCAS = false;
 		float motionSharpnessAdjustment = -0.5f;
@@ -817,8 +806,7 @@ public:
 		MissingGlobals,
 		LifecycleDeferred,
 		SubmitStageOwned,
-		MissingMotionVectors,
-		EncodingStarted,
+		EncodingStarted = 6,
 		EncodePrerequisitesMissing,
 		EncodeResolutionInvalid,
 		EncodeStereoLayoutInvalid,
@@ -949,8 +937,6 @@ public:
 	using VRRenderScaleFidelitySnapshot = UpscalingContracts::VRRenderScaleFidelitySnapshot;
 
 	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
-
-
 
 	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
 	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
@@ -1477,7 +1463,7 @@ public:
 
 	struct UpscalingDataCB
 	{
-		float2 dispatchDim;      // Current dispatch/output dimensions (per-eye in VR, full in flat)
+		float2 dispatchDim;      // Current dispatch/output dimensions per eye
 		float2 trueSamplingDim;  // BufferDim.xy * ResolutionScale
 		float2 invTrueSamplingDim;
 		float seamCenterX;
@@ -1486,7 +1472,7 @@ public:
 		float vrSeamHardening;
 		float2 sourceOffset;  // Source offset in combined stereo inputs
 		float2 outputOffset;  // Output offset in per-eye intermediates
-		// Full-eye [minX, maxX) bounds, never the foveated dispatch crop; full texture in flat.
+		// Full-eye [minX, maxX) bounds, never the foveated dispatch crop.
 		float2 sourceSamplingXBounds;
 	};
 
@@ -1540,7 +1526,7 @@ public:
 		float centerHorizontalScale;
 		uint32_t targetOffsetX;
 		uint32_t characterSelectionMode;  // 0=none, 1=character, 2=provider, 3=partial NR
-		uint32_t finalLdrColorMode;  // 0=ordinary, 1=finite/alpha, 2=finite/alpha + UNORM range
+		uint32_t finalLdrColorMode;       // 0=ordinary, 1=finite/alpha, 2=finite/alpha + UNORM range
 		uint32_t fullImage;
 		float blendFalloff;
 		float4 characterMaskBounds;  // normalized character support, or pixel bounds for partial NR
@@ -1558,7 +1544,7 @@ public:
 		float2 centerRectDim;
 		float2 invCenterSourceDim;
 		float2 centerOffset;
-		float4 tuning;  // x=centerScale, y=centerFeather, z=centerHorizontalScale, w=blendFalloff
+		float4 tuning;          // x=centerScale, y=centerFeather, z=centerHorizontalScale, w=blendFalloff
 		float4 exteriorPolicy;  // xy=protected output support in UV, z=discard exterior
 	};
 
@@ -1588,7 +1574,7 @@ public:
 
 	struct CameraMotionVectorsCB
 	{
-		float4x4 curViewProjUnjitteredInverse[2];  // index 1 unused in flat
+		float4x4 curViewProjUnjitteredInverse[2];
 		float4x4 prevViewProjUnjittered[2];
 	};
 
@@ -1632,27 +1618,7 @@ public:
 	ConstantBuffer* foveatedSpatialCompositeCB = nullptr;
 	ConstantBuffer* peripheryTAACB = nullptr;
 
-	// Runtime state
-	bool isWindowed = false;
-	bool lowRefreshRate = false;
-	std::atomic_bool d3d12SwapChainActive{ false };
-
-	// Timing and scaling
-	double refreshRate = 0.0f;
 	float2 resolutionScale = { 1.0f, 1.0f };
-	LARGE_INTEGER qpf;
-	int64_t frameLimitDeadline = 0;
-	int64_t frameLimitInterval = 0;
-
-	// FG FPS Measurement for Overlay
-	bool IsFrameGenerationDx12PathActive() const;
-	/** Returns whether current settings, menus and provider health permit preparing inputs. */
-	bool ShouldPrepareFrameGeneration() const;
-	/** Uses the prepared frame's menu decision while retaining live provider safety gates. */
-	bool ShouldUseFrameGenerationThisFrame() const;
-	/** Invalidates copied inputs after presentation or before replacing their resources. */
-	void InvalidateFrameGenerationInputs() noexcept;
-	bool IsFrameGenerationActive() const;
 	bool IsUpscalingActive() const;
 
 	// Feature interface overrides
@@ -1719,7 +1685,7 @@ public:
 	[[nodiscard]] bool IsNeuralRenderingHardwareSupported() const noexcept;
 	/** Returns the installed, supported and loaded NR enable preference. */
 	[[nodiscard]] bool IsNeuralRenderingEnabled() const noexcept;
-	/** Enabled pre-DLSS NR requires compatible profiles; physical Render Scale is VR-only. */
+	/** Pre-DLSS NR requires compatible profiles and active Render Scale. */
 	[[nodiscard]] bool IsNeuralRenderingRenderScaleRequired() const noexcept;
 	/** User-facing incompatible setting, or null when the profile supports the NR route. */
 	[[nodiscard]] const char* GetNeuralRenderingUpscalingProfileBlocker(NeuralRendering::RenderingMode a_mode, UpscaleMethod a_method, uint32_t a_qualityMode, bool a_renderScaleMode) const noexcept;
@@ -1728,13 +1694,11 @@ public:
 	/** Requires a compatible pending profile and, for pre-DLSS NR, active scaled targets. */
 	[[nodiscard]] bool IsNeuralRenderingUpscalingAvailable() const noexcept;
 	[[nodiscard]] bool IsNeuralRenderingUpscalingAvailable(NeuralRendering::RenderingMode a_mode) const noexcept;
-	/** Flat frame-generation requests and DX12 ownership block NR; VR ignores the saved request. */
-	[[nodiscard]] bool IsNeuralRenderingFrameGenerationBlocked() const noexcept;
 	[[nodiscard]] bool IsNeuralRenderingRequested() const noexcept;
 	[[nodiscard]] NeuralRendering::RenderingMode GetNeuralRenderingMode() const noexcept;
 	[[nodiscard]] NeuralRendering::PipelineArrangement GetNeuralRenderingArrangement() const noexcept;
 	bool neuralRenderingFeatureAvailable = false;
-	/** Return the effective curve, neutral when disabled or outside VR. */
+	/** Return the effective curve, neutral when disabled. */
 	float GetFoveatedBlendFalloff() const;
 	/** Set the saved VR curve and invalidate affected temporal/frame state. */
 	bool SetFoveatedBlendCurve(bool a_enabled, float a_falloff);
@@ -1815,13 +1779,12 @@ public:
 	uint32_t GetRuntimeQualityMode() const;
 	uint32_t GetRuntimeDLSSPreset() const;
 	bool GetRuntimeFSR4Enabled() const;
-	/** Shared menu/DevBench admission: VR only, with no active GPU performance capture. */
+	/** Block menu and DevBench changes during GPU performance capture. */
 	[[nodiscard]] bool CanChangeFSRSharedGuideInputs() const noexcept;
 	/** Updates live and savable preferences on the UI/main thread without releasing imported resources. */
 	bool SetFSRSharedGuideInputsEnabled(bool a_enabled) noexcept;
 	DLSSSharpenerMode GetDLSSSharpenerMode() const;
 	bool ShouldApplyDLSSSharpening() const;
-	bool ShouldRouteDLSSMainPassThroughSharpener() const;
 	const RuntimeResolutionPlan& GetRuntimeResolutionPlan() const;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	/** @brief Returns fixed-path progress without affecting release dispatch behavior. */
@@ -1865,8 +1828,6 @@ public:
 	}
 	bool IsVRStartupNativeFallbackSavedIntentActive() const;
 	bool CanRetryVRStartupNativeFallbackFromCSMenu(bool a_forceMemorySample = false);
-	/** Explicit VR intent uses atomic admission; a_allowDefer applies only outside VR. */
-	void SetVRRenderScaleModeRequested(bool a_enabled, const char* a_reason = nullptr, bool a_allowDefer = false, VRUpscalingTransitionOrigin a_origin = VRUpscalingTransitionOrigin::CSMenu);
 	bool IsPerfModeActive() const;
 	bool IsPerfModePresentationActive() const;
 	bool IsPresentationUpscalingActive() const;
@@ -1950,9 +1911,10 @@ public:
 	void CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod);
 	void DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod);
 
-	Util::LazyShader<ID3D11ComputeShader> encodeTexturesCS[5];          // One for each UpscaleMethod
-	Util::LazyShader<ID3D11ComputeShader> encodeTexturesCSDepthOutput;  // FSR: converts game depth to typed R32_FLOAT for FidelityFX
-	ID3D11ComputeShader* GetEncodeTexturesCS();
+	Util::LazyShader<ID3D11ComputeShader> encodeTexturesCS;
+	Util::LazyShader<ID3D11ComputeShader> encodeTexturesDLSSCS;
+	Util::LazyShader<ID3D11ComputeShader> encodeTexturesFSRCS;
+	ID3D11ComputeShader* GetEncodeTexturesCS(UpscaleMethod a_method);
 
 	Util::LazyShader<ID3D11PixelShader> depthRefractionUpscalePS;
 	ID3D11PixelShader* GetDepthRefractionUpscalePS();
@@ -2169,10 +2131,10 @@ private:
 
 public:
 	// Helper to create/resize per-eye buffers matching source formats
-	bool CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
+	bool CreateVRIntermediateTextures(UpscaleMethod upscaleMethod, uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
 		ID3D11Resource* colorSrc, ID3D11Resource* mvecSrc, ID3D11Resource* reactiveSrc, ID3D11Resource* transparencySrc, uint32_t contractGeneration = 0,
 		const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions = nullptr);
-	void EnsureVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
+	void EnsureVRIntermediateTextures(UpscaleMethod upscaleMethod, uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
 		ID3D11Resource* colorSrc, ID3D11Resource* mvecSrc, ID3D11Resource* reactiveSrc, ID3D11Resource* transparencySrc, uint32_t contractGeneration = 0,
 		const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions = nullptr);
 	bool EnsureVRPresentationTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
@@ -2561,14 +2523,10 @@ public:
 		ID3D11UnorderedAccessView* mainUAV = nullptr;
 		CommonVendorTextureContract reactiveMask;
 		CommonVendorTextureContract transparencyMask;
-		CommonVendorTextureContract motionVectors;
-		CommonVendorTextureContract runtimeFsrDepth;
 		CommonVendorTextureContract sharpener;
 	};
 	Texture2D* reactiveMaskTexture = nullptr;
 	Texture2D* transparencyCompositionMaskTexture = nullptr;
-	Texture2D* motionVectorCopyTexture = nullptr;
-	Texture2D* runtimeFsrDepthTexture = nullptr;
 	Texture2D* sharpenerTexture = nullptr;
 	bool dlssUpscaleOutputInSharpenerTexture = false;
 	eastl::unique_ptr<Texture2D> foveatedCenterColorIn[2];
@@ -2703,12 +2661,10 @@ public:
 
 	// Static instances instead of singletons
 	static inline Streamline streamline;
-	static inline FidelityFX fidelityFX;  ///< AMD FidelityFX runtime for FSR upscaling and frame generation
+	static inline FidelityFX fidelityFX;  ///< AMD FidelityFX runtime for FSR upscaling
 	static inline DX12SwapChain dx12SwapChain;
 	static inline RCAS rcas;                ///< Standalone RCAS sharpening for DLSS
 	static inline LumaSharpen lumaSharpen;  ///< Luma-only adaptive unsharp mask for DLSS
-
-	Util::LazyShader<ID3D11PixelShader> copyDepthToSharedBufferPS;
 
 	winrt::com_ptr<ID3D11ComputeShader> copyRawDepthRegionCS;
 	winrt::com_ptr<ID3D11Buffer> copyRawDepthRegionCB;
@@ -2724,7 +2680,6 @@ public:
 	bool depthUpscaleUseWideKernel = false;
 	bool historyResetRequested = true;
 	bool historyResetThisFrame = false;
-	NeuralRendering::PreDlssInputHistory flatDlssInputHistory;
 	std::atomic<uint32_t> neuralTemporalAdmissionLatch{ 0 };
 	mutable std::mutex neuralCombatPauseMutex;
 	mutable NeuralRendering::CombatPausePolicy neuralCombatPause;
@@ -3451,10 +3406,6 @@ private:
 
 public:
 	std::atomic_bool vrRenderScaleResourceTrackingSyncPending{ false };
-	/** Publishes readiness only after both motion and depth inputs have been copied. */
-	void PrepareFrameGenerationInputs();
-	/** Returns false without copying when required shaders or resources are unavailable. */
-	bool CopySharedD3D12Resources();
 	void PostDisplay();
 	/** Reports successful interface-hook installation during startup. */
 	bool HasMenuInterfaceHook() const { return menuInterfaceHookInstalled; }
@@ -3633,9 +3584,9 @@ public:
 	float2 GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool usePeripheryTAAProfile = false) const;
 	std::array<float2, 2> GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile = false) const;
 	bool GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye, uint32_t& a_inputHeight, uint32_t& a_outputWidthPerEye, uint32_t& a_outputHeight) const;
-	bool BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool isVR, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod a_upscaleMethod, bool usePeripheryTAAProfile = false, const ActiveUpscalingFoveatedProfile* sharedMaskProfile = nullptr);
+	bool BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod a_upscaleMethod, bool usePeripheryTAAProfile = false, const ActiveUpscalingFoveatedProfile* sharedMaskProfile = nullptr);
 	bool GetFoveatedEncodeRegions(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, UpscaleMethod a_upscaleMethod, bool usePeripheryTAAProfile, bool usePeripheryTAAPath, std::array<FoveatedEncodeRegion, 2>& outRegions);
-	bool EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Resource* motionVectors, ID3D11Resource* depthSource, uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool copyDepthInput = true, bool allowFoveatedRegionEncode = false, bool* encodedFoveatedRegions = nullptr, uint32_t contractGeneration = 0, uint32_t eyeMask = 0x3u);
+	bool EncodeSubmitStageVRInputs(UpscaleMethod upscaleMethod, ID3D11Resource* colorSource, ID3D11Resource* motionVectors, ID3D11Resource* depthSource, uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool copyDepthInput = true, bool allowFoveatedRegionEncode = false, bool* encodedFoveatedRegions = nullptr, uint32_t contractGeneration = 0, uint32_t eyeMask = 0x3u);
 	bool StretchSubmitStageEyeOutput(uint32_t eyeIndex, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight);
 	bool DispatchSubmitStageColorRegion(ID3D11ShaderResourceView* sourceSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t sourceTextureWidth, uint32_t sourceTextureHeight, uint32_t sourceOffsetX, uint32_t sourceOffsetY, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight, uint32_t outputOffsetX, uint32_t outputOffsetY, const char* perfLabel);
 	/** Legal eye/crop extraction from a depth SRV into numeric raw R32_FLOAT depth. */
@@ -3748,9 +3699,6 @@ public:
 	bool PrepareReducedResolutionNeuralOutputTarget(uint32_t eye, NeuralRendering::RendererApplyArgs& args, bool fuseSelection);
 	/** Builds a complete low-resolution candidate before DLSS consumes either eye. */
 	bool PrepareReducedResolutionNeuralOutput(uint32_t eye, const NeuralRendering::RendererApplyArgs& args);
-	/** Prepares a private mono C candidate; failure leaves the original DLSS input untouched. */
-	bool PrepareFlatReducedResolutionNeuralInput(ID3D11Resource* color, ID3D11Resource* depth,
-		ID3D11Resource* motion, NeuralStereoRouteSnapshot& route) noexcept;
 	/** Resolves immutable staged character-isolation inputs for one eye. */
 	bool ResolveCharacterCompositeInputs(
 		uint32_t a_eyeIndex,
@@ -3849,16 +3797,8 @@ public:
 	 */
 	void ApplySharpening();
 
-	static void TimerSleepQPC(int64_t targetQPC, int64_t frequency);
-
-	void FrameLimiter();
-
-	static double GetRefreshRate(HWND a_window);
-
 	// Unified interface methods - external code should use these instead of direct access
 	void LoadUpscalingSDKs();  // Loads all SDKs at once
-	void SetUIBuffer();
-	HANDLE GetFrameLatencyWaitableObject() const;
 
 	// Backend interface methods
 	bool IsBackendInitialized() const;
@@ -3866,9 +3806,6 @@ public:
 	bool UpgradeBackendInterface(void** ppInterface);
 	bool SetBackendD3DDevice(ID3D11Device* device);
 	bool PostBackendDevice();
-
-	// Module availability methods
-	bool HasFrameGenModule() const;
 
 	/** @brief Loads and resolves the unconditional Interior/Exterior CSX rows from VRFpsStabilizer.ini. */
 	bool LoadVRFpsStabilizerConfig(VRFpsStabilizerConfig& a_config, std::string& a_error) const;
@@ -3881,17 +3818,6 @@ public:
 	/** @return True when the session configuration automatically owns save-load profile reconciliation. */
 	bool IsVRFpsStabilizerSyncActive() const;
 
-	// Proxy interface methods
-	void SetProxyD3D11Device(ID3D11Device* device);
-	void SetProxyD3D11DeviceContext(ID3D11DeviceContext* context);
-	bool TryBeginProxyCreation() noexcept;
-	void CreateProxySwapChain(
-		IDXGIAdapter* adapter,
-		DXGI_SWAP_CHAIN_DESC backendSwapChainDesc,
-		DXGI_SWAP_CHAIN_DESC publicSwapChainDesc);
-	void CreateProxyInterop();
-	IDXGISwapChain* GetProxySwapChain();
-	bool ResetProxyCreationState() noexcept;
 	bool IsOpenCompositeUpscalingBlocked(bool a_forceRefresh = false) const;
 	void ClearVRDirectUpscaledEyeOutput(uint32_t eyeIndex, ID3D11UnorderedAccessView* colorUAV, ID3D11ShaderResourceView* depthSRV,
 		uint32_t depthWidthPerEye, uint32_t depthHeight, uint32_t colorWidthPerEye, uint32_t colorHeight, uint32_t colorOffsetX = 0);
@@ -3911,7 +3837,6 @@ private:
 	void DrawNeuralRenderingCropControl(bool a_showDiagnostics);
 	bool neuralRenderingReplacedFovTaa = false;
 	std::once_flag upscalingSDKLoadOnce;
-	std::atomic_bool frameGenerationPrepared{ false };
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::atomic<VRMainPassDispatchStage> vrMainPassDispatchLastStage{ VRMainPassDispatchStage::None };
 	std::atomic_uint32_t vrMainPassDispatchLastFrame{ 0 };
@@ -4627,12 +4552,6 @@ private:
 	struct Main_PostProcessing
 	{
 		static void thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5);
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct SetScissorRect
-	{
-		static void thunk(RE::BSGraphics::Renderer* This, int a_left, int a_top, int a_right, int a_bottom);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 

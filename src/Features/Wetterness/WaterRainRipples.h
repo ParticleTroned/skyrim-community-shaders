@@ -2,7 +2,7 @@
 
 namespace WaterRainRipples
 {
-	/** Installs the SE/AE/VR hook once at PostPostLoad, unless Splashes of Storms owns it. */
+	/** Installs the VR hook once at PostPostLoad, unless Splashes of Storms owns it. */
 	void Install();
 	/** Reports whether Splashes of Storms owns native rain-ripple visibility. */
 	bool IsExternallyControlled();

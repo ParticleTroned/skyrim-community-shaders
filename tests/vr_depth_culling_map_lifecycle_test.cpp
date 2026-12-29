@@ -147,7 +147,6 @@ namespace globals
 	State* state = &testState;
 	namespace game
 	{
-		bool isVR = true;
 		RE::UI* ui = nullptr;
 	}
 	namespace features
@@ -521,9 +520,6 @@ namespace
 			"Unrelated or null menu event invalidated culling state");
 		RE::UI ui;
 		globals::game::ui = &ui;
-		globals::game::isVR = false;
-		RegisterMapEvents();
-		globals::game::isVR = true;
 		REL::runtimeVersion = 0;
 		RegisterMapEvents();
 		Require(ui.subscriptions == 0, "Registration ignored the supported runtime gate");

@@ -24,7 +24,6 @@ namespace
 		{
 			globals::state = &state;
 			globals::game::renderer = &renderer;
-			globals::game::isVR = true;
 			physicalMenu = otherMenu = unresolvedStabilizer = false;
 			deferMask = true;
 			g_vrMenuPresentationTailEndFrame = 0;
@@ -158,10 +157,10 @@ namespace
 		Require(!u.ShouldClearHMDMaskInPhase(Phase::SubmitStageInput), "Ordinary phase gate bypassed startup deferral before proof");
 		Require(u.SanitizeInput(0, true, true, 0) && u.inputDeferralBypasses == 1, "Startup proof did not authorize private input sanitation");
 		Require(u.lastMaskDispatch.color == &fixture.inputViews[0] && u.lastMaskDispatch.depth == &fixture.depthView &&
-				u.lastMaskDispatch.inputWidth == 64 && u.lastMaskDispatch.inputHeight == 48 &&
-				u.lastMaskDispatch.outputWidth == 64 && u.lastMaskDispatch.outputHeight == 48 &&
-				u.lastMaskDispatch.inputX == 0 && u.lastMaskDispatch.inputY == 0 &&
-				u.lastMaskDispatch.outputX == 0 && u.lastMaskDispatch.outputY == 0 && u.lastMaskDispatch.bypass,
+					u.lastMaskDispatch.inputWidth == 64 && u.lastMaskDispatch.inputHeight == 48 &&
+					u.lastMaskDispatch.outputWidth == 64 && u.lastMaskDispatch.outputHeight == 48 &&
+					u.lastMaskDispatch.inputX == 0 && u.lastMaskDispatch.inputY == 0 &&
+					u.lastMaskDispatch.outputX == 0 && u.lastMaskDispatch.outputY == 0 && u.lastMaskDispatch.bypass,
 			"Startup input dispatched the wrong resources, eye extent or offsets");
 		u.RecordVRPostLoadHMDMaskRepair(Phase::SubmitStageInput, 0, &fixture.inputViews[0], &fixture.depthView,
 			64, 48, 64, 48, 0, 0, 0, 0, true);
@@ -169,19 +168,19 @@ namespace
 			"Private input sanitation was counted as accepted compositor output");
 		fixture.Release();
 		Require(u.vrReleasedStartupMask.transitionEpoch == 4 && u.vrReleasedStartupMask.loadingSerial == fixture.loadingSerial &&
-				u.vrReleasedStartupMask.generation == 9 && !u.IsVRInitialLoadPresentationProtectionActive() &&
-				u.vrPostLoadCompositorHoldState == uint32_t(Hold::Idle),
+					u.vrReleasedStartupMask.generation == 9 && !u.IsVRInitialLoadPresentationProtectionActive() &&
+					u.vrPostLoadCompositorHoldState == uint32_t(Hold::Idle),
 			"Actual accepted stereo publication did not preserve the exact startup tuple through hold cleanup");
 		Require(!u.CanContinueVRStartupSubmitMasks(), "Stabilizing state was treated as the first Active frame");
 		fixture.FirstActiveFrame();
 		Require(deferMask && u.CanContinueVRStartupSubmitMasks() && u.ShouldClearHMDMaskInPhase(Phase::SubmitStageInput) &&
-				u.ShouldClearHMDMaskInPhase(Phase::SubmitStageOutput) && !u.ShouldClearHMDMaskInPhase(Phase::PerEyeInput) &&
-				!u.ShouldClearHMDMaskInPhase(Phase::SubmitStageFoveatedOutput),
+					u.ShouldClearHMDMaskInPhase(Phase::SubmitStageOutput) && !u.ShouldClearHMDMaskInPhase(Phase::PerEyeInput) &&
+					!u.ShouldClearHMDMaskInPhase(Phase::SubmitStageFoveatedOutput),
 			"First Active frame did not retain only the accepted submit-stage input/output masks");
 		Require(!u.CanActivateVRRenderScaleDuringStartupGrace(4) && fixture.state.saveLoad && fixture.state.worldLoad,
 			"Post-release masking reopened startup activation or changed save/load persistence");
 		Require(u.SanitizeInput(1, true, true, 1) && u.lastMaskDispatch.color == &fixture.inputViews[1] &&
-				u.lastMaskDispatch.inputX == 64 && !u.lastMaskDispatch.bypass,
+					u.lastMaskDispatch.inputX == 64 && !u.lastMaskDispatch.bypass,
 			"First Active frame did not dispatch the current right eye through the ordinary phase gate");
 		tickMs = 10000;
 		Require(u.CanContinueVRStartupSubmitMasks(), "Expired admission budget revoked an already accepted current stereo release");
@@ -212,7 +211,8 @@ namespace
 		Fixture fixture;
 		auto& u = fixture.upscaling;
 		Require(!u.SanitizeInput(0, false, false, 0) && !u.SanitizeInput(0, false, true, 1) &&
-				!u.SanitizeInput(0, true, true, 2), "Missing current or peer producer proof admitted an input");
+					!u.SanitizeInput(0, true, true, 2),
+			"Missing current or peer producer proof admitted an input");
 		Require(u.SanitizeInput(0, false, true, 0), "Proven current eye unnecessarily required peer freshness");
 		u.clearSucceeds = false;
 		Require(!u.SanitizeInput(0, true, true, 0) && u.vrPostLoadCompositorHoldSubmitRepair.eyeMaskState == 0,
@@ -284,7 +284,9 @@ namespace
 			uint64_t token = 0;
 			Upscaling::VRPostLoadCompositorKeepaliveSubmission keepalive;
 			Require(u.ShouldSuppressVRPostLoadCompositorSubmit(vr::Eye_Left, &texture, &bounds,
-					&observation, 20, token, keepalive) && !token && keepalive.IsValid(), message);
+						&observation, 20, token, keepalive) &&
+						!token && keepalive.IsValid(),
+				message);
 			Require(u.vrPostLoadCompositorHoldCandidateEyeMaskState == 0 && u.vrReleasedStartupMask.generation == 0,
 				"Rejected compositor observation contributed candidate or accepted-release evidence");
 		};
@@ -333,17 +335,18 @@ namespace
 				Upscaling::VRPostLoadCompositorKeepaliveSubmission keepalive;
 				uint64_t token = 0;
 				Require(u.ShouldSuppressVRPostLoadCompositorSubmit(static_cast<vr::EVREye>(eye), &texture, &bounds,
-						&observation, cycle, token, keepalive) && !token && keepalive.IsValid(),
+							&observation, cycle, token, keepalive) &&
+							!token && keepalive.IsValid(),
 					"Stabilizing candidate did not produce its keepalive submission");
 				Require(u.CompleteVRPostLoadCompositorSubmit(static_cast<vr::EVREye>(eye), vr::VRCompositorError_None,
-						0, keepalive.token, cycle, scope) == Upscaling::VRPostLoadCompositorKeepaliveDisposition::Accepted,
+							0, keepalive.token, cycle, scope) == Upscaling::VRPostLoadCompositorKeepaliveDisposition::Accepted,
 					"Accepted keepalive was not recorded by the production completion handler");
 				u.EndVRPostLoadCompositorSubmitScope(scope);
 			}
 			fixture.Advance();
 		}
 		Require(u.vrPostLoadCompositorHoldState == uint32_t(Hold::ReleaseScheduled) &&
-				u.vrPostLoadCompositorKeepaliveOccupiedEyeMask == 3 && !u.vrReleasedStartupMask.generation,
+					u.vrPostLoadCompositorKeepaliveOccupiedEyeMask == 3 && !u.vrReleasedStartupMask.generation,
 			"Keepalive completion invented release evidence or lost occupied stereo");
 		fixture.PrepareEye(0);
 		uint64_t token = 0;
@@ -358,8 +361,8 @@ namespace
 		Fixture unavailable;
 		unavailable.upscaling.keepaliveSucceeds = false;
 		Require(!unavailable.upscaling.ConsiderCandidate(0, 40, token, false) && !token &&
-				!unavailable.upscaling.IsVRInitialLoadPresentationProtectionActive() &&
-				!unavailable.upscaling.vrReleasedStartupMask.generation,
+					!unavailable.upscaling.IsVRInitialLoadPresentationProtectionActive() &&
+					!unavailable.upscaling.vrReleasedStartupMask.generation,
 			"Missing keepalive left a no-submit hold active or published a vendor release");
 	}
 
@@ -381,7 +384,8 @@ namespace
 			const auto nextSerial = f.BeginNextLoad();
 			++f.upscaling.vrPostLoadCompositorHoldEpoch;
 			f.upscaling.vrPostLoadCompositorHoldLoadingSerial = nextSerial;
-		}, "Old submit token published evidence for a new loading hold");
+		},
+			"Old submit token published evidence for a new loading hold");
 		Fixture fixture;
 		fixture.Schedule();
 		const auto left = fixture.Attempt(0, 30);
@@ -403,8 +407,9 @@ namespace
 			Require(fixture.upscaling.CanContinueVRStartupSubmitMasks(), "Post-release invalidation setup failed");
 			invalidate(fixture);
 			Require(!fixture.upscaling.CanContinueVRStartupSubmitMasks() &&
-					!fixture.upscaling.ShouldClearHMDMaskInPhase(Phase::SubmitStageInput) &&
-					!fixture.upscaling.ShouldClearHMDMaskInPhase(Phase::SubmitStageOutput), message);
+						!fixture.upscaling.ShouldClearHMDMaskInPhase(Phase::SubmitStageInput) &&
+						!fixture.upscaling.ShouldClearHMDMaskInPhase(Phase::SubmitStageOutput),
+				message);
 		};
 		reject([](auto& f) { f.BeginNextLoad(); }, "New load reused an earlier startup release");
 		reject([](auto& f) { ++f.upscaling.presentationContract.targetEpoch; }, "New profile reused an earlier startup release");

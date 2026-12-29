@@ -114,7 +114,7 @@ struct ABComparisonRunner::Impl
 	double settleSeconds = 5, readySince = 0, phaseStarted = 0, deadline = 0, nextPublication = 0;
 	uint32_t cell = 0, lastUpdateFrame = UINT32_MAX;
 	uint64_t epoch = 0, consumed = 0, latest = 0;
-	bool haveEpoch = false, vr = false, profilerWasEnabled = false, profilerOwned = false;
+	bool haveEpoch = false;
 	bool reopenMenu = false, restored = true, superseded = false, cancelled = false, mustRestore = false, restorationApplied = false;
 	bool Active() const { return phase == "settling" || phase == "measuring" || phase == "draining" || phase == "restoring"; }
 	bool OwnsSettings() const { return Active() || (mustRestore && !restored && !superseded); }
@@ -230,7 +230,6 @@ struct ABComparisonRunner::Impl
 		seconds = duration;
 		settleSeconds = settle;
 		cell = Cell();
-		vr = globals::game::isVR;
 		timingDefinitions = ProfilingRenderer::GetFrameTimingDefinitions();
 		haveEpoch = false;
 		epoch = consumed = latest = 0;
@@ -238,10 +237,6 @@ struct ABComparisonRunner::Impl
 		cancelled = superseded = mustRestore = false;
 		restored = true;
 		label = request.at("action").get<std::string>() + ": " + preset;
-		profilerWasEnabled = globals::profiler->IsUserEnabled();
-		profilerOwned = !vr && !profilerWasEnabled;
-		if (profilerOwned)
-			globals::profiler->SetUserEnabled(true);
 		reopenMenu = globals::menu->IsEnabled;
 		phase = "settling";
 		phaseStarted = Now();
@@ -277,10 +272,6 @@ struct ABComparisonRunner::Impl
 		if (resultIoPaused)
 			MenuUI::PerformanceResultsPage::GetStore().Resume();
 		resultIoPaused = false;
-		if (profilerOwned && globals::profiler &&
-			globals::profiler->GetBoundedCaptureProgress().state != Profiler::CaptureSessionState::Running)
-			globals::profiler->SetUserEnabled(false);
-		profilerOwned = false;
 		camera.Release();
 		phase = !failure.empty() ? "failed" : cancelled ? "cancelled" :
 		                                                  "completed";
@@ -329,30 +320,19 @@ struct ABComparisonRunner::Impl
 
 	void Collect(const ProfilingRenderer::PerformanceTimingSummary& summary)
 	{
-		const uint64_t sourceEpoch = vr ? summary.vrTimingEpoch : summary.flatTimingEpoch;
+		const uint64_t sourceEpoch = summary.vrTimingEpoch;
 		if (!haveEpoch) {
 			epoch = sourceEpoch;
 			haveEpoch = true;
 		} else {
 			Require(epoch == sourceEpoch, "timing source reset during comparison");
 		}
-		latest = vr ? summary.vrLatestFrameIndex : summary.flatPresentId;
-		if (vr) {
-			for (const auto& sample : summary.vrSamples) {
-				if (sample.frameIndex <= consumed)
-					continue;
-				consumed = sample.frameIndex;
-				Require(ABComparison::Add(intervals, consumed, { sample.hasFrame ? std::optional(sample.frameMs) : std::nullopt, sample.hasGpu ? std::optional(sample.gpuMs) : std::nullopt, sample.hasCpu ? std::optional(sample.cpuMs) : std::nullopt }), "comparison sample capacity exhausted");
-			}
-		} else {
-			for (const auto& sample : summary.flatSamples) {
-				if (sample.presentId <= consumed)
-					continue;
-				if (!sample.resolved)
-					break;
-				consumed = sample.presentId;
-				Require(ABComparison::Add(intervals, consumed, { sample.hasFrame ? std::optional(sample.frameMs) : std::nullopt, sample.hasGpu ? std::optional(sample.gpuMs) : std::nullopt, sample.hasCpu ? std::optional(sample.cpuMs) : std::nullopt }), "comparison sample capacity exhausted");
-			}
+		latest = summary.vrLatestFrameIndex;
+		for (const auto& sample : summary.vrSamples) {
+			if (sample.frameIndex <= consumed)
+				continue;
+			consumed = sample.frameIndex;
+			Require(ABComparison::Add(intervals, consumed, { sample.hasFrame ? std::optional(sample.frameMs) : std::nullopt, sample.hasGpu ? std::optional(sample.gpuMs) : std::nullopt, sample.hasCpu ? std::optional(sample.cpuMs) : std::nullopt }), "comparison sample capacity exhausted");
 		}
 	}
 
@@ -394,7 +374,7 @@ struct ABComparisonRunner::Impl
 			return;
 		}
 		RequireEnvironment();
-		Require(Cell() == cell && globals::game::isVR == vr, "scene changed during comparison");
+		Require(Cell() == cell, "scene changed during comparison");
 		Require(!globals::menu->IsEnabled, "menu opened during comparison");
 		Require(!ABTestingManager::GetSingleton()->IsEnabled() && globals::profiler->GetBoundedCaptureProgress().state != Profiler::CaptureSessionState::Running, "measurement ownership changed");
 		Require(now <= deadline, "comparison deadline exceeded");
@@ -406,12 +386,8 @@ struct ABComparisonRunner::Impl
 			readySince = 0;
 			return;
 		}
-		if (!vr) {
-			Require(globals::profiler->IsUserEnabled(), "profiler disabled during comparison");
-			globals::profiler->RequestCapture();
-		}
 		const auto summary = ProfilingRenderer::CaptureFrameTimingSummary(false);
-		const bool timingAvailable = vr ? summary.vrTiming && summary.vrLatestFrameIndex != 0 : summary.flatTiming && summary.flatPresentId != 0;
+		const bool timingAvailable = summary.vrLatestFrameIndex != 0;
 		if (timingAvailable)
 			Collect(summary);
 		const bool ready = SettingsReady() && timingAvailable;
@@ -483,9 +459,8 @@ struct ABComparisonRunner::Impl
 											   "cpu"] = MetricJson(metrics[i]);
 		}
 		const auto& frame = metrics[0];
-		const auto& gpu = metrics[1];
-		result["headlineMetric"] = vr ? "gpu" : "frame";
-		result["headroomOnly"] = !vr && frame.valid && frame.verdict == 0 && gpu.valid && gpu.verdict != 0;
+		result["headlineMetric"] = "gpu";
+		result["headroomOnly"] = false;
 		result["baselineFps"] = frame.valid && frame.baseline > 0 ? json(1000.0 / frame.baseline) : json(nullptr);
 		result["changeFps"] = frame.valid && frame.change > 0 ? json(1000.0 / frame.change) : json(nullptr);
 		return result;

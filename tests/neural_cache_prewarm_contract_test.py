@@ -108,7 +108,7 @@ class CacheContracts(unittest.TestCase):
         owner = body(read(NR / "Renderer.cpp"), "bool Renderer::ServicePrewarm(")
         self.assertIn("if (!lock.owns_lock())\n\t\t\treturn false;", owner)
         self.assertNotIn("PrepareFullResolutionNeuralInputs", service)
-        self.assertIn("PrewarmConfigurationBlocker(settings, globals::game::isVR)", service)
+        self.assertIn("PrewarmConfigurationBlocker(settings)", service)
         self.assertNotIn("IsDeveloperMode", service)
         self.assertNotIn("GetLogLevel", service)
         status = schema["outputSchema"]["properties"]["neuralRendering"]["properties"]["prewarmConfiguration"]

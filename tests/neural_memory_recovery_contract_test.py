@@ -308,7 +308,7 @@ class MemoryRecoveryContracts(unittest.TestCase):
         self.assertLess(maintenance.index("Util::RendererOwnership owner"), maintenance.index("std::unique_lock"))
         self.assertLess(maintenance.index("if (!owner)"), maintenance.index("state_->ServiceRetainedBackendLocked("))
         frame = body(UPSCALING, "void Upscaling::Reset()", "")
-        self.assertLess(frame.index("ServiceBackendMaintenance(settings.neuralRenderingEnabled)"), frame.index("!globals::game::isVR"))
+        self.assertLess(frame.index("ServiceBackendMaintenance(settings.neuralRenderingEnabled)"), frame.index("ServiceVRMenuShaders()"))
         reset = body(RENDERER, "bool Renderer::Reset(")
         self.assertIn("state_->ResetLocked(false, false, a_policy)", reset)
 

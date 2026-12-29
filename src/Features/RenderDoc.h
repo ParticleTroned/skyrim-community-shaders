@@ -94,7 +94,6 @@ public:
 		return { "Capture rendering frames and manage recorded files for inspection in RenderDoc.",
 			{ "Capture setup and frame count", "Capture comments and file location", "Capture storage usage and recorded-file management" } };
 	}
-	bool SupportsVR() override { return true; }
 	std::string_view GetShaderDefineName() override { return ""; }
 	bool HasShaderDefine(RE::BSShader::Type) override { return false; };
 

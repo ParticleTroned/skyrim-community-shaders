@@ -26,7 +26,7 @@ void Check(bool condition, const char* message)
 void CheckManagedFovLayerMigration()
 {
 	using namespace FoveatedMaskCalibration;
-	REL::Module::vr = true;
+
 	for (const bool shared : { false, true }) {
 		for (const bool explicitFlag : { false, true }) {
 			Upscaling::Settings legacy;
@@ -166,7 +166,7 @@ struct FeatureLoadFixture
 void CheckLegacyTaaMigration()
 {
 	using namespace FoveatedMaskCalibration;
-	REL::Module::vr = true;
+
 	Upscaling::Settings legacy;
 	legacy.foveatedVendorDispatch = true;
 	legacy.foveatedDisableOuterFeather = false;
@@ -335,9 +335,6 @@ void CheckLegacyTaaMigration()
 	old["periphery_taa_enable"] = false;
 	Check(!HasLegacyTaaProfile(old.get<Upscaling::Settings>()), "Legacy TAA-off settings must remain off");
 	old["periphery_taa_enable"] = true;
-	REL::Module::vr = false;
-	Check(!HasLegacyTaaProfile(old.get<Upscaling::Settings>()), "SE/AE must not acquire VR compatibility state");
-	REL::Module::vr = true;
 	loaded = old.get<Upscaling::Settings>();
 	loaded.periphery_taa_enable = false;
 	loaded.foveatedMaskSetup = CaptureSetupConfirmation(loaded);
@@ -444,8 +441,8 @@ int main()
 		from_json(json::object(), settings);
 		Check(settings.neuralRenderingPauseInCombat, "Missing combat settings must default on");
 	}
-	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
+	{
+
 		Upscaling::Settings settings;
 		settings.foveatedPeripheryMaskVisualization = true;
 		settings.foveatedCenterArea = .65f;

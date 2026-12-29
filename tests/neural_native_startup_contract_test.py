@@ -31,7 +31,7 @@ class NativeStartupContracts(unittest.TestCase):
         self.assertIn("nativeStartup_.active || NeedsNativeStartupLocked(a_args, resources)", sequential)
         self.assertIn("return ApplyBatchLocked(a_args, a_outcome, a_memoryAdmitted)", sequential)
         self.assertIn("outcome.evaluationAttemptedFeatureSlotMask != 0 && !outcome.startupDeferred", UPSCALING)
-        self.assertIn("NeuralRendering::IsCompleteNeuralImageResult(summary.successfulEyeMask, summary.bypassedEyeMask, globals::game::isVR)", UPSCALING)
+        self.assertIn("NeuralRendering::IsCompleteNeuralStereoResult(summary.successfulEyeMask, summary.bypassedEyeMask)", UPSCALING)
         self.assertIn("a_outcome.spatialHistoryReset |= slots[index]->nativeUnpublished", batch)
         startup = function(RENDERER, "bool Renderer::State::NeedsNativeStartupLocked(")
         self.assertIn("slot.nativeUnpublished", startup)

@@ -19,14 +19,6 @@ struct float2
 	bool operator==(const float2&) const = default;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(float2, x, y)
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 struct ScreenSpaceGI
 {
 #include "ssgi_settings.h"
@@ -82,24 +74,22 @@ void Require(bool condition)
 void TestFoveationPolicy()
 {
 	using namespace ScreenSpaceGIFoveation;
-	REL::Module::vr = true;
 	const ScreenSpaceGI::Settings base{};
-	Require(Resolve(base, true, true).IsActive());
-	for (unsigned flags = 0; flags < 256; ++flags) {
+	Require(Resolve(base, true).IsActive());
+	for (unsigned flags = 0; flags < 128; ++flags) {
 		for (int resolution = 0; resolution < 3; ++resolution) {
 			auto settings = base;
-			const bool vr = (flags & 1) != 0;
-			const bool featureActive = (flags & 2) != 0;
-			const bool maskActive = (flags & 4) != 0;
-			settings.EnableFoveated = (flags & 8) != 0;
-			settings.ExperimentalOCUEffectFoveation = (flags & 16) != 0;
-			settings.EnableGI = (flags & 32) != 0;
-			settings.EnableTemporalDenoiser = (flags & 64) != 0;
-			settings.EnableStereoSync = (flags & 128) != 0;
+			const bool featureActive = (flags & 1) != 0;
+			const bool maskActive = (flags & 2) != 0;
+			settings.EnableFoveated = (flags & 4) != 0;
+			settings.ExperimentalOCUEffectFoveation = (flags & 8) != 0;
+			settings.EnableGI = (flags & 16) != 0;
+			settings.EnableTemporalDenoiser = (flags & 32) != 0;
+			settings.EnableStereoSync = (flags & 64) != 0;
 			settings.ResolutionMode = resolution;
 			const auto before = settings;
-			const auto status = Resolve(settings, vr, maskActive, featureActive);
-			const bool compatible = vr && featureActive && !(flags & 240) && resolution == 0;
+			const auto status = Resolve(settings, maskActive, featureActive);
+			const bool compatible = featureActive && !(flags & 120) && resolution == 0;
 			Require(status.requested == settings.EnableFoveated && settings == before);
 			Require(status.IsAvailable() == (compatible && maskActive));
 			Require(status.IsActive() == (compatible && maskActive && settings.EnableFoveated));
@@ -113,24 +103,22 @@ void TestFoveationPolicy()
 			 std::pair{ &ScreenSpaceGI::Settings::EnableStereoSync, BlockReason::StereoSync } }) {
 		auto settings = base;
 		settings.*field = true;
-		const auto status = Resolve(settings, true, true);
+		const auto status = Resolve(settings, true);
 		Require(!status.IsActive() && status.blockReason == reason);
 		Require(status.GetDescription()[0] != '\0');
 	}
 	auto settings = base;
 	settings.ResolutionMode = 1;
-	Require(Resolve(settings, true, true).blockReason == BlockReason::ReducedResolution);
-	Require(Resolve(base, false, true).blockReason == BlockReason::NotVR);
-	Require(Resolve(base, true, true, false).blockReason == BlockReason::FeatureInactive);
-	Require(Resolve(base, true, false).blockReason == BlockReason::SharedMaskInactive);
+	Require(Resolve(settings, true).blockReason == BlockReason::ReducedResolution);
+	Require(Resolve(base, true, false).blockReason == BlockReason::FeatureInactive);
+	Require(Resolve(base, false).blockReason == BlockReason::SharedMaskInactive);
 	settings = base;
 	settings.EnableBlur = settings.UseStereoReproject = settings.EnableExperimentalSpecularGI = true;
-	Require(Resolve(settings, true, true).IsActive());
+	Require(Resolve(settings, true).IsActive());
 }
 
 void TestFoveationTransitions()
 {
-	REL::Module::vr = true;
 	auto& upscaling = globals::features::upscaling;
 	upscaling.maskActive = true;
 	for (float scale : { 0.65f, 0.85f }) {
@@ -206,44 +194,41 @@ void TestFoveationTransitions()
 
 void TestLegacySaveRoundTrips()
 {
-	for (bool vr : { false, true })
-		for (int legacyMode : { 0, 1, 2 })
-			for (bool gi : { false, true })
-				for (bool temporal : { false, true })
-					for (int resolution : { 0, 1, 2 })
-						for (bool mask : { false, true }) {
-							REL::Module::vr = vr;
-							globals::features::upscaling.maskActive = mask;
-							json legacy{ { "Enabled", true }, { "EnableGI", gi }, { "EnableTemporalDenoiser", temporal },
-								{ "ResolutionMode", resolution }, { "FoveatedPresetMode", legacyMode }, { "InteriorsOnly", false } };
-							ScreenSpaceGI effect;
-							effect.LoadSettings(legacy);
-							Require(effect.settings.EnableFoveated == (vr && legacyMode != 0));
-							Require(effect.settings.EnableGI == gi && effect.settings.EnableTemporalDenoiser == temporal &&
-								effect.settings.ResolutionMode == resolution && !effect.settings.AOInteriorsOnly && !effect.settings.ILInteriorsOnly);
-							Require(effect.settings.ResourceProfile == (vr && !gi ? effect.kResourceProfileAOOnly : effect.kResourceProfileFullGI));
-							effect.settings.NumSlices = 9;
-							effect.settings.NumSteps = 11;
-							effect.settings.AOPower = 2.1f;
-							effect.SetEnabled(legacyMode != 1);
-							json saved;
-							effect.SaveSettings(saved);
-							Require(saved.at("Enabled") == json(legacyMode != 1));
-							Require(!saved.contains("CenterFullResMaskScale") && !saved.contains("FoveatedPresetMode") && !saved.contains("InteriorsOnly"));
-							Require(saved.at("EnableGI") == json(gi) && saved.at("EnableTemporalDenoiser") == json(temporal));
-							Require(saved.at("NumSlices") == 9 && saved.at("NumSteps") == 11 && saved.at("AOPower") == effect.settings.AOPower);
-							Require(vr ? saved.at("EnableFoveated") == json(legacyMode != 0) : !saved.contains("EnableFoveated"));
-							ScreenSpaceGI reloaded;
-							reloaded.LoadSettings(saved);
-							json again;
-							reloaded.SaveSettings(again);
-							Require(again == saved);
-							reloaded.recompileFlag = false;
-							reloaded.queuedResetHistory = false;
-							reloaded.LoadSettings(again);
-							Require(!reloaded.recompileFlag && !reloaded.queuedResetHistory);
-						}
-	REL::Module::vr = true;
+	for (int legacyMode : { 0, 1, 2 })
+		for (bool gi : { false, true })
+			for (bool temporal : { false, true })
+				for (int resolution : { 0, 1, 2 })
+					for (bool mask : { false, true }) {
+						globals::features::upscaling.maskActive = mask;
+						json legacy{ { "Enabled", true }, { "EnableGI", gi }, { "EnableTemporalDenoiser", temporal },
+							{ "ResolutionMode", resolution }, { "FoveatedPresetMode", legacyMode }, { "InteriorsOnly", false } };
+						ScreenSpaceGI effect;
+						effect.LoadSettings(legacy);
+						Require(effect.settings.EnableFoveated == (legacyMode != 0));
+						Require(effect.settings.EnableGI == gi && effect.settings.EnableTemporalDenoiser == temporal &&
+							effect.settings.ResolutionMode == resolution && !effect.settings.AOInteriorsOnly && !effect.settings.ILInteriorsOnly);
+						Require(effect.settings.ResourceProfile == (!gi ? effect.kResourceProfileAOOnly : effect.kResourceProfileFullGI));
+						effect.settings.NumSlices = 9;
+						effect.settings.NumSteps = 11;
+						effect.settings.AOPower = 2.1f;
+						effect.SetEnabled(legacyMode != 1);
+						json saved;
+						effect.SaveSettings(saved);
+						Require(saved.at("Enabled") == json(legacyMode != 1));
+						Require(!saved.contains("CenterFullResMaskScale") && !saved.contains("FoveatedPresetMode") && !saved.contains("InteriorsOnly"));
+						Require(saved.at("EnableGI") == json(gi) && saved.at("EnableTemporalDenoiser") == json(temporal));
+						Require(saved.at("NumSlices") == 9 && saved.at("NumSteps") == 11 && saved.at("AOPower") == effect.settings.AOPower);
+						Require(saved.at("EnableFoveated") == json(legacyMode != 0));
+						ScreenSpaceGI reloaded;
+						reloaded.LoadSettings(saved);
+						json again;
+						reloaded.SaveSettings(again);
+						Require(again == saved);
+						reloaded.recompileFlag = false;
+						reloaded.queuedResetHistory = false;
+						reloaded.LoadSettings(again);
+						Require(!reloaded.recompileFlag && !reloaded.queuedResetHistory);
+					}
 	ScreenSpaceGI canonical;
 	json precedence{ { "EnableFoveated", false }, { "FoveatedPresetMode", 2 } };
 	canonical.LoadSettings(precedence);
@@ -253,7 +238,6 @@ void TestLegacySaveRoundTrips()
 
 void TestFoveationScopedPersistence()
 {
-	REL::Module::vr = true;
 	globals::features::upscaling.maskActive = true;
 	ScreenSpaceGI effect;
 	json selected{ { "Enabled", true }, { "EnableGI", true }, { "ResourceProfile", effect.kResourceProfileFullGI },
@@ -290,8 +274,7 @@ void TestFoveationScopedPersistence()
 
 int main()
 {
-	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
+	{
 		ScreenSpaceGI effect;
 		json same = effect.settings;
 		effect.LoadSettings(same);
@@ -313,29 +296,22 @@ int main()
 		Require(!session.resourceProfileLatched && !session.IsResourceProfileRestartPending());
 		session.LatchResourceProfile();
 		const auto initial = session.activeResourceProfile;
-		Require(session.HasGIResources() == !vr);
-		session.SetGIResourcesRequested(vr);
+		Require(!session.HasGIResources());
+		session.SetGIResourcesRequested(true);
 		Require(session.IsResourceProfileRestartPending());
 		for (int reset = 0; reset < 3; ++reset) {
 			session.LatchResourceProfile();
 			Require(session.activeResourceProfile == initial);
 		}
-		if (vr) {
-			session.SetGIEnabled(true);
-			Require(session.settings.EnableGI && !session.IsGIActive() && !session.recompileFlag);
-		} else {
-			Require(!session.settings.EnableGI && !session.IsGIActive() && session.HasGIResources());
-			session.SetGIEnabled(true);
-			Require(session.IsGIActive() && !session.IsResourceProfileRestartPending());
-			session.SetGIResourcesRequested(false);
-		}
+		session.SetGIEnabled(true);
+		Require(session.settings.EnableGI && !session.IsGIActive() && !session.recompileFlag);
 		json saved = session.settings;
 		ScreenSpaceGI restarted;
 		restarted.LoadSettings(saved);
 		restarted.LatchResourceProfile();
 		Require(restarted.activeResourceProfile != initial && !restarted.IsResourceProfileRestartPending());
-		Require(restarted.IsGIActive() == vr);
-		session.SetGIResourcesRequested(!vr);
+		Require(restarted.IsGIActive());
+		session.SetGIResourcesRequested(false);
 		Require(!session.IsResourceProfileRestartPending());
 		ScreenSpaceGI measured;
 		measured.settings.ResourceProfile = measured.kResourceProfileAOOnly;

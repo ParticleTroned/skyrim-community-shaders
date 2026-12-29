@@ -47,7 +47,7 @@ public:
 	struct Settings
 	{
 		bool Enabled = true;
-		bool UseAlternateSunPath = REL::Module::IsVR();
+		bool UseAlternateSunPath = true;
 		bool EnableSunLensFlare = true;
 		int32_t MoonLightSource = 0;
 		int32_t SunPath = 0;
@@ -56,7 +56,7 @@ public:
 		float SunriseEndOffset = 0.0f;
 		float SunsetBeginOffset = 0.0f;
 		float SunsetEndOffset = 0.0f;
-		float MinShadowElevation = REL::Module::IsVR() ? 0.25f : 10.0f;
+		float MinShadowElevation = 0.25f;
 		bool DimSunlightUnderHorizon = true;
 		float HorizonFadeHours = DefaultHorizonFadeHours;
 		std::vector<std::string> DisabledWorldspaces = { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
@@ -78,7 +78,6 @@ public:
 	virtual void RestoreDefaultSettings() override;
 
 	virtual bool IsCore() const override { return true; }
-	virtual bool SupportsVR() override { return true; }
 	float GetVolumetricLightingIntensityFactor() const;
 	/** Stages bounded sunlight dimming settings for the next sky update. */
 	bool SetSunlightDimming(bool enabled, float fadeHours);

@@ -71,14 +71,6 @@ namespace globals
 		ID3D11Device* device;
 	}
 }
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace Util
 {
 	std::string WStringToString(const std::wstring& value) { return std::filesystem::path(value).string(); }
@@ -704,10 +696,7 @@ int main()
 	state.enableAvoidFlowControl = true;
 	run(true, defines);
 	state.enableAvoidFlowControl = false;
-	REL::Module::vr = true;
-	run(true, defines);
 	run(false, defines);
-	REL::Module::vr = false;
 	state.developer = false;
 	Detail::Stop();
 	run(false, defines);
@@ -962,6 +951,7 @@ int main()
 		state.snapshot = std::make_shared<TestState::Defines>();
 		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "1");
 		const auto captured = Util::CaptureShaderCompileContext();
+		assert(!captured.defines.empty() && captured.defines.front().first == "VR");
 		state.snapshot = std::make_shared<TestState::Defines>();
 		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "invalid_value");
 		std::vector<std::pair<const char*, const char*>> exact;

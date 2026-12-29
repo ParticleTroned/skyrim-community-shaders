@@ -188,7 +188,6 @@ namespace globals
 	SIE::ShaderCache* shaderCache;
 	namespace game
 	{
-		bool isVR = true;
 		RE::BSGraphics::PixelShader** currentPixelShader;
 		RE::BSGraphics::VertexShader* vertex = nullptr;
 		RE::BSGraphics::VertexShader** currentVertexShader = &vertex;
@@ -1318,38 +1317,35 @@ void TestWaterRuntimeDescriptor()
 int main()
 {
 	try {
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			for (auto type : { RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
-					 RE::BSShader::Type::DistantTree, RE::BSShader::Type::Sky, RE::BSShader::Type::Effect })
-				for (bool categories : { false, true }) TestLayoutTransitions(type, categories);
-			TestColdAndFailedVariants();
-			TestExactAndProtectedLookups();
-			TestReverseWarmupAndWaterFailure();
-			TestUnusedCategoriesStayCold();
-			TestBoundGrassVariant();
-			TestNullPixelBinding();
-			TestTechniqueAdmission();
-			for (auto type : { RE::BSShader::Type::Lighting, RE::BSShader::Type::Utility }) {
-				TestNativeTechniqueSelection(type);
-				TestFallbackTechniqueSelection(type);
-			}
-			TestPixelFamilyProof();
-			TestParaboloidStageCompatibility();
-			TestSeamTechniqueFallback();
-			TestPrecompileLookupContract();
-			TestComputePrecompileLookupContract();
-			TestWaterRuntimeDescriptor();
-			TestStartupLightingDescriptors();
-			TestEffectResourceDescriptors();
-			TestEffectStageDescriptors();
-			DetailPrewarmFixture::Test();
-			TestPBRPrewarming();
-			TestSeamPrewarming();
-			TestNativeImageSpaceAdmission();
+		for (auto type : { RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
+				 RE::BSShader::Type::DistantTree, RE::BSShader::Type::Sky, RE::BSShader::Type::Effect })
+			for (bool categories : { false, true }) TestLayoutTransitions(type, categories);
+		TestColdAndFailedVariants();
+		TestExactAndProtectedLookups();
+		TestReverseWarmupAndWaterFailure();
+		TestUnusedCategoriesStayCold();
+		TestBoundGrassVariant();
+		TestNullPixelBinding();
+		TestTechniqueAdmission();
+		for (auto type : { RE::BSShader::Type::Lighting, RE::BSShader::Type::Utility }) {
+			TestNativeTechniqueSelection(type);
+			TestFallbackTechniqueSelection(type);
 		}
+		TestPixelFamilyProof();
+		TestParaboloidStageCompatibility();
+		TestSeamTechniqueFallback();
+		TestPrecompileLookupContract();
+		TestComputePrecompileLookupContract();
+		TestWaterRuntimeDescriptor();
+		TestStartupLightingDescriptors();
+		TestEffectResourceDescriptors();
+		TestEffectStageDescriptors();
+		DetailPrewarmFixture::Test();
+		TestPBRPrewarming();
+		TestSeamPrewarming();
+		TestNativeImageSpaceAdmission();
 		TestWarningDeduplication();
-		std::cout << "Category fallback and warning checks: " << assertions << " passed (flat and VR)\n";
+		std::cout << "Category fallback and warning checks: " << assertions << " passed\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -267,8 +267,8 @@ namespace
 	{
 		if (!weather || !weather->precipitationData || !weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy))
 			return 0.0f;
-		return incoming ? Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, progress, REL::Module::IsAE()) :
-		                  Util::PrecipitationFade::Outgoing(weather->data.precipitationEndFadeOut, progress, REL::Module::IsAE());
+		return incoming ? Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, progress) :
+		                  Util::PrecipitationFade::Outgoing(weather->data.precipitationEndFadeOut, progress);
 	}
 
 	float ClampDryingHours(float hours, float fallback = DRYING_HOURS_MAX)

@@ -53,12 +53,6 @@ public:
 		float fpsSample = 0.0f;
 		uint32_t frameCount = 0;
 		uint32_t sampleFrameCount = 0;
-		uint64_t samplePresentId = 0;
-		uint64_t flatPresentId = 0;
-		uint64_t flatTimingEpoch = 0;
-		bool flatTiming = false;
-		std::vector<Util::FlatFrameTiming::Sample> flatSamples;
-		bool vrTiming = false;
 		bool openCompositeTiming = false;
 		std::uint64_t vrTimingEpoch = 0;
 		std::uint32_t vrLatestFrameIndex = 0;

@@ -61,17 +61,17 @@ void Upscaling::DrawFovSettingsLink() const
 void Upscaling::DrawNeuralRenderingFovWarning(bool a_neuralRenderingMenu) const
 {
 	const bool usesFov = NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly,
-		globals::game::isVR, settings.neuralRenderingRenderscaleFov);
-	if (a_neuralRenderingMenu && globals::game::isVR && usesFov && NeuralRendering::Runtime::IsInstalled() &&
+		settings.neuralRenderingRenderscaleFov);
+	if (a_neuralRenderingMenu && usesFov && NeuralRendering::Runtime::IsInstalled() &&
 		!IsNeuralRenderingFovConfigurationAvailable(GetUpscaleMethod())) {
 		Util::Text::WrappedWarning("Shared FOV is unavailable. Check VR > FOV and select DLSS or FSR.");
 		DrawFovSettingsLink();
 		return;
 	}
-	if (!globals::game::isVR || !IsNeuralRenderingEnabled(settings) || !usesFov)
+	if (!IsNeuralRenderingEnabled(settings) || !usesFov)
 		return;
 	if (a_neuralRenderingMenu && (!neuralRenderingReplacedFovTaa ||
-									 !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov) ||
+									 !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov) ||
 									 !IsNeuralRenderingFovConfigurationAvailable(GetUpscaleMethod())))
 		return;
 	Util::Text::WrappedError("NR uses the FOV centre without TAA. Fit both masks to cover your visible headset view.");
@@ -79,7 +79,7 @@ void Upscaling::DrawNeuralRenderingFovWarning(bool a_neuralRenderingMenu) const
 
 void Upscaling::DrawPeripheryTAAControl()
 {
-	NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
+	NeuralRendering::NormalizeRenderingCoverage(settings);
 	const bool nrEnabled = IsNeuralRenderingEnabled(settings);
 	const bool setupReady = FoveatedMaskCalibration::HasPeripheryTaaSetup(settings);
 	if (auto combo = Util::Widgets::ComboBox("FOV mode", settings.periphery_taa_enable ? "FOV + TAA" : "FOV only")) {
@@ -258,10 +258,6 @@ void Upscaling::DrawFoveatedSetupInstructions()
 
 void Upscaling::DrawFoveatedSettings()
 {
-	if (!globals::game::isVR) {
-		MenuUI::AvailabilityNotice("VR FOV mask setup is available only in VR.");
-		return;
-	}
 	if (!loaded) {
 		MenuUI::AvailabilityNotice("VR FOV mask setup requires Upscaling.");
 		return;

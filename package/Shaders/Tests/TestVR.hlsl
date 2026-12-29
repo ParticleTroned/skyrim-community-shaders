@@ -1,8 +1,6 @@
 // HLSL Unit Tests for Common/VR.hlsli
 // Tests the pure-math UV conversion functions that form the foundation of VR stereo rendering.
-// These run with VR defined so the stereo code paths are exercised.
 // COMPUTESHADER prevents FrameBuffer.hlsli inclusion (we only need the UV math).
-#define VR
 #define COMPUTESHADER
 #include "/Shaders/Common/VR.hlsli"
 #include "/Test/STF/ShaderTestFramework.hlsli"

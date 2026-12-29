@@ -10,7 +10,7 @@ must contain `include/nvperf_d3d11_target.h`, the x64 import library and
 `bin/x64/nvperf_grfx_host.dll`. The build does not download the SDK.
 
 ```powershell
-pwsh ./tools/cmake.ps1 --preset ALL -DDEVBENCH_BRIDGE=ON -DNVPERF_SUPPORT=ON -DNVPERF_SDK_ROOT=<sdk-directory>
+pwsh ./tools/cmake.ps1 --preset VR -DDEVBENCH_BRIDGE=ON -DNVPERF_SUPPORT=ON -DNVPERF_SDK_ROOT=<sdk-directory>
 ```
 
 Use a separate build directory for this configuration. CMake records the

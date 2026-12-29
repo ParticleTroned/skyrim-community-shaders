@@ -32,6 +32,8 @@ namespace Util
 	std::string GetNameFromRTV(ID3D11RenderTargetView* a_rtv);
 
 	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context);
+	// The deferred pass also binds a null frame buffer to clear slot 12.
+	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context, ID3D11Buffer* a_perFrame);
 	void BindSharedDataConstantBuffersForPS(ID3D11DeviceContext* a_context);
 	void BindSharedDataConstantBuffersForCS(ID3D11DeviceContext* a_context);
 	void BindGlobalConstantBuffersForCS(ID3D11DeviceContext* a_context);
@@ -40,19 +42,18 @@ namespace Util
 	void ApplyHighlightTintToTexture(ID3D11Texture2D* texture, bool isHighlighted, const std::array<float, 4>& highlightColor = { 1.0f, 0.5f, 0.0f, 0.3f });
 	HRESULT CreateOverlayTextureAndRTV(ID3D11Device* device, int width, int height, ID3D11Texture2D** outTex, ID3D11RenderTargetView** outRTV);
 
-	// VR-aware counts for render targets
-	inline int GetRenderTargetCount()
+	constexpr int GetRenderTargetCount()
 	{
-		return REL::Module::IsVR() ? RE::RENDER_TARGETS::kVRTOTAL : RE::RENDER_TARGETS::kTOTAL;
+		return RE::RENDER_TARGETS::kVRTOTAL;
 	}
 
-	inline int GetDepthStencilCount()
+	constexpr int GetDepthStencilCount()
 	{
-		return REL::Module::IsVR() ? RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL : RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL;
+		return RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL;
 	}
 
 	/** @brief Checks a texture-backed render-target index; the material sentinel -1 is not a target. */
-	[[nodiscard]] inline bool IsValidRenderTargetIndex(std::int32_t index)
+	[[nodiscard]] constexpr bool IsValidRenderTargetIndex(std::int32_t index)
 	{
 		return index >= 0 && index < GetRenderTargetCount();
 	}

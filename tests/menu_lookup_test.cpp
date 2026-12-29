@@ -76,7 +76,6 @@ namespace globals
 	namespace game
 	{
 		RE::UI* ui = nullptr;
-		bool isVR = true;
 	}
 }
 namespace
@@ -210,9 +209,6 @@ try {
 		Require(!IsSkyrimMenuPresentationContextActive(&ui), "gameplay prompt entered the full-menu policy");
 	}
 	Require(RE::BSFixedString::constructions == activationConstructions, "activation checks re-interned their key");
-	globals::game::isVR = false;
-	Require(!IsVRActivationPromptContextActive(), "activation overlay admitted a non-VR runtime");
-	globals::game::isVR = true;
 	ui.menuMap.erase(activationKey);
 	Require(!IsVRActivationPromptContextActive(), "removed activation prompt remained active");
 	ui.menuMap[activationKey].menu = activation;

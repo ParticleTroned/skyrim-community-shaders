@@ -241,8 +241,7 @@ public:
 		UpscalingDLSS::SuccessfulCropHistory cropHistory[2]{};
 	};
 
-	DLSSOptionsCache nonVRDLSSOptionsCache{};
-	UpscalingDLSS::SuccessfulCropHistory nonVRDLSSCropHistory{};
+	DLSSOptionsCache fallbackDLSSOptionsCache{};
 	VRDLSSViewportSlot vrDLSSViewportSlots[kVRDLSSViewportRoleCount][kVRDLSSViewportSlotCount]{};
 	static constexpr uint32_t kDLSSFrameConstantsCacheSize = 16;
 	std::array<DLSSFrameConstantsCache, kDLSSFrameConstantsCacheSize> dlssFrameConstantsCache{};
@@ -575,11 +574,6 @@ public:
 		const char* a_consumer);
 
 	bool IsRTXAndBelow40Series(const DXGI_ADAPTER_DESC& a_adapterDesc) const;
-	[[nodiscard]] bool IsFrameGenerationQuarantinedByReflex() const noexcept
-	{
-		return frameGenerationQuarantinedByReflex.load(std::memory_order_acquire);
-	}
-
 	/** @brief Makes the bounded VR viewport slot for a DLSS profile safe to use without dispatching DLSS. */
 	DLSSViewportPreparationResult PrepareVRDLSSViewport(DLSSViewportRole viewportRole, uint32_t qualityMode, uint32_t dlssPreset
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -682,8 +676,6 @@ public:
 		ID3D11Resource* mvec, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask,
 		uint32_t renderWidth, uint32_t renderHeight, uint32_t outputWidth, uint32_t outputHeight,
 		const UpscalingDLSS::ViewportCrop& viewportCrop = {});
-	/** @brief Enforces the same-frame Reflex exclusion required before frame generation admission. */
-	bool EnsureReflexDisabledForFrameGeneration();
 	void UpdateReflex();
 
 	DLSSResourceTeardownResult DestroyDLSSResources(uint64_t a_drainEpoch = 0);
@@ -715,5 +707,4 @@ public:
 	bool runtimeHasDLSS = false;
 	bool runtimeHasReflex = false;
 	bool runtimeHasPCL = false;
-	std::atomic_bool frameGenerationQuarantinedByReflex{ false };
 };

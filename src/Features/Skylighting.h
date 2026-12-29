@@ -45,7 +45,6 @@ private:
 	void ClearShadowHistory();
 
 public:
-	virtual bool SupportsVR() override { return true; };
 
 	virtual inline std::string GetName() override { return "Skylighting"; }
 	virtual inline std::string GetShortName() override { return "Skylighting"; }
@@ -245,12 +244,6 @@ public:
 	struct Main_Precipitation_RenderOcclusion
 	{
 		static void thunk();
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
-	struct SetViewFrustum
-	{
-		static void thunk(RE::NiCamera* a_camera, RE::NiFrustum* a_frustum);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 

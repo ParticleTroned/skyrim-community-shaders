@@ -3929,7 +3929,7 @@ namespace
 		blend.blend[0] = firstWeight;
 		blend.blend[1] = 1.0f - firstWeight;
 		RE::NiColor result;
-		static REL::Relocation<decltype(&RE::Sky::SetColor)> setColor{ REL::VariantID(25691, 26238, 0x3C4050) };
+		static REL::Relocation<decltype(&RE::Sky::SetColor)> setColor{ REL::Offset(0x3C4050) };
 		setColor(sky, result, &blend, 0.0f);
 		return result;
 	}
@@ -4031,7 +4031,7 @@ std::optional<std::array<RE::NiColor, 5>> AdaptiveBrightness::GetCorrectedWeathe
 	RE::Sky::COLOR_BLEND timeBlend{};
 	RE::TESWeather::ColorTime first = RE::TESWeather::ColorTime::kDay;
 	RE::TESWeather::ColorTime second = first;
-	static REL::Relocation<decltype(&RE::Sky::FillColorBlend)> fillColorBlend{ REL::VariantID(25706, 26253, 0x3C5B40) };
+	static REL::Relocation<decltype(&RE::Sky::FillColorBlend)> fillColorBlend{ REL::Offset(0x3C5B40) };
 	const float pct = sky->currentWeatherPct;
 	fillColorBlend(sky, timeBlend, sky->currentWeather, pct, first, second);
 	if (first >= RE::TESWeather::ColorTime::kTotal || second >= RE::TESWeather::ColorTime::kTotal)
@@ -4142,7 +4142,7 @@ struct AdaptiveBrightness::Hooks
 	{
 		stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 		logger::info("[AdaptiveBalance] Installed shared-light water hook");
-		const auto error = stl::detour_thunk<Sky_GetFog>(REL::RelocationID(25686, 26233));
+		const auto error = stl::detour_thunk<Sky_GetFog>(REL::ID(25686));
 		globals::features::adaptiveBrightness.weatherColorHookInstalled = error == NO_ERROR;
 		if (error == NO_ERROR)
 			logger::info("[AdaptiveBalance] Installed weather color hook");

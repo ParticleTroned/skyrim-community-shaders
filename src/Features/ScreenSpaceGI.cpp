@@ -31,7 +31,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Enabled,
 	EnableGI,
 	EnableExperimentalSpecularGI,
-	EnableVanillaSSAO,
 	AOInteriorsOnly,
 	ILInteriorsOnly,
 	NumSlices,
@@ -166,7 +165,7 @@ namespace
 		const Upscaling::ActiveUpscalingFoveatedProfile& a_profile, bool a_featureActive = true)
 	{
 		FoveatedMask mask{};
-		mask.status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(),
+		mask.status = ScreenSpaceGIFoveation::Resolve(a_settings,
 			globals::features::upscaling.loaded && a_profile.available && FoveatedCommon::IsActiveCoverage(a_profile.sharedVisibleScale), a_featureActive);
 		if (mask.status.IsActive()) {
 			mask.scale = a_profile.sharedVisibleScale;
@@ -179,7 +178,7 @@ namespace
 
 	FoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings, bool a_featureActive = true)
 	{
-		const auto status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(), globals::features::upscaling.loaded, a_featureActive);
+		const auto status = ScreenSpaceGIFoveation::Resolve(a_settings, globals::features::upscaling.loaded, a_featureActive);
 		// Incompatible processing never consumes a shared profile.
 		if (!status.IsAvailable())
 			return { .status = status };
@@ -199,27 +198,6 @@ namespace
 	void SyncResolvedSharedMaskScale(ScreenSpaceGI::Settings& a_settings)
 	{
 		a_settings.CenterFullResMaskScale = ResolveActiveSharedMask(a_settings).scale;
-	}
-
-	void ResetVRSpecificSettings(ScreenSpaceGI::Settings& a_settings)
-	{
-		const ScreenSpaceGI::Settings defaults{};
-		a_settings.VRCullDistance = defaults.VRCullDistance;
-		a_settings.CenterFullResMaskScale = defaults.CenterFullResMaskScale;
-		a_settings.EnableFoveated = defaults.EnableFoveated;
-		a_settings.ExperimentalOCUEffectFoveation = defaults.ExperimentalOCUEffectFoveation;
-		a_settings.EnableStereoSync = defaults.EnableStereoSync;
-		a_settings.UseStereoReproject = defaults.UseStereoReproject;
-	}
-
-	void StripVRSpecificSettings(json& o_json)
-	{
-		o_json.erase("VRCullDistance");
-		o_json.erase("CenterFullResMaskScale");
-		o_json.erase("EnableFoveated");
-		o_json.erase("ExperimentalOCUEffectFoveation");
-		o_json.erase("EnableStereoSync");
-		o_json.erase("UseStereoReproject");
 	}
 
 	void DisableGIEffects(ScreenSpaceGI::Settings& a_settings)
@@ -266,7 +244,7 @@ namespace
 		a_settings.NumSteps = 10;
 	}
 
-	bool IsAOOnlyPreset(const ScreenSpaceGI::Settings& a_settings, bool a_isVR)
+	bool IsAOOnlyPreset(const ScreenSpaceGI::Settings& a_settings)
 	{
 		return a_settings.EnableAdaptiveSampling && !a_settings.ExperimentalOCUEffectFoveation &&
 		       a_settings.ResolutionMode == 0 &&
@@ -274,10 +252,10 @@ namespace
 		       a_settings.NumSteps == 6 &&
 		       !a_settings.EnableBlur &&
 		       !a_settings.EnableTemporalDenoiser &&
-		       (!a_isVR || ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f));
+		       ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f);
 	}
 
-	bool IsAOGIPreset(const ScreenSpaceGI::Settings& a_settings, bool a_isVR)
+	bool IsAOGIPreset(const ScreenSpaceGI::Settings& a_settings)
 	{
 		return a_settings.EnableAdaptiveSampling && !a_settings.ExperimentalOCUEffectFoveation &&
 		       a_settings.ResolutionMode == 0 &&
@@ -285,15 +263,15 @@ namespace
 		       a_settings.NumSteps == 6 &&
 		       a_settings.EnableBlur &&
 		       !a_settings.EnableTemporalDenoiser &&
-		       (!a_isVR || ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f));
+		       ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f);
 	}
 
-	bool IsReferencePreset(const ScreenSpaceGI::Settings& a_settings, bool a_isVR)
+	bool IsReferencePreset(const ScreenSpaceGI::Settings& a_settings)
 	{
 		auto baseline = a_settings;
 		baseline.NumSlices = 4;
 		baseline.NumSteps = 6;
-		return a_settings.NumSlices == 8 && a_settings.NumSteps == 10 && IsAOGIPreset(baseline, a_isVR);
+		return a_settings.NumSlices == 8 && a_settings.NumSteps == 10 && IsAOGIPreset(baseline);
 	}
 
 	void ClampSampleCounts(ScreenSpaceGI::Settings& a_settings)
@@ -308,14 +286,6 @@ namespace
 		a_settings.ResolutionMode = ClampResolutionMode(a_settings.ResolutionMode);
 		a_settings.ResourceProfile = ClampResourceProfile(a_settings.ResourceProfile);
 		a_settings.VRCullDistance = ClampVRCullDistance(a_settings.VRCullDistance);
-		if (!REL::Module::IsVR()) {
-			a_settings.EnableFoveated = false;
-			a_settings.ExperimentalOCUEffectFoveation = false;
-			a_settings.UseStereoReproject = false;
-			a_settings.CenterFullResMaskScale = 0.0f;
-		} else {
-			a_settings.EnableVanillaSSAO = false;
-		}
 		if (a_settings.ResourceProfile == ScreenSpaceGI::kResourceProfileAOOnly)
 			DisableGIEffects(a_settings);
 		if (a_syncSharedMask)
@@ -356,26 +326,22 @@ namespace
 		float scaleY = frameDim.y / static_cast<float>(depthHeight);
 		scaleY = std::clamp(scaleY, 0.25f, 2.0f);
 
-		if (!REL::Module::IsVR()) {
-			scaleX = frameDim.x / static_cast<float>(depthWidth);
-		} else {
-			const float perEyeFrameWidth = frameDim.x * 0.5f;
-			const float combinedX = (perEyeFrameWidth * 2.0f) / static_cast<float>(depthWidth);
-			const float perEyeX = perEyeFrameWidth / static_cast<float>(depthWidth);
+		const float perEyeFrameWidth = frameDim.x * 0.5f;
+		const float combinedX = (perEyeFrameWidth * 2.0f) / static_cast<float>(depthWidth);
+		const float perEyeX = perEyeFrameWidth / static_cast<float>(depthWidth);
 
-			const int viewportWidthPerEye = static_cast<int>(std::floor(a_renderTexSize.x * 0.5f));
-			switch (Util::DetectVRDepthLayout(depthWidth, viewportWidthPerEye)) {
-			case Util::VRDepthLayout::CombinedStereo:
-				scaleX = combinedX;
-				break;
-			case Util::VRDepthLayout::PerEye:
-				scaleX = perEyeX;
-				break;
-			case Util::VRDepthLayout::Unknown:
-			default:
-				scaleX = std::abs(combinedX - scaleX) <= std::abs(perEyeX - scaleX) ? combinedX : perEyeX;
-				break;
-			}
+		const int viewportWidthPerEye = static_cast<int>(std::floor(a_renderTexSize.x * 0.5f));
+		switch (Util::DetectVRDepthLayout(depthWidth, viewportWidthPerEye)) {
+		case Util::VRDepthLayout::CombinedStereo:
+			scaleX = combinedX;
+			break;
+		case Util::VRDepthLayout::PerEye:
+			scaleX = perEyeX;
+			break;
+		case Util::VRDepthLayout::Unknown:
+		default:
+			scaleX = std::abs(combinedX - scaleX) <= std::abs(perEyeX - scaleX) ? combinedX : perEyeX;
+			break;
 		}
 
 		scaleX = std::clamp(scaleX, 0.25f, 2.0f);
@@ -409,10 +375,11 @@ std::vector<std::string> ScreenSpaceGI::GetPerformancePresetNames() const
 
 std::string ScreenSpaceGI::GetPerformancePresetName() const
 {
-	const bool isVR = REL::Module::IsVR();
-	return IsAOOnlyPreset(settings, isVR) ? "AO only" : IsAOGIPreset(settings, isVR)  ? "AO + GI" :
-	                                                IsReferencePreset(settings, isVR) ? "Reference" :
-	                                                                                    "";
+	if (IsAOOnlyPreset(settings))
+		return "AO only";
+	if (IsAOGIPreset(settings))
+		return "AO + GI";
+	return IsReferencePreset(settings) ? "Reference" : "";
 }
 
 bool ScreenSpaceGI::ApplyPerformancePreset(std::string_view a_name)
@@ -478,7 +445,6 @@ void ScreenSpaceGI::DrawSettings()
 	ApplyPlatformSettingOverrides(settings, false);
 	const auto mask = ResolveActiveSharedMask(settings);
 	settings.CenterFullResMaskScale = mask.scale;
-	const bool isVR = REL::Module::IsVR();
 
 	MenuUI::SettingsPage page("ScreenSpaceGI", {
 												   { "preset", "Presets", "Choose the shadow and indirect-light baseline.", "AO and indirect-light baselines", true, true, "Choose the rendering foundation" },
@@ -492,15 +458,6 @@ void ScreenSpaceGI::DrawSettings()
 	if (!page.Is("overview") && !page.Is("performance") && !page.Is("profiling")) {
 		if (!ShadersOK(mask))
 			Util::Text::Error("Compute shaders failed to compile!");
-	}
-	if (page.Is("coverage") && !isVR) {
-		const bool reverseDepth = globals::features::reverseZ.IsActive();
-		auto guard = Util::DisableGuard(!IsEnabledRequested() || reverseDepth);
-		bool enabled = !reverseDepth && settings.EnableVanillaSSAO;
-		if (Util::Widgets::Checkbox("Vanilla SSAO", &enabled))
-			settings.EnableVanillaSSAO = enabled;
-		Util::AddTooltip(reverseDepth ? "Unavailable while Reverse Z is active. Screen Space GI's own ambient occlusion remains available." :
-										"Adds Skyrim's original soft contact shadows on top of this effect. Usually leave off to avoid making corners and creases too dark.");
 	}
 
 	///////////////////////////////
@@ -553,13 +510,11 @@ void ScreenSpaceGI::DrawSettings()
 			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Resolution and samples");
 
-			if (isVR) {
-				Util::Widgets::SliderFloat("AO/IL Cull Distance", &settings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text("0 disables. Lower values improve performance but reduce distant AO/IL.");
-				}
-				settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
+			Util::Widgets::SliderFloat("AO/IL Cull Distance", &settings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("0 disables. Lower values improve performance but reduce distant AO/IL.");
 			}
+			settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
 
 			int numSlices = static_cast<int>(settings.NumSlices);
 			if (Util::Widgets::SliderInt("Slices", &numSlices, kNumSlicesMin, kNumSlicesMax))
@@ -766,7 +721,6 @@ void ScreenSpaceGI::DrawSettings()
 
 void ScreenSpaceGI::SetOCUEffectFoveationEnabled(bool a_enabled)
 {
-	a_enabled = REL::Module::IsVR() && a_enabled;
 	if (settings.ExperimentalOCUEffectFoveation == a_enabled)
 		return;
 	settings.ExperimentalOCUEffectFoveation = a_enabled;
@@ -778,8 +732,6 @@ void ScreenSpaceGI::SetOCUEffectFoveationEnabled(bool a_enabled)
 
 void ScreenSpaceGI::DrawOCUEffectFoveationSettings()
 {
-	if (!REL::Module::IsVR())
-		return;
 	bool enabled = settings.ExperimentalOCUEffectFoveation;
 	if (Util::Widgets::Checkbox("OCU peripheral sampling (experimental)", &enabled))
 		SetOCUEffectFoveationEnabled(enabled);
@@ -804,7 +756,6 @@ ScreenSpaceGIFoveation::Status ScreenSpaceGI::GetFoveationStatus() const
 
 void ScreenSpaceGI::SetFoveationEnabled(bool a_enabled)
 {
-	a_enabled = REL::Module::IsVR() && a_enabled;
 	if (settings.EnableFoveated != a_enabled) {
 		settings.EnableFoveated = a_enabled;
 		queuedResetHistory.store(true, std::memory_order_release);
@@ -814,11 +765,6 @@ void ScreenSpaceGI::SetFoveationEnabled(bool a_enabled)
 
 void ScreenSpaceGI::DrawFoveationSettings()
 {
-	if (!REL::Module::IsVR()) {
-		MenuUI::AvailabilityNotice("SSGI FOV is available only in VR.");
-		return;
-	}
-
 	ApplyPlatformSettingOverrides(settings, false);
 	const auto profile = globals::features::upscaling.GetActiveUpscalingFoveatedProfile();
 	settings.CenterFullResMaskScale = ResolveSharedMask(settings, profile).scale;
@@ -867,7 +813,6 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 	ApplyPlatformSettingOverrides(settings, false);
 	const auto mask = ResolveActiveSharedMask(settings);
 	settings.CenterFullResMaskScale = mask.scale;
-	const bool isVR = REL::Module::IsVR();
 
 	if (!ShadersOK(mask))
 		Util::Text::Error("Compute shaders failed to compile!");
@@ -887,10 +832,8 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 		Util::Widgets::Checkbox("AO Interiors Only", &settings.AOInteriorsOnly);
 	}
 
-	if (isVR) {
-		Util::Widgets::SliderFloat("AO/IL Cull Distance", &settings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
-		settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
-	}
+	Util::Widgets::SliderFloat("AO/IL Cull Distance", &settings.VRCullDistance, kVRCullDistanceMin, kVRCullDistanceMax, "%.0f units");
+	settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
 
 	recompileFlag |= Util::Widgets::Checkbox("Adaptive Sampling", &settings.EnableAdaptiveSampling);
 
@@ -976,7 +919,7 @@ void ScreenSpaceGI::LoadSettings(json& o_json)
 	}
 	if (!o_json.contains("ResourceProfile")) {
 		// Existing VR configs that already run GI keep full resources; AO-only VR configs move to the lean profile.
-		settings.ResourceProfile = (REL::Module::IsVR() && !settings.EnableGI) ? kResourceProfileAOOnly : kResourceProfileFullGI;
+		settings.ResourceProfile = settings.EnableGI ? kResourceProfileFullGI : kResourceProfileAOOnly;
 	}
 	// Backward compatibility: older configs used a single InteriorsOnly toggle.
 	if (o_json.contains("InteriorsOnly") &&
@@ -985,9 +928,6 @@ void ScreenSpaceGI::LoadSettings(json& o_json)
 		const bool legacyInteriorsOnly = o_json.value("InteriorsOnly", settings.AOInteriorsOnly);
 		settings.AOInteriorsOnly = legacyInteriorsOnly;
 		settings.ILInteriorsOnly = legacyInteriorsOnly;
-	}
-	if (!REL::Module::IsVR()) {
-		ResetVRSpecificSettings(settings);
 	}
 	ApplyPlatformSettingOverrides(settings);
 	ClearScreenSpaceGIProfilerTimersIfDisabled(wasEnabled, settings);
@@ -1002,9 +942,6 @@ void ScreenSpaceGI::SaveSettings(json& o_json)
 	ApplyPlatformSettingOverrides(settings);
 	o_json = settings;
 	o_json["Enabled"] = IsEnabledRequested();
-	if (!REL::Module::IsVR()) {
-		StripVRSpecificSettings(o_json);
-	}
 }
 
 RE::BSEventNotifyControl ScreenSpaceGI::MenuOpenCloseEventHandler::ProcessEvent(
@@ -1105,8 +1042,7 @@ void ScreenSpaceGI::SetupResources()
 		ssgiCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<SSGICB>());
 		ocuEffectCB = nullptr;
 		try {
-			if (REL::Module::IsVR())
-				ocuEffectCB = eastl::make_unique<ConstantBuffer>(
+			ocuEffectCB = eastl::make_unique<ConstantBuffer>(
 					ConstantBufferDesc<OCUEffectFoveation::Constants>(), "ScreenSpaceGI::OCUEffectFoveation");
 		} catch (const std::exception& e) {
 			logger::warn("OCU effect constants unavailable; keeping native SSGI sampling: {}", e.what());
@@ -1401,33 +1337,28 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 			{ &upsampleAOOnlyCompute, "upsample.cs.hlsl", {}, true, false, false },
 			{ &centerBlendAOOnlyCompute, "centerBlend.cs.hlsl", {}, false, false, false },
 		};
-	if (REL::Module::IsVR()) {
-		if (settings.ExperimentalOCUEffectFoveation)
-			optionalShaderInfos.push_back({ &giAOOnlyOCUEffectCompute, "giOCUEffect.cs.hlsl", {}, true, true, false, true });
-		shaderInfos.push_back({ &giAOOnlyEye0OnlyCompute, "gi.cs.hlsl", { { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
-		shaderInfos.push_back({ &reprojectAOOnlyCompute, "reproject.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
-		shaderInfos.push_back({ &stereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
-	}
+	if (settings.ExperimentalOCUEffectFoveation)
+		optionalShaderInfos.push_back({ &giAOOnlyOCUEffectCompute, "giOCUEffect.cs.hlsl", {}, true, true, false, true });
+	shaderInfos.push_back({ &giAOOnlyEye0OnlyCompute, "gi.cs.hlsl", { { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
+	shaderInfos.push_back({ &reprojectAOOnlyCompute, "reproject.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
+	shaderInfos.push_back({ &stereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
 	const auto aoShaderCount = shaderInfos.size();
 	if (HasGIResources() || a_prepareCache) {
 		shaderInfos.push_back({ &prefilterNormalCompute, "prefilterNormal.cs.hlsl", { { "GI", "" } }, true, false, false });
 		shaderInfos.push_back({ &prefilterRadianceCompute, "prefilterRadiance.cs.hlsl", {} });
 		shaderInfos.push_back({ &radianceDisoccCompute, "radianceDisocc.cs.hlsl", {} });
 		shaderInfos.push_back({ &giCompute, "gi.cs.hlsl", {}, true, true, true, true });
-		if (HasGIResources() && REL::Module::IsVR() && settings.ExperimentalOCUEffectFoveation)
+		if (HasGIResources() && settings.ExperimentalOCUEffectFoveation)
 			optionalShaderInfos.push_back({ &giOCUEffectCompute, "giOCUEffect.cs.hlsl", {}, true, true, true, true });
 		shaderInfos.push_back({ &blurCompute, "blur.cs.hlsl", {} });
-		if (REL::Module::IsVR()) {
-			shaderInfos.push_back({ &giEye0OnlyCompute, "gi.cs.hlsl", { { "GI", "" }, { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
-			shaderInfos.push_back({ &reprojectCompute, "reproject.cs.hlsl", { { "GI", "" }, { "FRAMEBUFFER", "" } }, true, false, false });
-			shaderInfos.push_back({ &stereoSyncCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, true });
-		}
+		shaderInfos.push_back({ &giEye0OnlyCompute, "gi.cs.hlsl", { { "GI", "" }, { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
+		shaderInfos.push_back({ &reprojectCompute, "reproject.cs.hlsl", { { "GI", "" }, { "FRAMEBUFFER", "" } }, true, false, false });
+		shaderInfos.push_back({ &stereoSyncCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, true });
 		shaderInfos.push_back({ &upsampleCompute, "upsample.cs.hlsl", {} });
 	}
 	const auto buildDefines = [](const ShaderCompileInfo& info, int resolution, bool temporal, bool adaptive, bool gi, bool specular) {
 		auto defines = info.defines;
-		if (REL::Module::IsVR())
-			defines.push_back({ "VR", "" });
+		defines.push_back({ "VR", "" });
 		if (info.includeResolutionDefines && (resolution == 1 || resolution == 2))
 			defines.push_back({ resolution == 1 ? "HALF_RES" : "QUARTER_RES", "" });
 		if (info.includeTemporalDefines && temporal)
@@ -1520,7 +1451,7 @@ bool ScreenSpaceGI::ShadersOK()
 
 bool ScreenSpaceGI::UseStereoReprojection(bool a_runGI) const
 {
-	return REL::Module::IsVR() && settings.EnableStereoSync && settings.UseStereoReproject &&
+	return settings.EnableStereoSync && settings.UseStereoReproject &&
 	       (!a_runGI || !settings.EnableExperimentalSpecularGI) &&
 	       (a_runGI ? giEye0OnlyCompute : giAOOnlyEye0OnlyCompute) &&
 	       (a_runGI ? reprojectCompute : reprojectAOOnlyCompute);
@@ -1572,7 +1503,7 @@ bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask, bool a_runGI, bool a_u
 		if (!(a_runGI ? giEye0OnlyCompute : giAOOnlyEye0OnlyCompute) || !(a_runGI ? reprojectCompute : reprojectAOOnlyCompute))
 			return false;
 	} else if (!(a_runGI ? giCompute : giAOOnlyCompute) ||
-			   (REL::Module::IsVR() && settings.EnableStereoSync && !(a_runGI ? stereoSyncCompute : stereoSyncAOOnlyCompute))) {
+			   (settings.EnableStereoSync && !(a_runGI ? stereoSyncCompute : stereoSyncAOOnlyCompute))) {
 		return false;
 	}
 	return settings.ResolutionMode == 0 || (a_runGI ? upsampleCompute : upsampleAOOnlyCompute);
@@ -1584,11 +1515,11 @@ bool ScreenSpaceGI::RequiredShadersOK() const
 	const bool aoShadersOK = prefilterDepthsCompute && prefilterNormalAOOnlyCompute &&
 	                         radianceDisoccAOOnlyCompute && giAOOnlyCompute && upsampleAOOnlyCompute &&
 	                         centerGIMaskedAOOnlyCompute && centerBlendAOOnlyCompute &&
-	                         (!REL::Module::IsVR() || (giAOOnlyEye0OnlyCompute && reprojectAOOnlyCompute && stereoSyncAOOnlyCompute));
+	                         giAOOnlyEye0OnlyCompute && reprojectAOOnlyCompute && stereoSyncAOOnlyCompute;
 	const bool giShadersOK = !HasGIResources() ||
 	                         (prefilterRadianceCompute && prefilterNormalCompute && radianceDisoccCompute &&
 								 giCompute && blurCompute && upsampleCompute &&
-								 (!REL::Module::IsVR() || (giEye0OnlyCompute && reprojectCompute && stereoSyncCompute)));
+								 giEye0OnlyCompute && reprojectCompute && stereoSyncCompute);
 	return aoShadersOK && giShadersOK;
 }
 
@@ -1607,39 +1538,19 @@ void ScreenSpaceGI::UpdateSB(const FoveatedMask& a_mask)
 	float2 dynres = GetHardenedSsgiFrameDim(res);
 	dynres.x = std::clamp(dynres.x, 1.0f, res.x);
 	dynres.y = std::clamp(dynres.y, 1.0f, res.y);
-	const bool isVR = REL::Module::IsVR();
 
 	static float4x4 prevInvView[2] = {};
 
 	SSGICB& data = ssgiCBData;
 	data = {};
 	{
-		const bool useUnjitteredCamera = isVR;
-
-		for (int eyeIndex = 0; eyeIndex < (1 + isVR); ++eyeIndex) {
-			float proj11;
-			float proj22;
-			float projOffsetX = 0.0f;
-			float projOffsetY = 0.0f;
-			float4x4 currentInvView;
-
-			if (useUnjitteredCamera) {
-				const auto& projUnjittered = globals::game::frameBufferCached.GetCameraProjUnjittered(eyeIndex);
-				proj11 = projUnjittered._11;
-				proj22 = projUnjittered._22;
-				projOffsetX = projUnjittered._13;
-				projOffsetY = projUnjittered._23;
-				// Match SSGICB's column-major storage to the frame buffer's row-major layout.
-				currentInvView = globals::game::frameBufferCached.GetCameraViewInverse(eyeIndex).Transpose();
-			} else {
-				const auto eye = Util::GetCameraData(eyeIndex);
-				proj11 = eye.projMat(0, 0);
-				proj22 = eye.projMat(1, 1);
-				currentInvView = eye.viewMat.Invert();
-			}
+		for (int eyeIndex = 0; eyeIndex < 2; ++eyeIndex) {
+			const auto& proj = globals::game::frameBufferCached.GetCameraProjUnjittered(eyeIndex);
+			// Match SSGICB's column-major storage to the frame buffer's row-major layout.
+			const auto currentInvView = globals::game::frameBufferCached.GetCameraViewInverse(eyeIndex).Transpose();
 
 			data.PrevInvViewMat[eyeIndex] = prevInvView[eyeIndex];
-			const auto screenToView = Util::ProjectionMath::MakeScreenToView(proj11, proj22, projOffsetX, projOffsetY, isVR);
+			const auto screenToView = Util::ProjectionMath::MakeScreenToView(proj._11, proj._22, proj._13, proj._23);
 			data.NDCToViewMul[eyeIndex] = { screenToView.mulX, screenToView.mulY };
 			data.NDCToViewAdd[eyeIndex] = { screenToView.addX, screenToView.addY };
 
@@ -1682,7 +1593,7 @@ void ScreenSpaceGI::UpdateSB(const FoveatedMask& a_mask)
 		data.MaxAccumFrames = std::clamp(settings.MaxAccumFrames, 1u, 64u);
 		data.BlurRadius = settings.BlurRadius;
 		data.DistanceNormalisation = settings.DistanceNormalisation;
-		data.VRCullDistance = isVR && std::isfinite(settings.VRCullDistance) ? ClampVRCullDistance(settings.VRCullDistance) : 0.0f;
+		data.VRCullDistance = std::isfinite(settings.VRCullDistance) ? ClampVRCullDistance(settings.VRCullDistance) : 0.0f;
 		data.CenterFullResMaskScale = a_mask.scale;
 		data.CenterFullResMaskHorizontalScale = a_mask.horizontalScale;
 		data.CenterFullResMaskFeather = a_mask.feather;
@@ -1701,16 +1612,13 @@ void ScreenSpaceGI::SyncVanillaSSAO()
 	const bool reverseDepth = globals::features::reverseZ.IsActive();
 	if (!reverseDepth && (!loaded || !globals::shaderCache || !globals::shaderCache->IsEnabled()))
 		return;
-	if (REL::Module::IsVR())
-		settings.EnableVanillaSSAO = false;
-	const bool enableVanillaSSAO = !reverseDepth && settings.EnableVanillaSSAO;
-	if (auto* setting = RE::GetINISetting("bSAOEnable:Display"); setting && setting->data.b != enableVanillaSSAO)
-		setting->data.b = enableVanillaSSAO;
+	if (auto* setting = RE::GetINISetting("bSAOEnable:Display"); setting && setting->data.b)
+		setting->data.b = false;
 	if (auto* imageSpaceManager = RE::ImageSpaceManager::GetSingleton()) {
 		GET_INSTANCE_MEMBER(BSImagespaceShaderISSAOBlurH, imageSpaceManager);
 		// Native SSAO reconstructs standard depth, even when SSGI is not loaded.
-		if (auto* sao = BSImagespaceShaderISSAOBlurH; sao && sao->enableSAO != enableVanillaSSAO)
-			sao->enableSAO = enableVanillaSSAO;
+		if (auto* sao = BSImagespaceShaderISSAOBlurH; sao && sao->enableSAO)
+			sao->enableSAO = false;
 	}
 }
 
@@ -1729,7 +1637,6 @@ void ScreenSpaceGI::DrawSSGI()
 	auto context = globals::d3d::context;
 	if (!context)
 		return;
-	const bool isVR = REL::Module::IsVR();
 	const int resolutionMode = ClampResolutionMode(settings.ResolutionMode);
 	const float centerScale = mask.scale;
 	const bool foveatedSsgiActive = mask.status.IsActive();
@@ -1743,7 +1650,7 @@ void ScreenSpaceGI::DrawSSGI()
 	const bool runPrefilterRadiancePass = runILPath;
 	const bool blurEnabled = !foveatedSsgiActive && settings.EnableBlur && runILPath;
 	const bool ssgiOutputNeeded = allowAOSpace || runILPath;
-	const bool vrStereoSyncEnabled = isVR && settings.EnableStereoSync;
+	const bool vrStereoSyncEnabled = settings.EnableStereoSync;
 	ID3D11ComputeShader* activeRadianceDisoccCompute = nullptr;
 	ID3D11ComputeShader* activeGICompute = nullptr;
 	ID3D11ComputeShader* activeUpsampleCompute = nullptr;
@@ -1845,10 +1752,8 @@ void ScreenSpaceGI::DrawSSGI()
 		const auto modeCenterOffsets = mask.offsets;
 		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[0].x)));
 		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[0].y)));
-		if (isVR) {
-			hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[1].x)));
-			hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[1].y)));
-		}
+		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[1].x)));
+		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[1].y)));
 	}
 	hashCombine(static_cast<uint64_t>(runILPath));
 	hashCombine(static_cast<uint64_t>(temporalEnabled));
@@ -1919,18 +1824,9 @@ void ScreenSpaceGI::DrawSSGI()
 		if (frameWidth == 0 || frameHeight == 0)
 			return rect;
 
-		uint eyeMinX = 0;
-		uint eyeMaxX = frameWidth;
-		if (isVR) {
-			const uint midX = frameWidth >> 1;
-			if (a_eyeIndex == 0) {
-				eyeMinX = 0;
-				eyeMaxX = midX;
-			} else {
-				eyeMinX = midX;
-				eyeMaxX = frameWidth;
-			}
-		}
+		const uint midX = frameWidth >> 1;
+		const uint eyeMinX = a_eyeIndex == 0 ? 0 : midX;
+		const uint eyeMaxX = a_eyeIndex == 0 ? midX : frameWidth;
 
 		const uint eyeWidth = (eyeMaxX > eyeMinX) ? (eyeMaxX - eyeMinX) : 0;
 		if (eyeWidth == 0)
@@ -1958,30 +1854,27 @@ void ScreenSpaceGI::DrawSSGI()
 	const bool centerCacheDirty =
 		cache.frameWidth != resolution[0] ||
 		cache.frameHeight != resolution[1] ||
-		cache.isVR != isVR ||
 		cache.feather != centerFeather ||
 		(centerScaleDelta < 0.0f ? -centerScaleDelta : centerScaleDelta) > 1e-6f ||
 		std::abs(cache.horizontalScale - centerHorizontalScale) > 1e-6f ||
 		std::abs(cache.centerOffsets[0].x - centerOffsets[0].x) > 1e-6f ||
 		std::abs(cache.centerOffsets[0].y - centerOffsets[0].y) > 1e-6f ||
-		(isVR && (std::abs(cache.centerOffsets[1].x - centerOffsets[1].x) > 1e-6f ||
-					 std::abs(cache.centerOffsets[1].y - centerOffsets[1].y) > 1e-6f));
+		std::abs(cache.centerOffsets[1].x - centerOffsets[1].x) > 1e-6f ||
+		std::abs(cache.centerOffsets[1].y - centerOffsets[1].y) > 1e-6f;
 	if (centerCacheDirty) {
 		cache.frameWidth = resolution[0];
 		cache.frameHeight = resolution[1];
-		cache.isVR = isVR;
 		cache.scale = centerScale;
 		cache.feather = centerFeather;
 		cache.horizontalScale = centerHorizontalScale;
 		cache.centerOffsets = centerOffsets;
 		cache.rects[0] = buildCenterDispatchRect(0);
-		cache.rects[1] = isVR ? buildCenterDispatchRect(1) : DispatchRect{};
+		cache.rects[1] = buildCenterDispatchRect(1);
 	}
 
 	auto forEachCenterRect = [&](auto&& a_fn) {
 		a_fn(cache.rects[0]);
-		if (isVR)
-			a_fn(cache.rects[1]);
+		a_fn(cache.rects[1]);
 	};
 
 	auto dispatchCenterShader = [&](ID3D11ComputeShader* a_shader, std::string_view a_profileName) {
@@ -2210,7 +2103,7 @@ void ScreenSpaceGI::DrawSSGI()
 		// Keep cross-eye reuse at native sample density; otherwise one eye could
 		// import reduced peripheral samples into the other eye's protected center.
 		auto effectShader = runILPath ? giOCUEffectCompute.get() : giAOOnlyOCUEffectCompute.get();
-		const bool effectRequested = isVR && settings.ExperimentalOCUEffectFoveation &&
+		const bool effectRequested = settings.ExperimentalOCUEffectFoveation &&
 		                             !useStereoReproject && !stereoSyncBaseEnabled && ocuEffectCB && effectShader;
 		const auto effectConstants = ocuEffectClient.ReadForFrame(globals::state->frameCount, effectRequested);
 		bool useOCUEffect = effectConstants.Active();

@@ -39,7 +39,7 @@ struct GrassLightingFixture : GrassAlphaFixture
 		Util::SetResourceName(rasterizer.Get(), "GrassLightingTest::Rasterizer");
 	}
 
-	unsigned CheckLighting(bool vr)
+	unsigned CheckLighting()
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -57,13 +57,11 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
     input.Color = 1;
     input.TexCoord.xy = input.HPosition.xy * 0.5 + 0.5;
     input.VertexMult = texel == 0 ? 0 : (texel == 1 ? -1 : -2);
-#ifdef VR
     input.ClipDistance = input.CullDistance = 1;
-#endif
     return input;
 }
 )";
-		auto defines = GrassDefines(false, vr, true, true, false, false, false, true);
+		auto defines = GrassDefines(false, true, true, false, false, false, true);
 		defines.back() = { "TERRAIN_SHADOWS", "1" };
 		defines.push_back({ "CLOUD_SHADOWS", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -136,7 +134,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 		context->PSSetShaderResources(25, 1, cloudTexture.GetAddressOf());
 		context->PSSetShaderResources(60, 1, terrainTexture.GetAddressOf());
 		const auto modelCases = CheckModel(*features, *shared, *permutation, *material);
-		return modelCases + CheckScenarios(vr, *features, *shared, *permutation);
+		return modelCases + CheckScenarios(*features, *shared, *permutation);
 	}
 
 	unsigned CheckModel(D3D11ShaderTest::ConstantBuffer& features, D3D11ShaderTest::ConstantBuffer& shared,
@@ -179,7 +177,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 		return 2;
 	}
 
-	unsigned CheckScenarios(bool vr, D3D11ShaderTest::ConstantBuffer& features,
+	unsigned CheckScenarios(D3D11ShaderTest::ConstantBuffer& features,
 		D3D11ShaderTest::ConstantBuffer& shared, D3D11ShaderTest::ConstantBuffer& permutation)
 	{
 		struct Sun
@@ -248,8 +246,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 									for (UINT channel = 0; channel < 3; ++channel) {
 										const float expected = ambient[texel][channel] + (unshadowed[texel][channel] - ambient[texel][channel]) * visibility;
 										if (!std::isfinite(pixels[texel][channel]) || std::abs(pixels[texel][channel] - expected) > 1e-5f)
-											throw std::runtime_error("Grass world shadow mismatch: VR=" + std::to_string(vr) +
-																	 " enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) + " linear=" + std::to_string(linear) +
+											throw std::runtime_error("Grass world shadow mismatch: enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) + " linear=" + std::to_string(linear) +
 																	 " terrain=" + std::to_string(shadow.terrain) + ":" + std::to_string(shadow.terrainVisibility) +
 																	 " cloud=" + std::to_string(shadow.cloud) + ":" + std::to_string(shadow.cloudVisibility) +
 																	 " sun=" + std::to_string(sun) + " texel=" + std::to_string(texel) + " visibility=" + std::to_string(visibility) +
@@ -269,7 +266,6 @@ unsigned CheckGrassLODLighting()
 {
 	GrassLightingFixture fixture;
 	unsigned cases = 0;
-	for (bool vr : { false, true })
-		cases += fixture.CheckLighting(vr);
+	cases += fixture.CheckLighting();
 	return cases;
 }

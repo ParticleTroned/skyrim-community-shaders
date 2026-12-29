@@ -13,23 +13,23 @@ class FoveatedRegionCache
 public:
 	/// Reuse the last plan while the dispatch inputs match.
 	bool Resolve(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye,
-		uint32_t outputHeight, bool isVR, float centerScale, float centerFeather,
+		uint32_t outputHeight, float centerScale, float centerFeather,
 		float centerHorizontalScale, float taaOuterScale, const std::array<float2, 2>& centerOffsets)
 	{
 		const auto sameOffset = [&](uint32_t eye) {
 			return CenterOffset(eye).x == centerOffsets[eye].x && CenterOffset(eye).y == centerOffsets[eye].y;
 		};
 		if (MatchesExtent(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight) &&
-			IsStereo() == isVR && CenterScale() == centerScale && Feather() == centerFeather &&
+			CenterScale() == centerScale && Feather() == centerFeather &&
 			HorizontalScale() == centerHorizontalScale && OuterScale() == taaOuterScale &&
-			sameOffset(0) && (!isVR || sameOffset(1)))
+			sameOffset(0) && sameOffset(1))
 			return true;
 
 		if (!UpscalingTextures::ValidExtent(inputWidthPerEye, inputHeight) ||
 			!UpscalingTextures::ValidExtent(outputWidthPerEye, outputHeight) ||
 			!std::isfinite(centerScale) || !std::isfinite(centerHorizontalScale) ||
 			!(centerFeather >= 0.0f && centerFeather <= FoveatedCommon::kMaximumFeather) || !std::isfinite(taaOuterScale) ||
-			!FoveatedRegionPlan::IsValidMaskOffset(centerOffsets[0]) || (isVR && !FoveatedRegionPlan::IsValidMaskOffset(centerOffsets[1]))) {
+			!FoveatedRegionPlan::IsValidMaskOffset(centerOffsets[0]) || !FoveatedRegionPlan::IsValidMaskOffset(centerOffsets[1])) {
 			Reset();
 			return false;
 		}
@@ -39,7 +39,6 @@ public:
 			inputHeight,
 			outputWidthPerEye,
 			outputHeight,
-			isVR,
 			centerScale,
 			centerFeather,
 			centerHorizontalScale,
@@ -67,10 +66,7 @@ public:
 		};
 
 		copyEyeRect(0);
-		if (isVR)
-			copyEyeRect(1);
-		else
-			rects_[1] = {};
+		copyEyeRect(1);
 
 		return true;
 	}
@@ -86,7 +82,6 @@ public:
 	[[nodiscard]] float CenterScale() const noexcept { return plan_.centerScale; }
 	[[nodiscard]] float Feather() const noexcept { return plan_.centerFeather; }
 	[[nodiscard]] float HorizontalScale() const noexcept { return plan_.centerHorizontalScale; }
-	[[nodiscard]] bool IsStereo() const noexcept { return plan_.isVR; }
 	[[nodiscard]] float OuterScale() const noexcept { return plan_.peripheryTAAOuterScale; }
 	[[nodiscard]] const FoveatedRegionPlan& Plan() const noexcept { return plan_; }
 

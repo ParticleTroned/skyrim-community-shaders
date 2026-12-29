@@ -32,7 +32,6 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 ssrSourceScreenPosition = adjustedScreenPosition;
 	float2 waterMaskScreenPosition = adjustedScreenPosition;
 	float2 mainBufferScreenPosition = adjustedScreenPosition;
-#	if defined(VR)
 	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(input.TexCoord);
 	ssrSourceScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		adjustedScreenPosition, eyeIndex, SSRSourceTex, FrameBuffer::DynamicResolutionParams1.xy);
@@ -40,7 +39,6 @@ PS_OUTPUT main(PS_INPUT input)
 		adjustedScreenPosition, eyeIndex, WaterMaskTex, FrameBuffer::DynamicResolutionParams1.xy);
 	mainBufferScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		adjustedScreenPosition, eyeIndex, MainBufferTex, FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 
 	float2 waterMask = WaterMaskTex.SampleLevel(WaterMaskSampler, waterMaskScreenPosition, 0).zw;
 	float3 mainColor = MainBufferTex.Sample(MainBufferSampler, mainBufferScreenPosition).xyz;

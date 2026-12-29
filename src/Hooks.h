@@ -32,8 +32,6 @@ namespace Hooks
 	void InstallEarlyHooks();
 	/** Called after feature startup to cover menu uploads only when their existing hook is absent. */
 	void InstallMenuSharedDataFallback();
-	/** Installs AMD's optional pre-input callback only on supported SE/AE runtimes. */
-	bool InstallAntiLag2BeforeInputPoll();
 	std::shared_mutex& GetRenderTargetRecreationMutex();
 	bool RecreateRenderTargets();
 	using VRRenderTargetRecreatePreparation = void (*)(void*);

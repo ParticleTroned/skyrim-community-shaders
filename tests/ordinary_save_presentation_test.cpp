@@ -23,10 +23,6 @@ struct State
 namespace globals
 {
 	State* state = nullptr;
-	namespace game
-	{
-		bool isVR = true;
-	}
 }
 
 namespace logger
@@ -254,9 +250,6 @@ int main()
 	state.token = 0;
 	check(!upscaling.Submit(0, true, true), "Ineligible load provenance does not select ordinary-save stretch");
 	state.token = 9;
-	globals::game::isVR = false;
-	check(!upscaling.Submit(0, true, true), "SE and AE do not select ordinary-save stretch");
-	globals::game::isVR = true;
 	std::printf("Ordinary-save presentation integration: %d failures\n", failures);
 	return failures ? 1 : 0;
 }

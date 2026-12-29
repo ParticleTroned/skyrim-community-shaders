@@ -6,16 +6,13 @@ they do not replace either inventory or establish compiled cache coverage.
 
 | Inventory          | Runtime   | Engine requests | Standalone requests |
 | ------------------ | --------- | --------------: | ------------------: |
-| [SE.json](SE.json) | SE and AE |           2,680 |                 192 |
 | [VR.json](VR.json) | VR        |           3,016 |                 376 |
 
 ## Next cache build
 
-The release shader-cache FOMOD offers no cache, SE/AE, or VR. Build both
+The installer offers the optional VR shader cache. Build both
 Reverse Z conditions from the same frozen shader sources and production
-policy. A completed compatible runtime cache can be preserved while building
-the other runtime. Saving this compendium does not start compilation or
-update an existing package.
+policy.
 
 The native startup coverage change requests existing permutations earlier.
 It changes no HLSL sources, macro definitions, feature versions or shader-cache
@@ -82,7 +79,7 @@ $cachePython = Join-Path (Get-Location) ".local-docs/shader-cache-env/Scripts/py
     --capture-manifest config/shader-cache-captures/VR.json `
     --jobs 8 --out dist/shader-cache-vr
 & $cachePython tools/build-fomod-package.py `
-    --cache-only --vr-cache dist/shader-cache-vr/VR --no-include-se-ae `
+    --cache-only --vr-cache dist/shader-cache-vr/VR `
     --output dist/fomod-vr-cache --version "VR-release-cache"
 ```
 
@@ -95,10 +92,6 @@ with `captureManifest` pointing to the frozen VR inventory, `runtimes: ["VR"]`
 and `depthModes: ["off", "on"]`. Its AIO installer includes the matching
 production core and offers no cache or the VR cache. Raw logs, game settings
 and local collection folders are unnecessary on the build machine.
-
-For SE/AE, select `runtimes: ["SE"]` and the frozen `SE.json` inventory.
-The worker's `package.additionalCaches` option can include an existing
-compatible VR cache in the same AIO without compiling VR again.
 
 ## Portability
 

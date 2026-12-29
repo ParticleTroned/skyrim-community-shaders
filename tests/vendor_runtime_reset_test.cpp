@@ -9,11 +9,15 @@
 
 namespace globals::game
 {
-	bool isVR = true;
 }
 namespace FSRColorContractPolicy
 {
-	enum class ReplacementState { None, Pending, Ready };
+	enum class ReplacementState
+	{
+		None,
+		Pending,
+		Ready
+	};
 }
 namespace FidelityFX
 {
@@ -136,8 +140,8 @@ uint32_t GetFrameScopedUpscalingWorkFrame() { return fixtureFrame; }
 uint64_t BuildResourceCheckStableKey(const Upscaling& upscaling, Upscaling::UpscaleMethod) { return upscaling.fixtureStableKey; }
 
 #include "vendor_lifecycle_under_test.h"
-#include "vendor_reset_under_test.h"
 #include "vendor_pending_reset_under_test.h"
+#include "vendor_reset_under_test.h"
 #include "vendor_resources_current_under_test.h"
 
 void Require(bool value)
@@ -184,14 +188,15 @@ void CheckPendingResetAdmission()
 				ConfigureRetention(up, retention);
 				const bool retainsInactive = retention != 0 && retention != 3;
 				const bool dlssBlocked = !up.runtimeReady || up.pendingDLSSReset ||
-					(up.includeInactive && up.pendingFSRReset && !retainsInactive);
+				                         (up.includeInactive && up.pendingFSRReset && !retainsInactive);
 				const bool fsrBlocked = !up.runtimeReady || up.pendingFSRReset ||
-					(up.includeInactive && up.pendingDLSSReset);
+				                        (up.includeInactive && up.pendingDLSSReset);
 				const bool expected = method == Method::kDLSS ? dlssBlocked :
-					method == Method::kFSR ? fsrBlocked : false;
+				                      method == Method::kFSR  ? fsrBlocked :
+				                                                false;
 				Require(HasPendingVRVendorRuntimeReset(up, method) == expected);
 				const bool needsRetention = method == Method::kDLSS && up.runtimeReady &&
-					!up.pendingDLSSReset && up.includeInactive && up.pendingFSRReset;
+				                            !up.pendingDLSSReset && up.includeInactive && up.pendingFSRReset;
 				CheckRetentionWork(up, needsRetention, retention);
 			}
 		}
@@ -211,10 +216,10 @@ void CheckStableResourceAdmission()
 				up.pendingDLSSReset = (flags & 4) != 0;
 				ConfigureRetention(up, retention);
 				const bool inactiveResources = method != Method::kFSR &&
-					(up.fidelityFX.pendingTeardown || up.fidelityFX.quarantined);
+				                               (up.fidelityFX.pendingTeardown || up.fidelityFX.quarantined);
 				const bool retainsInactive = method != Method::kFSR && retention != 0 && retention != 3;
 				const bool expected = !up.pendingDLSSReset &&
-					(!(up.pendingFSRReset || inactiveResources) || retainsInactive);
+				                      (!(up.pendingFSRReset || inactiveResources) || retainsInactive);
 				Require(up.EnsureResourcesCurrent(method) == expected);
 				Require(up.resourceChecks == (expected ? 0u : 1u));
 				const bool needsRetention = method != Method::kFSR && (up.pendingFSRReset || inactiveResources);
@@ -310,15 +315,14 @@ int main()
 		Require(up.ApplyPendingVendorRuntimeReset(Method::kDLSS, ""));
 		Require(up.resetPathCalls == 0 && up.keyReads == 1 && up.snapshotReads == 1);
 	}
-	for (unsigned defer = 0; defer < 4; ++defer) {
+	for (unsigned defer = 0; defer < 3; ++defer) {
 		Upscaling up;
 		up.pendingDLSSReset = true;
 		up.loading = defer == 0;
 		up.pendingPerfModeRenderTargetRecreate = defer == 1;
 		up.perfModeRenderTargetRecreateInProgress = defer == 2;
-		globals::game::isVR = defer != 3;
 		Require(up.ApplyPendingVendorRuntimeReset(Method::kDLSS, "") && up.resetPathCalls == 0);
-		Require(up.keyReads == (defer == 3 ? 0u : 1u));
+		Require(up.keyReads == 1u);
 	}
 	std::cout << "FSR retention admission: 576 state combinations and live rechecks passed\n";
 }

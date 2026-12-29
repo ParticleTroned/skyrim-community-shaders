@@ -143,6 +143,7 @@ if(_discard_click_owner_position EQUAL -1)
 endif()
 
 foreach(_picker_input_contract IN ITEMS
+    "if (!IsPointerOverViewport())"
     "GetImGuiLeftClickWandController()"
     "GetVRPointerSource(clickController)"
     "escapePressed && ImGui::IsKeyDown(ImGuiKey_Escape)"
@@ -155,8 +156,8 @@ endforeach()
 
 foreach(_picker_hover_contract IN ITEMS
     "kHoverRefreshSeconds = 0.05"
-    "ResolveNearestToCursor(false) : ResolveUnderCursor(false)"
-    "ResolveVRCollisionTarget(clickPointerSource, false)"
+    "ResolveVRCollisionTarget(pointerSource)"
+    "ResolveVRCollisionTarget(clickPointerSource)"
     "[LightPicker] Picked base"
 )
     string(FIND "${_picker}" "${_picker_hover_contract}" _picker_hover_position)

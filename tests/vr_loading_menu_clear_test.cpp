@@ -44,28 +44,26 @@ namespace
 		Require(kNativeClearRva == 0x1327790);
 		Require(RelativeCallTarget(kMessageCallRva, kRecordedMessageCall) == kNativeClearRva);
 		Require(RelativeCallTarget(kRenderRetryCallRva, kRecordedRetryCall) == kNativeClearRva);
-		Require(!ValidateAdmission(true, true, kRecordedMessageCall, kRecordedRetryCall));
-		Require(ValidateAdmission(false, false, {}, {}) == Installation::NotApplicable);
-		Require(ValidateAdmission(false, true, kRecordedMessageCall, kRecordedRetryCall) == Installation::NotApplicable);
-		Require(ValidateAdmission(true, false, {}, {}) == Installation::UnsupportedRuntime);
-		Require(ValidateAdmission(true, false, kRecordedMessageCall, kRecordedRetryCall) == Installation::UnsupportedRuntime);
+		Require(!ValidateAdmission(true, kRecordedMessageCall, kRecordedRetryCall));
+		Require(ValidateAdmission(false, {}, {}) == Installation::UnsupportedRuntime);
+		Require(ValidateAdmission(false, kRecordedMessageCall, kRecordedRetryCall) == Installation::UnsupportedRuntime);
 
 		for (std::size_t length = 0; length < kRecordedMessageCall.size(); ++length) {
-			Require(ValidateAdmission(true, true, std::span(kRecordedMessageCall).first(length), kRecordedRetryCall) == Installation::UnexpectedMessageCall);
-			Require(ValidateAdmission(true, true, kRecordedMessageCall, std::span(kRecordedRetryCall).first(length)) == Installation::UnexpectedRenderRetry);
+			Require(ValidateAdmission(true, std::span(kRecordedMessageCall).first(length), kRecordedRetryCall) == Installation::UnexpectedMessageCall);
+			Require(ValidateAdmission(true, kRecordedMessageCall, std::span(kRecordedRetryCall).first(length)) == Installation::UnexpectedRenderRetry);
 		}
 		for (std::size_t index = 0; index < kRecordedMessageCall.size(); ++index) {
 			auto changedMessage = kRecordedMessageCall;
 			auto changedRetry = kRecordedRetryCall;
 			changedMessage[index] ^= 1;
 			changedRetry[index] ^= 1;
-			Require(ValidateAdmission(true, true, changedMessage, kRecordedRetryCall) == Installation::UnexpectedMessageCall);
-			Require(ValidateAdmission(true, true, kRecordedMessageCall, changedRetry) == Installation::UnexpectedRenderRetry);
+			Require(ValidateAdmission(true, changedMessage, kRecordedRetryCall) == Installation::UnexpectedMessageCall);
+			Require(ValidateAdmission(true, kRecordedMessageCall, changedRetry) == Installation::UnexpectedRenderRetry);
 		}
 		const std::array<std::uint8_t, 6> oversizedMessage{ 0xE8, 0x90, 0x54, 0xA6, 0x00, 0x90 };
 		const std::array<std::uint8_t, 6> oversizedRetry{ 0xE8, 0x7E, 0x32, 0x00, 0x00, 0x90 };
-		Require(ValidateAdmission(true, true, oversizedMessage, kRecordedRetryCall) == Installation::UnexpectedMessageCall);
-		Require(ValidateAdmission(true, true, kRecordedMessageCall, oversizedRetry) == Installation::UnexpectedRenderRetry);
+		Require(ValidateAdmission(true, oversizedMessage, kRecordedRetryCall) == Installation::UnexpectedMessageCall);
+		Require(ValidateAdmission(true, kRecordedMessageCall, oversizedRetry) == Installation::UnexpectedRenderRetry);
 	}
 
 	void TestInstallationReadiness()
@@ -79,8 +77,6 @@ namespace
 		Require(std::string_view(DescribeInstallation(Installation::UnexpectedRenderRetry).state) == "unexpected_render_retry");
 		const auto installed = DescribeInstallation(Installation::Installed);
 		Require(installed.applicable && installed.ready && installed.installed);
-		const auto nonVR = DescribeInstallation(Installation::NotApplicable);
-		Require(!nonVR.applicable && nonVR.ready && !nonVR.installed);
 	}
 }
 

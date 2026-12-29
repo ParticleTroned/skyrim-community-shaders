@@ -18,14 +18,6 @@ namespace globals::features
 		bool IsActive() const { return active; }
 	} reverseZ;
 }
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace RE
 {
 	struct Setting
@@ -54,10 +46,6 @@ namespace RE
 struct ScreenSpaceGI
 {
 	bool loaded = true;
-	struct
-	{
-		bool EnableVanillaSSAO = true;
-	} settings;
 	void SyncVanillaSSAO();
 };
 #include "vanilla_ssao.h"
@@ -73,37 +61,23 @@ int main()
 	try {
 		for (bool enabled : { false, true }) {
 			globals::cache.enabled = enabled;
-			for (bool vr : { false, true })
-				for (bool reversed : { false, true })
-					for (bool loaded : { false, true })
-						for (bool requested : { false, true }) {
-							REL::Module::vr = vr;
-							globals::features::reverseZ.active = reversed;
-							ScreenSpaceGI feature;
-							feature.loaded = loaded;
-							feature.settings.EnableVanillaSSAO = requested;
-							RE::setting.data.b = RE::sao.enableSAO = true;
-							feature.SyncVanillaSSAO();
-							const bool unmanaged = (!loaded || !enabled) && !reversed;
-							const bool expected = unmanaged || (!vr && !reversed && requested);
-							Require(RE::setting.data.b == expected && RE::sao.enableSAO == expected,
-								"Native SSAO did not follow the effective depth convention");
-							Require(vr || feature.settings.EnableVanillaSSAO == requested,
-								"Reverse-depth compatibility overwrote the saved desktop preference");
-							feature.SyncVanillaSSAO();
-							Require(RE::setting.data.b == expected && RE::sao.enableSAO == expected,
-								"Repeated SSAO synchronization changed the result");
-						}
+			for (bool reversed : { false, true })
+				for (bool loaded : { false, true })
+					for (bool initial : { false, true }) {
+						globals::features::reverseZ.active = reversed;
+						ScreenSpaceGI feature;
+						feature.loaded = loaded;
+						RE::setting.data.b = RE::sao.enableSAO = initial;
+						feature.SyncVanillaSSAO();
+						const bool unmanaged = (!loaded || !enabled) && !reversed;
+						const bool expected = unmanaged && initial;
+						Require(RE::setting.data.b == expected && RE::sao.enableSAO == expected,
+							"Native SSAO did not follow the effective depth convention");
+						feature.SyncVanillaSSAO();
+						Require(RE::setting.data.b == expected && RE::sao.enableSAO == expected,
+							"Repeated SSAO synchronization changed the result");
+					}
 		}
-		REL::Module::vr = false;
-		globals::cache.enabled = true;
-		globals::features::reverseZ.active = true;
-		ScreenSpaceGI desktop;
-		desktop.SyncVanillaSSAO();
-		globals::features::reverseZ.active = false;
-		desktop.SyncVanillaSSAO();
-		Require(RE::setting.data.b && RE::sao.enableSAO && desktop.settings.EnableVanillaSSAO,
-			"Standard depth did not retain the requested native SSAO preference");
 		globals::shaderCache = nullptr;
 		globals::features::reverseZ.active = true;
 		ScreenSpaceGI feature;

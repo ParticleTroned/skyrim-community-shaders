@@ -553,7 +553,7 @@ void LightEditor::DrawSettings()
 	DrawAddLightButton();
 
 	if (picker.IsPicking()) {
-		ImGui::TextColored(Util::Colors::GetInfo(), "%s", "Click a mesh to attach a light... (right-click / ESC to cancel)");
+		ImGui::TextColored(Util::Colors::GetInfo(), "%s", "Select a collidable mesh with the wand (right-click or ESC to cancel)");
 	}
 
 	DrawAddLightPopup();
@@ -1120,19 +1120,7 @@ void LightEditor::DrawAddLightButton()
 		BeginPick();
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", "Click a mesh in the world to attach a new bulb, edit an existing bulb, or whitelist/blacklist this reference.");
-	}
-
-	if (picker.IsPicking()) {
-		int pm = static_cast<int>(picker.pickMode);
-		Util::Widgets::RadioButton("Collision", &pm, 0);
-		ImGui::SameLine();
-		Util::Widgets::RadioButton("Effect mesh", &pm, 1);
-		const auto newPickMode = static_cast<LightPicker::PickMode>(pm);
-		if (newPickMode != picker.pickMode) {
-			picker.pickMode = newPickMode;
-			picker.InvalidateHover();  // recompute the hover hit under the new mode immediately
-		}
+		ImGui::Text("%s", "Select a collidable mesh with the VR wand to attach a new bulb, edit an existing bulb, or whitelist/blacklist this reference.");
 	}
 }
 

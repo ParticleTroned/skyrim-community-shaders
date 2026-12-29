@@ -7,10 +7,6 @@
 #include <optional>
 #include <stdexcept>
 
-namespace globals::game
-{
-	inline bool isVR = true;
-}
 struct float2
 {
 	float x = 0, y = 0;
@@ -165,31 +161,31 @@ int main()
 		}
 	}
 	for (const auto mode : { RenderingMode::ReducedResolution, RenderingMode::FullResolution, RenderingMode::Foveated })
-		for (const bool vr : { false, true })
+
 			for (const bool requested : { false, true })
 				for (const bool batched : { false, true }) {
 					upscaling.mode = mode;
-					globals::game::isVR = vr;
+
 					upscaling.settings.neuralRenderingParallelEyes = requested;
 					upscaling.settings.neuralRenderingBatchedStereo = batched;
 					upscaling.SetNeuralExecutionContext(args, {}, {}, {});
 					++calls;
-					if (args.parallelEyes != (vr && requested && batched))
+					if (args.parallelEyes != (requested && batched))
 						throw std::runtime_error("Parallel NR routing lost runtime, mode or serial-submission policy");
 				}
-	for (bool vr : { false, true })
+
 		for (bool mask : { false, true }) {
-			globals::game::isVR = vr;
+
 			upscaling.mode = RenderingMode::ReducedResolution;
 			upscaling.settings.neuralRenderingPeripheralCompressionPercent = 20;
 			upscaling.settings.neuralRenderingRenderscaleFov = mask;
 			upscaling.SetNeuralExecutionContext(args, {}, {}, {});
 			++calls;
-			if (args.peripheralCompressionPercent != 20 || args.peripheralMask.active != (vr && mask))
+			if (args.peripheralCompressionPercent != 20 || args.peripheralMask.active != (mask))
 				throw std::runtime_error("Peripheral mask lost the FOV/runtime contract");
 		}
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		upscaling.settings.neuralRenderingCentralAreaPercent = 50;
 		upscaling.settings.neuralRenderingCentralFeatherPixels = 256;
 		upscaling.settings.foveatedCenterHorizontalScale = 1.2f;
@@ -199,11 +195,11 @@ int main()
 			const auto crop = UpscalingDLSS::ViewportCrop::Identity(900, 700, 1800, 1400);
 			upscaling.SetNeuralExecutionContext(args, crop, {}, {});
 			++calls;
-			const auto expected = vr ? upscaling.savedOffsets[slot % 2] : float2{};
+			const auto expected = upscaling.savedOffsets[slot % 2];
 			if (args.centralArea.percent != 50 || args.centralArea.featherPixels != 256 ||
-				args.centralArea.finalOutput != crop.fullOutput || args.centralArea.horizontalScale != (vr ? 1.2f : 1.0f) ||
+				args.centralArea.finalOutput != crop.fullOutput || args.centralArea.horizontalScale != (1.2f) ||
 				args.centralArea.offset != std::array{ expected.x, expected.y })
-				throw std::runtime_error("Central area lost per-eye centre, flat fallback or final output pixel basis");
+				throw std::runtime_error("Central area lost per-eye centre or final output pixel basis");
 		}
 	}
 #ifdef DEVBENCH_BRIDGE_ENABLED

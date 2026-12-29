@@ -79,7 +79,7 @@ namespace Runtime
 		}
 	} system;
 	bool available = true, posesAvailable = true, leftHanded = false;
-	bool isVR = true, exportAvailable = true, interfaceAvailable = true, interfaceError = false;
+	bool exportAvailable = true, interfaceAvailable = true, interfaceError = false;
 	bool compositorAvailable = true;
 	std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> poses{};
 	struct Compositor
@@ -100,7 +100,7 @@ namespace Runtime
 		compositor = {};
 		available = posesAvailable = true;
 		compositorAvailable = true;
-		isVR = exportAvailable = interfaceAvailable = true;
+		exportAvailable = interfaceAvailable = true;
 		interfaceError = false;
 		leftHanded = handedness;
 		poses = {};
@@ -119,14 +119,6 @@ namespace Runtime
 namespace vr
 {
 	using IVRSystem = Runtime::System;
-}
-
-namespace REL
-{
-	struct Module
-	{
-		static bool IsVR() { return Runtime::isVR; }
-	};
 }
 
 namespace REX::W32
@@ -742,15 +734,12 @@ static void CheckTriggerReleaseReads(bool leftHanded)
 	ObserveRawTriggerReleases(vrFeature);
 	Require(Runtime::system.reads + Runtime::compositor.reads == readsAfterRelease, "released gates must not issue extra runtime queries");
 
-	for (int failure = 0; failure < 17; ++failure) {
+	for (int failure = 1; failure < 17; ++failure) {
 		Runtime::Reset(leftHanded);
 		vrFeature.primaryControllerState[RE::BSOpenVRControllerDevice::Keys::kTrigger].isPressed = true;
 		vrFeature.ReleaseMenuImGuiInputState();
 		gBlockRawTriggerUntilRelease[1] = false;
 		switch (failure) {
-		case 0:
-			Runtime::isVR = false;
-			break;
 		case 1:
 			Runtime::available = false;
 			break;
@@ -840,7 +829,7 @@ static void CheckTriggerReleaseWithoutEvents(bool leftHanded)
 
 static void CheckPassiveRuntimeReads()
 {
-	for (int failure = 0; failure < 7; ++failure) {
+	for (int failure = 1; failure < 7; ++failure) {
 		Runtime::Reset(false);
 		Runtime::Stick(0) = { .5f, -.75f };
 		auto index = Runtime::indices[0];
@@ -850,9 +839,6 @@ static void CheckPassiveRuntimeReads()
 			state.rAxis[axis] = { static_cast<float>(axis) + .1f, static_cast<float>(axis) + .2f };
 		const auto original = state;
 		switch (failure) {
-		case 0:
-			Runtime::isVR = false;
-			break;
 		case 1:
 			Runtime::available = false;
 			break;

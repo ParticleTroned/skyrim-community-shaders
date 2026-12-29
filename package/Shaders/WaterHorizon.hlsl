@@ -45,9 +45,7 @@ VertexOutput main(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 	output.position = mul(FrameBuffer::CameraViewProj[eye], float4(position, 1));
 	float height = SurfaceParameters.x - FrameBuffer::CameraPosAdjust[eye].z;
 	output.waterClip = float4(output.position.w - output.position.x, output.position.w + output.position.x, origin.z > height ? 1 : -1, 1);
-#		ifdef VR
 	output.position.x = output.position.x * 0.5 + (eye == 0 ? -0.5 : 0.5) * output.position.w;
-#		endif
 	if (!isfinite(radius) || radius <= 0 || !all(isfinite(output.position))) {
 		output.position = float4(0, 0, 0, 1);
 		output.waterClip = -1;
@@ -72,9 +70,7 @@ VertexOutput main(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 
 	float depth = ViewParameters.y != 0 ? 1.0 - WaterHorizonDepth::FoldedDepth : WaterHorizonDepth::FoldedDepth;
 	output.position = float4(ndc, depth, 1);
-#		ifdef VR
 	output.position.x = output.position.x * 0.5 + (eye == 0 ? -0.5 : 0.5);
-#		endif
 	output.eye = eye;
 	return output;
 }

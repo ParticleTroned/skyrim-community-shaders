@@ -20,12 +20,11 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(bool grass, bool vr)
+	ComPtr<ID3DBlob> Compile(bool grass)
 	{
 		auto includes = PackageIncludes::AllFeatures(std::filesystem::current_path());
 		std::string source = "#define VSHADER\n";
-		if (vr)
-			source += "#define VR\n";
+		source += "#define VR\n";
 		source += grass ?
 		              "#define GRASS_LIGHTING\n#define GRASS_OPTIMIZATIONS\n#define PBR_GRASS\n#include \"RunGrass.hlsl\"\n" :
 		              "#define TEXTURE\n#define TEXCOORD\n#define NORMALS\n#define FALLOFF\n#define ADDBLEND\n#include \"Effect.hlsl\"\n";
@@ -39,10 +38,10 @@ namespace
 		return bytecode;
 	}
 
-	void CheckDeferredLayout(ID3D11Device* device, bool vr, bool fail, bool nativeGrass)
+	void CheckDeferredLayout(ID3D11Device* device, bool fail, bool nativeGrass)
 	{
-		const auto grass = Compile(true, vr);
-		const auto effect = Compile(false, vr);
+		const auto grass = Compile(true);
+		const auto effect = Compile(false);
 		constexpr std::array<D3D11_INPUT_ELEMENT_DESC, 3> crystal{ {
 			{ "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 			{ "TEXCOORD", 0, DXGI_FORMAT_R16G16_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -130,11 +129,10 @@ int main()
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
-		for (bool vr : { false, true })
-			for (bool fail : { false, true })
-				for (bool nativeGrass : { false, true })
-					CheckDeferredLayout(device.Get(), vr, fail, nativeGrass);
-		std::cout << "Grass input layout: flat/VR cache poisoning control, grass/effect fallback and recovery passed\n";
+		for (bool fail : { false, true })
+			for (bool nativeGrass : { false, true })
+				CheckDeferredLayout(device.Get(), fail, nativeGrass);
+		std::cout << "Grass input layout: VR cache poisoning control, grass/effect fallback and recovery passed\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

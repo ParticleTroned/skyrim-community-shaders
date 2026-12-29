@@ -92,15 +92,22 @@ namespace logger
 
 namespace REL
 {
-	struct VariantOffset
+	struct ID
 	{
-		VariantOffset(int, int, int) {}
+		std::uint64_t value;
+	};
+	struct Offset
+	{
+		std::uintptr_t value;
 	};
 	template <class T>
 	struct Relocation
 	{
 		Relocation() = default;
-		Relocation(int, VariantOffset) {}
+		Relocation(ID id, Offset offset)
+		{
+			Require(id.value == 25638 && offset.value == 0x238, "Unexpected water ripple hook location");
+		}
 		std::uintptr_t address() const { return 1; }
 		Relocation& operator=(NativeFunction value)
 		{
@@ -111,7 +118,6 @@ namespace REL
 		NativeFunction function = nullptr;
 	};
 }
-#define RELOCATION_ID(se, ae) se
 
 namespace stl
 {

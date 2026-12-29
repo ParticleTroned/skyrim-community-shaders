@@ -32,18 +32,15 @@ namespace REL
 {
 	std::array<float, 7> autoFocusValues{};
 	bool missingAutoFocusValues = false;
-	struct VariantOffset
+	struct Offset
 	{
-		std::size_t index;
-		VariantOffset(std::uintptr_t, std::uintptr_t, std::uintptr_t)
-		{
-			static std::size_t nextIndex = 0;
-			index = nextIndex++;
-			assert(index < autoFocusValues.size());
-		}
+		std::uintptr_t value;
 		std::uintptr_t address() const
 		{
-			return missingAutoFocusValues ? 0 : reinterpret_cast<std::uintptr_t>(&autoFocusValues[index]);
+			const auto bytes = value - 0x3485CD8;
+			if (bytes % sizeof(float) != 0 || bytes / sizeof(float) >= autoFocusValues.size())
+				throw std::runtime_error("Unexpected autofocus setting offset");
+			return missingAutoFocusValues ? 0 : reinterpret_cast<std::uintptr_t>(&autoFocusValues[bytes / sizeof(float)]);
 		}
 	};
 }

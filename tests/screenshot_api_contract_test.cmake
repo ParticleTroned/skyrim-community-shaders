@@ -112,7 +112,7 @@ foreach(_required_contract_text IN ITEMS
 	DirectoryLease::CreateExclusive directoryLease VerifyDirectChild
 	"resolvedDirectory, result.requestId, approvedRoot"
 	"Util::PathToUtf8(result.directoryLease->Destination())"
-	SelectSettingsCaptureSource sequence.effective a_sequence.effective
+	SourceName(a_feature.vrCaptureSource) sequence.effective a_sequence.effective
 	DirectoryPreparationJob preparationJobs preparationResults preparationPending
 )
     string(FIND "${_implementation}" "${_required_contract_text}" _contract_position)

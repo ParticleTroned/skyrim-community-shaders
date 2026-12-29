@@ -807,20 +807,6 @@ namespace FeatureIssues
 						continue;
 					}
 
-					// Skip VR feature when not in VR mode (it's a core feature)
-					if (featureName == "VR" && !REL::Module::IsVR()) {
-						logger::info("Ignoring VR.ini in non-VR mode");
-						continue;
-					}
-
-					// A known feature can be absent from the runtime-filtered active list.
-					if (auto* known = Feature::FindRegisteredFeatureByShortName(featureName)) {
-						if (REL::Module::IsVR() && !known->SupportsVR()) {
-							logger::info("Ignoring {}.ini, not supported on VR", featureName);
-							continue;
-						}
-					}
-
 					// This is an orphaned INI file - check if it's a known obsolete feature
 					if (IsObsoleteFeature(featureName)) {
 						// Read version from INI file

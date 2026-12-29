@@ -25,14 +25,13 @@ bool RegionLightEmittanceFix::TryInstall()
 {
 	if (installed)
 		return true;
-	const bool vr = REL::Module::IsVR();
-	if (vr && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
+	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::warn("[Region Light Emittance Fix] Unsupported VR runtime; retaining native emittance");
 		return false;
 	}
 
-	const auto updateManagedNodes = REL::VariantID(18464, 18895, 0x272820).address();
-	const std::uintptr_t argumentOffset = REL::Module::IsAE() ? 0x3CA : 0x3DC;
+	const auto updateManagedNodes = REL::Offset(0x272820).address();
+	const std::uintptr_t argumentOffset = 0x3DC;
 	const auto text = REL::Module::get().segment(REL::Segment::textx);
 	const auto containsCode = [&text](std::uintptr_t a_address, std::size_t a_size) {
 		return a_address >= text.address() && a_address - text.address() <= text.size() &&
@@ -59,7 +58,7 @@ bool RegionLightEmittanceFix::TryInstall()
 	std::int32_t displacement = 0;
 	std::memcpy(&displacement, original.data() + kArgumentsSize + 1, sizeof(displacement));
 	const auto colourHelper = previousWeatherArgument + original.size() + static_cast<std::intptr_t>(displacement);
-	if (!containsCode(colourHelper, 1) || (vr && colourHelper != REL::Module::get().base() + 0x3C5DF0)) {
+	if (!containsCode(colourHelper, 1) || (colourHelper != REL::Module::get().base() + 0x3C5DF0)) {
 		logger::warn("[Region Light Emittance Fix] Weather colour call target differs; retaining existing code");
 		return false;
 	}

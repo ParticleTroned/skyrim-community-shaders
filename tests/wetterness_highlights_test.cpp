@@ -86,7 +86,7 @@ namespace
 		const char* enableField = "EnableWetterness";
 		std::unique_ptr<ConstantBuffer> feature, inputs, materialConstants;
 
-		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
+		Fixture(ID3D11Device* device, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
 			const std::filesystem::path& sourceRoot = ".", bool reversed = false, UINT optimization = D3DCOMPILE_OPTIMIZATION_LEVEL3)
 		{
 			const bool surfaceChannels = std::strcmp(entry, "CheckSurfaceChannels") == 0;
@@ -102,8 +102,7 @@ namespace
 				defines.push_back({ "SKYLIGHTING", "1" });
 			if (reference)
 				defines.push_back({ "WETTERNESS_REFERENCE", "1" });
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (reversed)
 				defines.push_back({ "REVERSE_Z", "1" });
 			if (pbr)
@@ -121,7 +120,7 @@ namespace
 			if (errors)
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
 			Check(compiled);
-			std::cerr << "Compiled wet lighting fixture VR=" << vr << " PBR=" << pbr << "\n";
+			std::cerr << "Compiled wet lighting fixture PBR=" << pbr << "\n";
 			Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader.GetAddressOf()));
 			Util::SetResourceName(shader.Get(), "WetternessTest::CS");
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
@@ -302,13 +301,13 @@ namespace
 		}
 	};
 
-	void CheckSurfaceChannels(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr,
+	void CheckSurfaceChannels(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr,
 		const char* material, const std::filesystem::path& baselineRoot)
 	{
-		Fixture fixture(device, vr, pbr, "CheckSurfaceChannels", false, material);
+		Fixture fixture(device, pbr, "CheckSurfaceChannels", false, material);
 		std::unique_ptr<Fixture> baseline;
 		if (!baselineRoot.empty())
-			baseline = std::make_unique<Fixture>(device, vr, pbr, "CheckSurfaceChannels", false, material, baselineRoot);
+			baseline = std::make_unique<Fixture>(device, pbr, "CheckSurfaceChannels", false, material, baselineRoot);
 		const std::array cases{
 			SurfaceCase{ "rain", 1, 1, 1, 0, 0, 0, false },
 			SurfaceCase{ "weak rain", 0.6f, 0.03f, 0, 0, 0, 0, true, true },
@@ -342,7 +341,7 @@ namespace
 							if (baseline) {
 								maximumError = std::max(maximumError, std::abs(actual[i][c] - reference[i][c]));
 								if (!std::isfinite(reference[i][c]) || !Close(actual[i][c], reference[i][c])) {
-									std::cerr << "Surface baseline mismatch: case=" << sample.name << " VR=" << vr << " PBR=" << pbr
+									std::cerr << "Surface baseline mismatch: case=" << sample.name << " PBR=" << pbr
 											  << " material=" << (material ? material : "surface") << " blocked=" << blocked << " channel=" << channel
 											  << " output=" << i << ':' << c << " actual=" << actual[i][c] << " baseline=" << reference[i][c] << '\n';
 									throw std::runtime_error("Surface changed against the independently compiled source baseline");
@@ -382,23 +381,23 @@ namespace
 		Require(openRainBeads, "Weak-rain fixture did not produce exposed beads");
 		if (!material)
 			Require(puddleExposureChanged, "Puddle fixture did not exercise precipitation masking");
-		std::cout << "PASS: wetness surface channels VR=" << vr << " PBR=" << pbr << " material=" << (material ? material : "surface")
+		std::cout << "PASS: wetness surface channels PBR=" << pbr << " material=" << (material ? material : "surface")
 				  << " sourceBaseline=" << bool(baseline) << " maximumError=" << maximumError << '\n';
 	}
 
 	void CheckSurfaceChannelMatrix(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& baselineRoot)
 	{
-		for (bool vr : { false, true }) {
+		{
 			for (bool pbr : { false, true })
-				CheckSurfaceChannels(device, context, vr, pbr, nullptr, baselineRoot);
+				CheckSurfaceChannels(device, context, pbr, nullptr, baselineRoot);
 			for (const char* material : { "SKIN", "HAIR" })
-				CheckSurfaceChannels(device, context, vr, false, material, baselineRoot);
+				CheckSurfaceChannels(device, context, false, material, baselineRoot);
 		}
 	}
 
-	void CheckWetSurfaceDirections(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckWetSurfaceDirections(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr, true, "CheckWetSurfaceDirections");
+		Fixture fixture(device, true, "CheckWetSurfaceDirections");
 		for (unsigned mode : { 0u, 1u, 2u }) {
 			const auto samples = fixture.Run(context, 0, 1, 1, mode);
 			for (size_t i = 0; i < 1024; ++i) {
@@ -410,12 +409,12 @@ namespace
 					Require(Close(samples[i * 3 + 2][c], 0), "Substrate refraction changed wet diffuse attenuation");
 			}
 		}
-		std::cout << "PASS: PBR wet surface directions and normal fallbacks VR=" << vr << '\n';
+		std::cout << "PASS: PBR wet surface directions and normal fallbacks VR" << '\n';
 	}
 
 	void CheckDistribution(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, false, false, "CheckDistribution");
+		Fixture fixture(device, false, "CheckDistribution");
 		const auto samples = fixture.Run(context, 0, 0, 0, 0);
 		double maximumRelativeError = 0;
 		for (size_t i = 0; i < 1024; ++i) {
@@ -442,9 +441,9 @@ namespace
 		std::cout << "PASS: GGX and compression grid, samples=1024 maximumRelativeError=" << maximumRelativeError << '\n';
 	}
 
-	void CheckSmoothHighlightPolicy(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr, UINT optimization)
+	void CheckSmoothHighlightPolicy(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr, UINT optimization)
 	{
-		Fixture fixture(device, vr, pbr, "CheckSmoothHighlights", false, nullptr, ".", false, optimization);
+		Fixture fixture(device, pbr, "CheckSmoothHighlights", false, nullptr, ".", false, optimization);
 		const auto result = fixture.Dispatch(context);
 		for (unsigned i = 0; i < 1024; ++i) {
 			const auto& distribution = result[i * 3];
@@ -467,17 +466,17 @@ namespace
 		}
 	}
 
-	void CheckSmoothHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckSmoothHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
 		// Lighting pixels use /Od in production; helper shaders use /O3.
 		for (UINT optimization : { D3DCOMPILE_SKIP_OPTIMIZATION, D3DCOMPILE_OPTIMIZATION_LEVEL3 })
-			CheckSmoothHighlightPolicy(device, context, vr, pbr, optimization);
+			CheckSmoothHighlightPolicy(device, context, pbr, optimization);
 	}
 
-	void CheckLighting(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckLighting(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
-		Fixture fixture(device, vr, pbr);
-		Fixture referenceFixture(device, vr, pbr, "main", true);
+		Fixture fixture(device, pbr);
+		Fixture referenceFixture(device, pbr, "main", true);
 		unsigned reduced = 0, protectedFlat = 0, compared = 0, baselineNonfinite = 0;
 		for (unsigned mode : { 0u, 1u, 2u }) {
 			for (float night : { 0.0f, 0.000001f, 0.25f, 0.5f, 1.0f }) {
@@ -510,7 +509,7 @@ namespace
 						}
 						for (size_t c = 0; c < 3; ++c) {
 							if (!std::isfinite(actual[c])) {
-								std::cerr << "Nonfinite: vr=" << vr << " pbr=" << pbr << " night=" << night << " luminance=" << luminance << " sample=" << i << '\n';
+								std::cerr << "Nonfinite: pbr=" << pbr << " night=" << night << " luminance=" << luminance << " sample=" << i << '\n';
 								throw std::runtime_error("Protected wet highlight must remain finite");
 							}
 							Require(actual[c] >= 0 && Close(attenuated[i * 3][c], actual[c] * 0.125f), "Local-light attenuation or colour changed");
@@ -529,12 +528,12 @@ namespace
 			}
 		}
 		Require(reduced > 0 && protectedFlat > 0, "Fixture did not exercise the reported sparkle regression");
-		std::cout << "PASS VR=" << vr << " PBR=" << pbr << " samples=" << compared << " reduced=" << reduced << " flatProtected=" << protectedFlat << " preservedBaselineNonfinite=" << baselineNonfinite << '\n';
+		std::cout << "PASS PBR=" << pbr << " samples=" << compared << " reduced=" << reduced << " flatProtected=" << protectedFlat << " preservedBaselineNonfinite=" << baselineNonfinite << '\n';
 	}
 
 	void CheckPuddleSlopes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, false, false, "CheckPuddleSlopes");
+		Fixture fixture(device, false, "CheckPuddleSlopes");
 		const auto samples = fixture.Run(context, 0, 0, 0, 0);
 		float previous = 1;
 		for (size_t i = 0; i < 1024; ++i) {
@@ -558,9 +557,9 @@ namespace
 		std::cout << "PASS: puddle slope coverage, samples=1024\n";
 	}
 
-	void CheckRainFilmSurface(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckRainFilmSurface(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
-		Fixture fixture(device, vr, pbr, "CheckRainFilmSurface");
+		Fixture fixture(device, pbr, "CheckRainFilmSurface");
 		Samples previous{};
 		for (float percent : { 0.0f, 10.0f, 25.0f, 50.0f, 70.0f, 100.0f }) {
 			const auto lowReduction = fixture.RunSurface(context, true, percent, 0.25f);
@@ -601,13 +600,13 @@ namespace
 			previousDrying = drying[0][1];
 		}
 		Require(previousDrying == 0, "Rain film persisted after full drying");
-		std::cout << "PASS: rain-film surface, view invariance, slider, shelter, puddles and drying VR=" << vr << " PBR=" << pbr << '\n';
+		std::cout << "PASS: rain-film surface, view invariance, slider, shelter, puddles and drying PBR=" << pbr << '\n';
 	}
 
-	void CheckRainFilmWaterline(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckRainFilmWaterline(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
 		for (bool reversed : { false, true }) {
-			Fixture fixture(device, vr, pbr, "CheckRainFilmWaterline", false, nullptr, ".", reversed);
+			Fixture fixture(device, pbr, "CheckRainFilmWaterline", false, nullptr, ".", reversed);
 			for (bool preserve : { false, true }) {
 				for (unsigned range : { 0u, 1u, 38u, 64u }) {
 					for (float shore : { 0.0f, 0.75f }) {
@@ -618,7 +617,7 @@ namespace
 							const auto samples = fixture.Dispatch(context, 1);
 							if (percent == 0)
 								zeroFilm = samples;
-							for (size_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+							for (size_t eye = 0; eye < 2u; ++eye) {
 								const size_t base = eye * 8 * 3;
 								for (size_t i = 0; i < 8 * 3; ++i)
 									for (size_t c = 0; c < 4; ++c)
@@ -650,12 +649,12 @@ namespace
 				}
 			}
 		}
-		std::cout << "PASS: continuous waterline film, shore ranges, slider endpoints, legacy exclusion and depth conventions VR=" << vr << " PBR=" << pbr << '\n';
+		std::cout << "PASS: continuous waterline film, shore ranges, slider endpoints, legacy exclusion and depth conventions PBR=" << pbr << '\n';
 	}
 
-	void CheckRainFilmHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckRainFilmHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
-		Fixture fixture(device, vr, pbr, "CheckRainFilmHighlights");
+		Fixture fixture(device, pbr, "CheckRainFilmHighlights");
 		const auto samples = fixture.Run(context, 0, 0, 0, 0);
 		unsigned reduced = 0;
 		float previousReflectance = 0;
@@ -675,12 +674,12 @@ namespace
 			reduced += actual[0] < reference[0] * 0.9f;
 		}
 		Require(reduced > 0, "Rain-film fixture did not exercise highlight peaks");
-		std::cout << "PASS: rain-film direct and indirect highlight compression VR=" << vr << " PBR=" << pbr << '\n';
+		std::cout << "PASS: rain-film direct and indirect highlight compression PBR=" << pbr << '\n';
 	}
 
-	void CheckRainFilmReflectivity(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	void CheckRainFilmReflectivity(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr)
 	{
-		Fixture fixture(device, vr, pbr, "CheckRainFilmReflectivity");
+		Fixture fixture(device, pbr, "CheckRainFilmReflectivity");
 		const auto samples = fixture.Run(context, 0, 0, 0, 0);
 		for (size_t i = 0; i < 1024; ++i) {
 			const auto& reflected = samples[i * 3];
@@ -693,12 +692,12 @@ namespace
 			if (i % 32 == 0)
 				Require(reflected[0] == 0, "Dry coating retained a reflection");
 		}
-		std::cout << "PASS: rain-film direct/indirect reflectivity agreement VR=" << vr << " PBR=" << pbr << '\n';
+		std::cout << "PASS: rain-film direct/indirect reflectivity agreement PBR=" << pbr << '\n';
 	}
 
-	void CheckRainFilmReflectionResponse(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr, const char* material = nullptr)
+	void CheckRainFilmReflectionResponse(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr, const char* material = nullptr)
 	{
-		Fixture fixture(device, vr, pbr, "CheckRainFilmReflectionResponse", false, material);
+		Fixture fixture(device, pbr, "CheckRainFilmReflectionResponse", false, material);
 		auto run = [&](float percent, bool preserve = true, float wetness = 1.0f, float puddles = 0.0f,
 					   float shore = 0.0f, float shine = 0.3926823f, bool legacy = false, bool enabled = true, bool pbrHair = false,
 					   bool forwardBias = true) {
@@ -790,14 +789,14 @@ namespace
 			for (size_t i = 0; i < 32 * 3; ++i)
 				for (size_t c = 0; c < 4; ++c)
 					Require(puddlesOn[i][c] == puddlesOff[i][c], "Film reflection slider changed puddle interiors");
-		std::cout << "PASS: film reflection slider, forward bias, deferred storage, energy, drying, mixed wetness, disabled modes and exclusions VR=" << vr
+		std::cout << "PASS: film reflection slider, forward bias, deferred storage, energy, drying, mixed wetness, disabled modes and exclusions VR"
 				  << " PBR=" << pbr << " material=" << (material ? material : "ground") << '\n';
 	}
 
-	void CheckCharacterScope(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckCharacterScope(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		for (const char* material : { "SKIN", "HAIR" }) {
-			Fixture fixture(device, vr, false, "CheckRainFilmSurface", false, material);
+			Fixture fixture(device, false, "CheckRainFilmSurface", false, material);
 			const auto legacy = fixture.RunSurface(context, false, 70);
 			const auto corrected = fixture.RunSurface(context, true, 70);
 			Require(legacy[0][1] > 0, "Character scope fixture did not produce wet skin or hair");
@@ -805,7 +804,7 @@ namespace
 				for (size_t c = 0; c < 4; ++c)
 					Require(legacy[i][c] == corrected[i][c], "Rain-film toggle changed skin or hair shading");
 		}
-		std::cout << "PASS: rain-film toggle preserves skin and hair VR=" << vr << '\n';
+		std::cout << "PASS: rain-film toggle preserves skin and hair VR" << '\n';
 	}
 
 	void CheckWetnessPixelShaders()
@@ -820,7 +819,7 @@ namespace
 			Material{ "LANDSCAPE", true, false }, Material{ "MODELSPACENORMALS", true, true }, Material{ "VC", true, false },
 			Material{ "SKIN", false, true }, Material{ "HAIR", false, true }
 		};
-		for (bool vr : { false, true }) {
+		{
 			for (bool deferred : { false, true }) {
 				for (bool cubemaps : { false, true }) {
 					for (const auto& material : materials) {
@@ -828,8 +827,7 @@ namespace
 						std::vector<D3D_SHADER_MACRO> defines{
 							{ "PSHADER", "1" }, { "WETTERNESS", "1" }, { material.define, "1" }
 						};
-						if (vr)
-							defines.push_back({ "VR", "1" });
+						defines.push_back({ "VR", "1" });
 						if (deferred)
 							defines.push_back({ "DEFERRED", "1" });
 						if (cubemaps)
@@ -841,7 +839,7 @@ namespace
 						if (!material.skinned)
 							defines.push_back({ "SNOW_COVER", "1" });
 						defines.push_back({ nullptr, nullptr });
-						std::cout << "Compile wetness pixel shader VR=" << vr << " deferred=" << deferred << " PBR=" << material.pbr
+						std::cout << "Compile wetness pixel shader deferred=" << deferred << " PBR=" << material.pbr
 								  << " material=" << material.define << " skinned=" << material.skinned << " cubemaps=" << cubemaps << std::endl;
 						ComPtr<ID3DBlob> bytecode, errors;
 						// Full material permutations use the production compiler flags, including warning reporting.
@@ -889,40 +887,37 @@ int main(int argc, char** argv)
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
 		if (smoothHighlightsOnly) {
-			for (bool vr : { false, true })
-				for (bool pbr : { false, true })
-					CheckSmoothHighlights(device.Get(), context.Get(), vr, pbr);
-			std::cout << "PASS: 4096 smooth highlight GPU samples (SE/AE and VR, PBR and non-PBR)\n";
+			for (bool pbr : { false, true })
+				CheckSmoothHighlights(device.Get(), context.Get(), pbr);
+			std::cout << "PASS: 2048 smooth highlight GPU samples (VR, PBR and non-PBR)\n";
 			return 0;
 		}
 		if (!surfaceChannelsOnly)
-			for (bool vr : { false, true })
-				for (bool pbr : { false, true })
-					CheckRainFilmWaterline(device.Get(), context.Get(), vr, pbr);
+			for (bool pbr : { false, true })
+				CheckRainFilmWaterline(device.Get(), context.Get(), pbr);
 		CheckSurfaceChannelMatrix(device.Get(), context.Get(), baselineRoot);
 		if (surfaceChannelsOnly)
 			return 0;
 		CheckDistribution(device.Get(), context.Get());
 		CheckPuddleSlopes(device.Get(), context.Get());
-		for (bool vr : { false, true }) {
+		{
 			for (bool pbr : { false, true })
-				CheckSmoothHighlights(device.Get(), context.Get(), vr, pbr);
-			CheckCharacterScope(device.Get(), context.Get(), vr);
+				CheckSmoothHighlights(device.Get(), context.Get(), pbr);
+			CheckCharacterScope(device.Get(), context.Get());
 			for (const char* material : { "SKIN", "HAIR" })
-				CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, false, material);
-			CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, true, "MODELSPACENORMALS");
-			CheckWetSurfaceDirections(device.Get(), context.Get(), vr);
+				CheckRainFilmReflectionResponse(device.Get(), context.Get(), false, material);
+			CheckRainFilmReflectionResponse(device.Get(), context.Get(), true, "MODELSPACENORMALS");
+			CheckWetSurfaceDirections(device.Get(), context.Get());
 			for (bool pbr : { false, true }) {
-				CheckRainFilmSurface(device.Get(), context.Get(), vr, pbr);
-				CheckRainFilmHighlights(device.Get(), context.Get(), vr, pbr);
-				CheckRainFilmReflectivity(device.Get(), context.Get(), vr, pbr);
-				CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, pbr);
+				CheckRainFilmSurface(device.Get(), context.Get(), pbr);
+				CheckRainFilmHighlights(device.Get(), context.Get(), pbr);
+				CheckRainFilmReflectivity(device.Get(), context.Get(), pbr);
+				CheckRainFilmReflectionResponse(device.Get(), context.Get(), pbr);
 			}
 		}
 		CheckWetnessPixelShaders();
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				CheckLighting(device.Get(), context.Get(), vr, pbr);
+		for (bool pbr : { false, true })
+			CheckLighting(device.Get(), context.Get(), pbr);
 		std::cout << "PASS: climate timing and local wet highlight GPU regression\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

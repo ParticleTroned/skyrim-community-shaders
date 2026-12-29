@@ -1539,7 +1539,7 @@ void EditorWindow::UpdateOpenState()
 	if (open == wasOpen)
 		return;
 
-	if (globals::game::isVR) {
+	{
 		auto& vr = globals::features::vr;
 		vr.ResetMenuInputRuntimeState();
 		vr.InvalidatePresentedMenuSurfaces();
@@ -2058,8 +2058,8 @@ void EditorWindow::InstallWeatherLockHooks()
 		return;
 	}
 
-	SetWeatherHook::func = REL::RelocationID(25694, 26241).address();
-	ForceWeatherHook::func = REL::RelocationID(25696, 26243).address();
+	SetWeatherHook::func = REL::ID(25694).address();
+	ForceWeatherHook::func = REL::ID(25696).address();
 
 	LONG result = DetourTransactionBegin();
 	if (result != NO_ERROR) {

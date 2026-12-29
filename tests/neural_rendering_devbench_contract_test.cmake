@@ -1445,13 +1445,13 @@ foreach(_status_contract IN ITEMS
     [["fov_not_configured");]]
     [[nr_configure accepts valid settings even when FOV is unavailable]]
     [[{ "character", true }]]
-    [[{ "stereoSubmission", globals::game::isVR }]]
-    [[A/C and Actor NR single ROI support SE/AE/VR]]
+    [[{ "stereoSubmission", true }]]
+    [[A/C and Actor NR single ROI support stereo submission]]
     [[{ "fullResolution", true }]]
     [[{ "reducedResolution", true }]]
-    [[{ "foveated", globals::game::isVR }]]
+    [[{ "foveated", true }]]
     [[Reduced-resolution NR runs before DLSS, which owns temporal reconstruction.]]
-    [[eyeIndex < (globals::game::isVR ? 2u : 1u)]]
+    [[eyeIndex < 2u]]
     [[{ "plan", FoveatedPlanJson(a_upscaling, activeProfile) }]]
     [[{ "observedFrame", observedFrame }]]
     [[{ "currentWorkFrame", std::move(currentWorkFrameJson) }]]
@@ -1922,7 +1922,6 @@ foreach(_source_contract IN ITEMS
     [[OP(neuralRenderingInsertionPoint)]]
     [[uint neuralRenderingInsertionPoint =]]
     [[settings.neuralRenderingInsertionPoint = static_cast<uint>(]]
-    [[o_json.erase("neuralRenderingInsertionPoint");]]
     [[a_settings.neuralRenderingInsertionPoint]]
     [[const bool insertionPointChanged =]]
     [[neuralInsertionPointTransitionFrame = globals::state ?]]
@@ -2779,7 +2778,7 @@ string(FIND
 if(_vr_tuple_format_position EQUAL -1 OR _vr_tuple_precision_position EQUAL -1 OR
    _vr_capture_tuple_format_position EQUAL -1 OR _selection_mask_format_position EQUAL -1)
     message(FATAL_ERROR
-        "SE/AE/VR category provenance must preserve R16 AO using shared RG16 UNORM and the selection mask R8 UNORM"
+        "VR category provenance must preserve R16 AO using shared RG16 UNORM and the selection mask R8 UNORM"
     )
 endif()
 
@@ -2881,7 +2880,7 @@ function(_require_deferred_producer
     string(FIND "${_shader_text}" [=[#include "Common/CharacterCategoryMask.hlsli"]=]
         _shared_category_include)
     if(_shared_category_include EQUAL -1)
-        message(FATAL_ERROR "${_label} category encoding must be available to flat and VR permutations")
+        message(FATAL_ERROR "${_label} category encoding must be available to all VR permutations")
     endif()
     string(FIND "${_shader_text}" [[SV_Target7]] _target7_position)
     string(FIND
@@ -3225,11 +3224,10 @@ string(SUBSTRING "${_menu_impl}" ${_main_hook_start} 9000 _main_hook)
 string(FIND "${_main_hook}" "upscaling.ApplyMainFinalLdrNeuralStereo();" _main_apply)
 string(FIND "${_main_hook}" "upscaling.BeginVRMenuDrawInterface();" _menu_begin)
 string(FIND "${_main_hook}" "func(a1);" _menu_draw)
-if(_main_apply EQUAL -1 OR _menu_begin EQUAL -1 OR _menu_draw EQUAL -1 OR
-    NOT _main_apply LESS _menu_begin OR NOT _menu_begin LESS _menu_draw OR
-    NOT _main_hook MATCHES "if \\(!globals::game::isVR\\)[\n\r\t ]+upscaling.ApplyMainFinalLdrNeuralStereo\\(\\);")
+if(NOT _main_apply EQUAL -1 OR _menu_begin EQUAL -1 OR _menu_draw EQUAL -1 OR
+    NOT _menu_begin LESS _menu_draw)
     message(FATAL_ERROR
-        "Desktop interface drawing must only consume flat NR; VR owns a pre-submit scene boundary"
+        "Final scene NR belongs at pre-submit and must stay outside desktop interface drawing"
     )
 endif()
 string(FIND "${_facade}" "struct VRFinalLdrPresentationHook" _vr_main_hook_start)
@@ -3367,7 +3365,6 @@ foreach(_cycle_contract IN ITEMS
     [["nr_matrix_index_invalid"]]
     [[{ "selectedLane", NeuralImplementationJson(]]
     [[{ "executionClaimed", false }]]
-    [[neural-rendering stereo implementation cycling requires Skyrim VR]]
     [[nr_cycle_modes preserves the VR-only four-lane stereo implementation cycle]]
     [[{ "implementationMatrix", NeuralImplementationMatrixJson() }]]
     [["nr_cycle_modes","nr_reset"]]
@@ -3615,11 +3612,10 @@ foreach(_adaptive_setting_contract IN ITEMS
     [[visit("neuralCharacterAdaptiveRoiSelectionEnabled", settings.neuralCharacterAdaptiveRoiSelectionEnabled, policy.adaptiveRoiSelection);]]
     [[NeuralRendering::ReadUpscalingCharacterSettingsJson(a_json, parsed);]]
     [[NeuralRendering::WriteUpscalingCharacterSettingsJson(a_json, a_settings);]]
-    [[settings.neuralCharacterAdaptiveRoiSelectionEnabled =]]
-    [[o_json.erase("neuralCharacterAdaptiveRoiSelectionEnabled");]]
+    [[bool neuralCharacterAdaptiveRoiSelectionEnabled =]]
     [[add(a_settings.neuralCharacterAdaptiveRoiSelectionEnabled);]]
 )
-    string(FIND "${_upscaling}\n${_character_settings_json}" "${_adaptive_setting_contract}"
+    string(FIND "${_upscaling}\n${_upscaling_header}\n${_character_settings_json}" "${_adaptive_setting_contract}"
         _adaptive_setting_position)
     if(_adaptive_setting_position EQUAL -1)
         message(FATAL_ERROR

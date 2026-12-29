@@ -125,17 +125,10 @@ std::optional<std::string> Util::GetKnownFormEditorID(const RE::TESForm* form)
 {
 	if (!form)
 		return std::nullopt;
-	static const bool directWeatherEditorID = REL::Module::IsAE() && REL::Module::get().version() >= SKSE::RUNTIME_SSE_1_6_1170;
-	const bool capturedWeather = directWeatherEditorID && form->Is(RE::FormType::Weather) && !form->IsDynamicForm();
-	// This loader bypasses the native setter, so its winning override takes precedence.
-	if (capturedWeather) {
-		if (auto cached = EditorIDCache::Find(form->GetFormID()))
-			return cached;
-	}
 	const char* editorId = form->GetFormEditorID();
 	if (editorId && editorId[0] != '\0')
 		return std::string(editorId);
-	if (!capturedWeather && !form->IsDynamicForm())
+	if (!form->IsDynamicForm())
 		return EditorIDCache::Find(form->GetFormID());
 	return std::nullopt;
 }

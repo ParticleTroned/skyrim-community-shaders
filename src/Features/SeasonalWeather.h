@@ -15,7 +15,6 @@ struct SeasonalWeather : Feature
 	std::string GetShortName() override { return "SeasonalWeather"; }
 	std::string GetDisplayName() override { return "Seasonal Weathers"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kSky; }
-	bool SupportsVR() override { return true; }
 	bool IsCore() const override { return true; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
 	void DataLoaded() override;

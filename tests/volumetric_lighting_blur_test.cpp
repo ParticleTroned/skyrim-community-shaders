@@ -97,7 +97,6 @@ namespace globals
 	inline State* state = &storage;
 	namespace game
 	{
-		inline bool isVR = false;
 		inline int graphicsStorage = 0;
 		inline int* graphicsState = &graphicsStorage;
 		inline float nearStorage = 1, farStorage = 1000;
@@ -206,25 +205,20 @@ int main()
 		  !recovering.blurHCS.allocationFailureLogged && !recovering.blurVCS.allocationFailureLogged);
 	struct Case
 	{
-		bool vr;
 		int width, height;
 		uint32_t horizontalGroups, verticalGroups;
 	};
 	for (const auto& test : std::array{
-			 Case{ false, 1, 1, 1, 1 },
-			 Case{ false, 232, 232, 1, 1 },
-			 Case{ false, 233, 233, 2, 2 },
-			 Case{ true, 2, 1, 2, 1 },
-			 Case{ true, 464, 232, 2, 1 },
-			 Case{ true, 465, 233, 4, 2 },
-			 Case{ true, 1001, 697, 6, 4 } }) {
-		globals::game::isVR = test.vr;
+			 Case{ 2, 1, 2, 1 },
+			 Case{ 464, 232, 2, 1 },
+			 Case{ 465, 233, 4, 2 },
+			 Case{ 1001, 697, 6, 4 } }) {
 		Util::renderSize = { float(test.width), float(test.height) };
 		lighting.UpdateBlurDimensions();
 		CHECK(lighting.blurDimensionsValid);
 		CHECK(lighting.vlData.screenXMin1 == test.width - 1);
 		CHECK(lighting.vlData.screenYMin1 == test.height - 1);
-		CHECK(lighting.vlData.eyeWidth == (test.vr ? test.width / 2 : test.width));
+		CHECK(lighting.vlData.eyeWidth == test.width / 2);
 		uint32_t x = 999, y = 999;
 		lighting.SetGroupCountsHCS(x, y);
 		CHECK(x == test.horizontalGroups && y == uint32_t(test.height));

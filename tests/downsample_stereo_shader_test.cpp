@@ -28,11 +28,12 @@ namespace
 		ComPtr<ID3D11RenderTargetView> rtv;
 		std::vector<Pixel> pixels;
 
-		Texture(ID3D11Device* device, UINT width, const char* name) : width(width), pixels(width)
+		Texture(ID3D11Device* device, UINT width, const char* name, UINT height = 1) : width(width), pixels(width * height)
 		{
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = width;
-			desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+			desc.Height = height;
+			desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
 			desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
 			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 			Check(device->CreateTexture2D(&desc, nullptr, &resource));
@@ -56,10 +57,17 @@ namespace
 		}
 	};
 
+	enum class Filter
+	{
+		Downsample,
+		Blur
+	};
+
 	struct Fixture
 	{
 		ID3D11DeviceContext* context;
-		bool vr, dynamic;
+		bool dynamic;
+		Filter filter;
 		ComPtr<ID3D11PixelShader> shader;
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11ShaderReflection> reflection;
@@ -68,20 +76,20 @@ namespace
 		std::unique_ptr<ConstantBuffer> frame, geometry;
 		Texture source, previous, motion, output;
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool dynamic, UINT width) :
-			context(context), vr(vr), dynamic(dynamic), source(device, width, "Source"),
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool dynamic, UINT width, Filter filter) :
+			context(context), dynamic(dynamic), filter(filter), source(device, width, "Source", dynamic ? 2 : 1),
 			previous(device, width + 2, "History"), motion(device, width + 4, "Motion"), output(device, outputWidth, "Output")
 		{
 			Util::CustomInclude includes{ "package/Shaders" };
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
-			if (dynamic)
+			defines.push_back({ "VR", "1" });
+			if (dynamic && filter == Filter::Downsample)
 				defines.push_back({ "DYNAMIC_SOURCE", "1" });
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> code, errors;
 			constexpr auto flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-			const auto compiled = D3DCompileFromFile(L"package/Shaders/ISDownsample.hlsl", defines.data(), &includes, "main", "ps_5_0", flags, 0, &code, &errors);
+			const auto path = filter == Filter::Blur ? L"package/Shaders/ISBlur.hlsl" : L"package/Shaders/ISDownsample.hlsl";
+			const auto compiled = D3DCompileFromFile(path, defines.data(), &includes, "main", "ps_5_0", flags, 0, &code, &errors);
 			if (errors)
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
 			Check(compiled);
@@ -119,7 +127,7 @@ Output main(uint id : SV_VertexID) {
 			Util::SetResourceName(readback.Get(), "DownsampleTest::Readback");
 		}
 
-		void Verify(float scale, float shift, bool compensate, const std::array<float, 2>& offsets)
+		void Verify(float scale, float shift, bool compensate, const std::array<float, 2>& offsets, UINT sampleCount = 2)
 		{
 			context->ClearState();
 			const UINT activeSource = dynamic ? std::max(2u, UINT(source.width * scale)) : source.width;
@@ -128,30 +136,38 @@ Output main(uint id : SV_VertexID) {
 				const float value = x >= activeSource ? 20.0f : x < activeSource / 2 ? 2.0f :
 				                                                                       7.0f;
 				source.pixels[x] = { value, value, value, value };
+				if (dynamic)
+					source.pixels[x + source.width] = { 25, 25, 25, 25 };
 			}
 			for (UINT x = 0; x < previous.width; ++x) {
 				const float value = .5f * x + (x < previous.width / 2 ? 1 : 8);
 				previous.pixels[x] = { value, value, value, value };
 			}
 			for (UINT x = 0; x < motion.width; ++x)
-				motion.pixels[x] = { !vr ? shift : x >= activeMotion ? 10 :
-											   x < activeMotion / 2  ? shift :
-																	   -shift,
+				motion.pixels[x] = { x >= activeMotion    ? 10 :
+									 x < activeMotion / 2 ? shift :
+															-shift,
 					0, 0, 0 };
 			source.Upload(context);
 			previous.Upload(context);
 			motion.Upload(context);
 			const float clampMax = scale - .001f;
-			frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ scale, 1, scale, 1 });
-			frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1 / scale, 1, clampMax, clampMax });
+			frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ scale, dynamic ? .5f : 1.0f, scale, 1 });
+			frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1 / scale, dynamic ? 2.0f : 1.0f, clampMax, clampMax });
 			frame->Bind(context, D3D11ShaderTest::Stage::Pixel);
-			geometry->SetVariable("TexelSize", std::array{ 1.0f, 1.0f });
-			geometry->SetVariable("SamplesCount", UINT(offsets.size()));
-			geometry->SetVariable("CompensateJittering", UINT(compensate));
 			std::array<Pixel, 16> taps{};
 			for (size_t i = 0; i < offsets.size(); ++i)
-				taps[i][0] = offsets[i];
-			geometry->SetVariable("OffsetsAndWeights", taps);
+				taps[i] = { offsets[i], dynamic ? 1.0f : 0.0f, .5f, 0 };
+			if (filter == Filter::Blur) {
+				geometry->SetVariable("BlurScale", Pixel{ dynamic ? 0.0f : 1.0f, 1, 1, 1 });
+				geometry->SetVariable("BlurRadius", sampleCount);
+				geometry->SetVariable("BlurOffsets", taps);
+			} else {
+				geometry->SetVariable("TexelSize", std::array{ 1.0f, 1.0f });
+				geometry->SetVariable("SamplesCount", sampleCount);
+				geometry->SetVariable("CompensateJittering", UINT(compensate));
+				geometry->SetVariable("OffsetsAndWeights", taps);
+			}
 			geometry->Bind(context, D3D11ShaderTest::Stage::Pixel);
 			ID3D11ShaderResourceView* inputs[]{ source.srv.Get(), previous.srv.Get(), motion.srv.Get() };
 			ID3D11SamplerState* samplers[]{ sampler.Get(), sampler.Get(), sampler.Get() };
@@ -175,18 +191,10 @@ Output main(uint id : SV_VertexID) {
 			for (UINT x = 0; x < outputWidth; ++x) {
 				const float uv = (x + .5f) / outputWidth;
 				const bool right = x >= outputWidth / 2;
-				float expected = 0;
-				if (vr) {
-					expected = right ? 7.0f : 2.0f;
-				} else {
-					for (float offset : offsets) {
-						const float sample = source.Sample(dynamic ? std::clamp((uv + offset) * scale, 0.0f, clampMax) : uv + offset);
-						expected = dynamic ? expected + sample / offsets.size() : std::max(expected, sample);
-					}
-				}
-				if (!dynamic && compensate) {
-					float previousUV = uv + (vr ? (right ? -shift : shift) : motion.Sample(std::min(uv * scale, clampMax)));
-					if (vr) {
+				float expected = right ? 7.0f : 2.0f;
+				if (filter == Filter::Downsample && !dynamic && compensate) {
+					float previousUV = uv + (right ? -shift : shift);
+					{
 						const UINT first = right ? previous.width / 2 : 0;
 						const UINT end = right ? previous.width : previous.width / 2;
 						previousUV = std::clamp(previousUV, (first + .5f) / previous.width, (end - .5f) / previous.width);
@@ -196,11 +204,11 @@ Output main(uint id : SV_VertexID) {
 				// D3D11 permits eight-bit subtexel filtering weights.
 				for (float value : actual[x])
 					if (!std::isfinite(value) || std::abs(value - expected) > .04f) {
-						std::cerr << "vr=" << vr << " dynamic=" << dynamic << " width=" << source.width
+						std::cerr << "blur=" << (filter == Filter::Blur) << " dynamic=" << dynamic << " width=" << source.width
 								  << " scale=" << scale << " shift=" << shift << " compensate=" << compensate
 								  << " offsets=" << offsets[0] << ',' << offsets[1] << " x=" << x
 								  << " expected=" << expected << " actual=" << value << '\n';
-						throw std::runtime_error("Downsample crossed eyes or changed flat filtering");
+						throw std::runtime_error("Stereo filter crossed eyes, sampled padding or changed filtering");
 					}
 			}
 		}
@@ -215,19 +223,27 @@ int main()
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool dynamic : { false, true })
-				for (UINT width : { 2u, 9u, 16u }) {
-					Fixture fixture(device.Get(), context.Get(), vr, dynamic, width);
-					for (float scale : { 1.0f, .803f, .5f })
-						for (float shift : { -1.0f, .2f, 1.0f })
-							for (bool compensate : { false, true })
-								for (const auto& offsets : { std::array{ 0.0f, 0.0f }, std::array{ -.2f, .2f }, std::array{ -2.0f, 2.0f } }) {
-									fixture.Verify(scale, shift, compensate, offsets);
-									++cases;
-								}
+		for (bool dynamic : { false, true })
+			for (UINT width : { 2u, 9u, 16u }) {
+				Fixture fixture(device.Get(), context.Get(), dynamic, width, Filter::Downsample);
+				Fixture blur(device.Get(), context.Get(), dynamic, width, Filter::Blur);
+				for (UINT count : { 0u, 17u }) {
+					fixture.Verify(.803f, 0, false, { -2.0f, 2.0f }, count);
+					++cases;
 				}
-		std::cout << "PASS: " << cases << " production downsample cases (flat/VR, dynamic/static, bilinear temporal history)\n";
+				for (float scale : { 1.0f, .803f, .5f }) {
+					blur.Verify(scale, 0, false, { -2.0f, 2.0f });
+					++cases;
+				}
+				for (float scale : { 1.0f, .803f, .5f })
+					for (float shift : { -1.0f, .2f, 1.0f })
+						for (bool compensate : { false, true })
+							for (const auto& offsets : { std::array{ 0.0f, 0.0f }, std::array{ -.2f, .2f }, std::array{ -2.0f, 2.0f } }) {
+								fixture.Verify(scale, shift, compensate, offsets);
+								++cases;
+							}
+			}
+		std::cout << "PASS: " << cases << " production downsample and blur cases (VR, dynamic/static, bilinear temporal history)\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

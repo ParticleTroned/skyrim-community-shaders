@@ -81,9 +81,8 @@ namespace FrameAnnotations
 
 			if (globals::state && globals::state->IsDeveloperMode()) {
 				uint16_t packed = static_cast<uint16_t>(EffectType);
-				uint16_t se = RE::ImageSpaceManager::GetSEIndex(EffectType);
 				uint16_t vr = RE::ImageSpaceManager::GetVRIndex(EffectType);
-				std::string packedString = std::format(" (packed: 0x{:X}, SE: {}, VR: {})", packed, se, vr);
+				std::string packedString = std::format(" (packed: 0x{:X}, VR: {})", packed, vr);
 				return enumName + packedString;
 			} else {
 				return enumName;
@@ -569,10 +568,9 @@ namespace FrameAnnotations
 	void OnPostPostLoad()
 	{
 		// Always install shadowmask phase tracking (required by Terrain Blending regardless of annotations).
-		stl::detour_thunk<Main_RenderShadowmasks>(REL::RelocationID(100422, 107140));
+		stl::detour_thunk<Main_RenderShadowmasks>(REL::ID(100422));
 		// VR menu diagnostics need the accumulator nesting even when frame annotations are disabled.
-		if (globals::game::isVR)
-			stl::detour_thunk<BSShaderAccumulator_RenderBatches>(REL::RelocationID(99963, 106609));
+		stl::detour_thunk<BSShaderAccumulator_RenderBatches>(REL::ID(99963));
 
 		// Exposure ownership is required even when annotation events are disabled.
 		stl::write_vfunc<0x1,
@@ -596,8 +594,8 @@ namespace FrameAnnotations
 			RE::VTABLE_BSShadowFrustumLight[0]);
 		stl::write_vfunc<0xA, BSShadowParabolicLight_RenderShadowmaps>(
 			RE::VTABLE_BSShadowParabolicLight[0]);
-		stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
-		const bool effectsHookAvailable = stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::RelocationID(99940, 106585)) == NO_ERROR;
+		stl::detour_thunk<Main_RenderWaterEffects>(REL::ID(35561));
+		const bool effectsHookAvailable = stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::ID(99940)) == NO_ERROR;
 		globals::features::waterHorizon.SetEffectsPassAvailable(effectsHookAvailable);
 		CSX::ProfilerRecording::WorldDetail::effectsHookAvailable.store(effectsHookAvailable, std::memory_order_relaxed);
 
@@ -1176,7 +1174,7 @@ namespace FrameAnnotations
 		stl::write_vfunc<0xC, BSImagespaceShader_Dispatch<RE::ImageSpaceManager::ISWaterFlow>>(
 			RE::VTABLE_BSImagespaceShaderWaterFlow[0]);
 		// VR-only shaders
-		if (globals::game::isVR) {
+		{
 			stl::write_vfunc<0x1, BSImagespaceShader_Render<RE::ImageSpaceManager::ISCopyDepthBuffer>>(
 				RE::VTABLE_BSImagespaceShaderCopyDepthBuffer[3]);
 			stl::write_vfunc<0x1, BSImagespaceShader_Render<RE::ImageSpaceManager::ISCopyDepthBuffer_DR>>(
@@ -1238,27 +1236,22 @@ namespace FrameAnnotations
 				RE::VTABLE_BSImagespaceShaderLvl0PreTest[0]);
 			stl::write_vfunc<0xC, BSImagespaceShader_Dispatch<RE::ImageSpaceManager::ISSetupPreTest>>(
 				RE::VTABLE_BSImagespaceShaderSetupPreTest[0]);
-			stl::write_thunk_call<VR_RenderDepth_DownscaleDepthBuffer>(REL::RelocationID(100421, 107139).address() + REL::Relocate(0x37f, 0));
-			stl::write_thunk_call<VR_RenderDepth_BSOBBOcclusionTestingShader>(REL::RelocationID(100421, 107139).address() + REL::Relocate(0x3b1, 0));
+			stl::write_thunk_call<VR_RenderDepth_DownscaleDepthBuffer>(REL::ID(100421).address() + 0x37f);
+			stl::write_thunk_call<VR_RenderDepth_BSOBBOcclusionTestingShader>(REL::ID(100421).address() + 0x3b1);
 			stl::write_thunk_call<VR_UpscaleDepthBuffer>(REL::Offset(0x13246AE).address());
 		}
 
 		stl::write_vfunc<0x2A, BSShaderAccumulator_FinishAccumulatingDispatch>(
 			RE::VTABLE_BSShaderAccumulator[0]);
 
-		if (globals::game::isVR)
-			stl::write_vfunc<0x36, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
-		else
-			stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
+		stl::write_vfunc<0x36, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
 
-		stl::detour_thunk<BSBatchRenderer_RenderBatches>(REL::RelocationID(100852, 107642));
-		stl::detour_thunk<Main_RenderDepth>(REL::RelocationID(100421, 107139));
-		stl::detour_thunk<Main_RenderWorld>(REL::RelocationID(100424, 107142));
-		stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
-		stl::detour_thunk<Main_RenderPlayerView>(REL::RelocationID(35560, 36559));
-		if (!globals::game::isVR)
-			stl::detour_thunk<BSShaderAccumulator_RenderBatches>(REL::RelocationID(99963, 106609));
-		stl::detour_thunk<BSShaderAccumulator_RenderPersistentPassList>(REL::RelocationID(100840, 107630));
+		stl::detour_thunk<BSBatchRenderer_RenderBatches>(REL::ID(100852));
+		stl::detour_thunk<Main_RenderDepth>(REL::ID(100421));
+		stl::detour_thunk<Main_RenderWorld>(REL::ID(100424));
+		stl::detour_thunk<Main_RenderFirstPersonView>(REL::ID(100411));
+		stl::detour_thunk<Main_RenderPlayerView>(REL::ID(35560));
+		stl::detour_thunk<BSShaderAccumulator_RenderPersistentPassList>(REL::ID(100840));
 	}
 
 	void OnDataLoaded()

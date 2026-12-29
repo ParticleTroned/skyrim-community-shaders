@@ -392,15 +392,13 @@ namespace REL
 		T get() const { return value; }
 	};
 	static std::array<std::uint8_t, 0x300> code;
-	static bool ae = false;
 	static unsigned writes = 0;
 	constexpr std::uint8_t NOP = 0x90;
-	struct RelocationID
+	struct ID
 	{
-		RelocationID(int se, int aeID) { assert(se == 35561 && aeID == 36560); }
+		explicit ID(int id) { assert(id == 35561); }
 		std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(code.data()); }
 	};
-	static int Relocate(int se, int aeOffset) { return ae ? aeOffset : se; }
 	static void safe_fill(std::uintptr_t address, std::uint8_t value, int count)
 	{
 		assert(count == 5);
@@ -925,7 +923,7 @@ static void TestCachePublicationAndReload()
 static void TestFlowmapPatchPreflight()
 {
 	REL::code.fill(0xCC);
-	const std::array offsets{ REL::Relocate(0x1B7, 0x1F7), REL::Relocate(0x1EA, 0x22A), REL::Relocate(0x202, 0x242) };
+	const std::array offsets{ 0x1B7, 0x1EA, 0x202 };
 	for (const auto i : offsets) REL::code[i] = 0xE8;
 	REL::code[offsets.back()] = 0xCC;
 	assert(!DisableVanillaFlowmapUpdates() && REL::writes == 0);
@@ -938,9 +936,8 @@ static void TestFlowmapPatchPreflight()
 	assert(DisableVanillaFlowmapUpdates() && REL::writes == 3);
 }
 
-int main(int argc, char**)
+int main()
 {
-	REL::ae = argc > 1;
 	TestFlowmapPatchPreflight();
 	UnifiedWater::BGSTerrainChunk_Attach::func = NativeAttach;
 	UnifiedWater::BGSTerrainChunk_Detach::func = NativeDetach;

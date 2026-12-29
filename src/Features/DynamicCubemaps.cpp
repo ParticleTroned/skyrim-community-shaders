@@ -95,7 +95,7 @@ namespace
 	RE::NiPoint3 GetCubemapCaptureAnchorPosition()
 	{
 		const auto* wetterness = GetActiveWetterness();
-		if (!(REL::Module::IsVR() && wetterness)) {
+		if (!wetterness) {
 			return Util::GetAverageEyePosition();
 		}
 
@@ -112,7 +112,7 @@ namespace
 	uint GetVRCaptureFlags()
 	{
 		const auto* wetterness = GetActiveWetterness();
-		if (!(REL::Module::IsVR() && wetterness)) {
+		if (!wetterness) {
 			return 0u;
 		}
 
@@ -121,10 +121,6 @@ namespace
 
 	bool IsActiveVRFoveatedProfileAvailable()
 	{
-		if (!REL::Module::IsVR()) {
-			return false;
-		}
-
 		auto& upscaling = globals::features::upscaling;
 		if (!upscaling.loaded) {
 			return false;
@@ -172,7 +168,7 @@ void DynamicCubemaps::DrawSettings()
 													 { "quality", "Quality", "Choose reflection resolution first.", "Reflection resolution and cost", true, true, "Choose reflection quality" },
 													 { "reflections", "Reflections", "Choose nearby reflection detail and quality.", "Nearby water reflections", true, true, nullptr },
 													 { "environment", "Authoring", "Create and export a reflection texture.", "Cubemap creation and export", true, true, "Refine updates and authoring" },
-													 { "vr", "VR", "Refine reflection updates in the headset.", "Headset reflection updates", globals::game::isVR, true, nullptr },
+													 { "vr", "VR", "Refine reflection updates in the headset.", "Headset reflection updates", true, true, nullptr },
 												 });
 
 	if (page.Is("quality")) {
@@ -196,13 +192,13 @@ void DynamicCubemaps::DrawSettings()
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("On: water reflects nearby objects visible on screen. Off: keeps only the broader environment reflections. Extra detail costs performance.");
-			if (REL::Module::IsVR() && !enabledAtBoot) {
+			if (!enabledAtBoot) {
 				Util::Text::WrappedWarning(
 					"A restart is required to enable in VR. "
 					"Save Settings after enabling and restart the game.");
 			}
 		}
-		if (REL::Module::IsVR() && settings.EnabledSSR != 0 && !enabledAtBoot)
+		if (settings.EnabledSSR != 0 && !enabledAtBoot)
 			Util::Text::WrappedWarning("Save settings and restart to enable water screen space reflections in VR.");
 	}
 
@@ -304,15 +300,13 @@ void DynamicCubemaps::DrawSettings()
 				MenuUI::DetailText(exportMessage.c_str());
 		}
 	}
-	if (REL::Module::IsVR()) {
-		if (page.Is("vr")) {
-			if (!globals::state->IsStartupMenuInitializationComplete()) {
-				MenuUI::DetailText("Skyrim reflection settings become available after startup initialization.");
-				return;
-			}
-			Util::RenderImGuiSettingsTree(iniVRCubeMapSettings, "VR");
-			Util::RenderImGuiSettingsTree(hiddenVRCubeMapSettings, "hiddenVR");
+	if (page.Is("vr")) {
+		if (!globals::state->IsStartupMenuInitializationComplete()) {
+			MenuUI::DetailText("Skyrim reflection settings become available after startup initialization.");
+			return;
 		}
+		Util::RenderImGuiSettingsTree(iniVRCubeMapSettings, "VR");
+		Util::RenderImGuiSettingsTree(hiddenVRCubeMapSettings, "hiddenVR");
 	}
 }
 
@@ -327,7 +321,7 @@ void DynamicCubemaps::LoadSettings(json& o_json)
 			Settings{}.CubemapResolution);
 	}
 	RefreshActiveCubemapResolution();
-	if (REL::Module::IsVR() && gameSettingsInitialized) {
+	if (gameSettingsInitialized) {
 		Util::LoadGameSettings(iniVRCubeMapSettings);
 	}
 	recompileFlag |= shaderSettingsInitialized && previousSSR != (settings.EnabledSSR != 0);
@@ -341,7 +335,7 @@ void DynamicCubemaps::SaveSettings(json& o_json)
 void DynamicCubemaps::OnSettingsSaved()
 {
 	// DataLoaded installs native defaults and then loads the saved INI choices.
-	if (REL::Module::IsVR() && globals::state->IsStartupMenuInitializationComplete()) {
+	if (globals::state->IsStartupMenuInitializationComplete()) {
 		Util::SaveGameSettings(iniVRCubeMapSettings);
 	}
 }
@@ -351,10 +345,8 @@ void DynamicCubemaps::RestoreDefaultSettings()
 	const bool previousSSR = settings.EnabledSSR != 0;
 	settings = {};
 	RefreshActiveCubemapResolution();
-	if (REL::Module::IsVR()) {
-		Util::ResetGameSettingsToDefaults(iniVRCubeMapSettings);
-		Util::ResetGameSettingsToDefaults(hiddenVRCubeMapSettings);
-	}
+	Util::ResetGameSettingsToDefaults(iniVRCubeMapSettings);
+	Util::ResetGameSettingsToDefaults(hiddenVRCubeMapSettings);
 	recompileFlag |= shaderSettingsInitialized && previousSSR != (settings.EnabledSSR != 0);
 }
 
@@ -362,19 +354,17 @@ bool DynamicCubemaps::IsSSRRuntimeActive() const
 {
 	return loaded &&
 	       settings.EnabledSSR != 0 &&
-	       (!REL::Module::IsVR() || enabledAtBoot);
+	       enabledAtBoot;
 }
 
 void DynamicCubemaps::DataLoaded()
 {
-	if (REL::Module::IsVR()) {
-		// enable cubemap settings in VR
-		Util::EnableBooleanSettings(iniVRCubeMapSettings, GetName());
-		Util::EnableBooleanSettings(hiddenVRCubeMapSettings, GetName());
-		// Apply saved choices after defaults so disabled reflections survive a restart.
-		gameSettingsInitialized = true;
-		Util::LoadGameSettings(iniVRCubeMapSettings);
-	}
+	// enable cubemap settings in VR
+	Util::EnableBooleanSettings(iniVRCubeMapSettings, GetName());
+	Util::EnableBooleanSettings(hiddenVRCubeMapSettings, GetName());
+	// Apply saved choices after defaults so disabled reflections survive a restart.
+	gameSettingsInitialized = true;
+	Util::LoadGameSettings(iniVRCubeMapSettings);
 	MenuOpenCloseEventHandler::Register();
 }
 
@@ -382,7 +372,7 @@ void DynamicCubemaps::PostPostLoad()
 {
 	// Initial settings are installed before cache admission and shader creation.
 	shaderSettingsInitialized = true;
-	if (REL::Module::IsVR() && settings.EnabledSSR) {
+	if (settings.EnabledSSR) {
 		std::map<std::string, uintptr_t> earlyhiddenVRCubeMapSettings{
 			{ "bScreenSpaceReflectionEnabled:Display", 0x1ED5BC0 },
 		};

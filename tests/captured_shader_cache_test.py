@@ -64,6 +64,6 @@ class CaptureTests(unittest.TestCase):
         batch = captures.engine_batches(loaded, "VR", [], reverse_z_enabled=True)[0]
         defines = batch["shaders"][0]["configs"]["PSHADER"]["entries"][0]["defines"]
         self.assertLess(defines.index("DUP=first"), defines.index("DUP=second"))
-        self.assertEqual(captures.engine_batches(loaded, "SE", [], reverse_z_enabled=False), [])
+        self.assertEqual(captures.engine_batches(loaded, "unknown", [], reverse_z_enabled=False), [])
 
 if __name__ == "__main__":unittest.main()

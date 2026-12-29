@@ -117,7 +117,7 @@ namespace
 		Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 		ConstantBuffer constants(device, reflection.Get(), rcas ? "RCASConfig" : "LumaSharpenConfig");
 		Require(constants.bytes.size() == 48 && constants.Offset("outputSplitX") == 8 &&
-				constants.Offset("foveatedGeometry") == 16 && constants.Offset("foveatedSupport") == 32,
+					constants.Offset("foveatedGeometry") == 16 && constants.Offset("foveatedSupport") == 32,
 			"Fixed sharpening constant layout changed");
 		constants.SetVariable("sharpness", 0.9f);
 		if (!rcas)
@@ -194,7 +194,7 @@ namespace
 		for (const auto& mask : masks) {
 			constants.SetVariable("foveatedGeometry", Pixel{ mask.scale, mask.feather, mask.horizontalScale, 1.0f });
 			constants.SetVariable("foveatedSupport", Pixel{ mask.offset.x, mask.offset.y,
-				float(FoveatedExterior::kOutputSupportPadding) / width, float(FoveatedExterior::kOutputSupportPadding) / height });
+														 float(FoveatedExterior::kOutputSupportPadding) / width, float(FoveatedExterior::kOutputSupportPadding) / height });
 			auto supportedInput = pixels;
 			for (UINT y = 0; y < height; ++y)
 				for (UINT x = 0; x < width; ++x)
@@ -234,13 +234,12 @@ int main()
 		unsigned foveatedCompared = 0;
 		for (const auto* shader : { "RCAS/RCAS.hlsl", "LumaSharpen/LumaSharpen.hlsl" }) {
 			for (const bool adaptive : { false, true }) {
-				for (const bool vr : { false, true }) {
+				{
 					for (const bool hdr : { false, true }) {
 						std::vector<D3D_SHADER_MACRO> defines{ { "COMPUTESHADER", "1" }, { "WINPC", "1" }, { "DX11", "1" } };
 						if (adaptive)
 							defines.push_back({ "MOTION_ADAPTIVE", "1" });
-						if (vr)
-							defines.push_back({ "VR", "1" });
+						defines.push_back({ "VR", "1" });
 						if (hdr)
 							defines.push_back({ "HDR_OUTPUT", "1" });
 						defines.push_back({ nullptr, nullptr });
@@ -251,7 +250,7 @@ int main()
 							0, bytecode.GetAddressOf(), errors.GetAddressOf());
 						if (FAILED(result) || !bytecode) {
 							++failures;
-							std::cerr << shader << " adaptive=" << adaptive << " VR=" << vr << " HDR=" << hdr << '\n';
+							std::cerr << shader << " adaptive=" << adaptive << " HDR=" << hdr << '\n';
 							if (errors)
 								std::cerr.write(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
 						} else {
@@ -269,7 +268,7 @@ int main()
 			}
 		}
 		std::cout << compiled << " runtime shader permutations compiled; " << failures << " failed; "
-		          << compared << " fixed eye-seam comparisons; " << foveatedCompared << " foveated support comparisons completed.\n";
+				  << compared << " fixed eye-seam comparisons; " << foveatedCompared << " foveated support comparisons completed.\n";
 		return failures == 0 ? 0 : 1;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

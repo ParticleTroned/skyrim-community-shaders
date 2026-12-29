@@ -398,10 +398,10 @@ namespace
 		}
 	}
 
-	winrt::com_ptr<ID3D11ShaderReflection> Compile(const wchar_t* path, bool vr, winrt::com_ptr<ID3D11ComputeShader>& shader)
+	winrt::com_ptr<ID3D11ShaderReflection> Compile(const wchar_t* path, winrt::com_ptr<ID3D11ComputeShader>& shader)
 	{
 		PackageIncludes includes("package/Shaders", "features/Dynamic Cubemaps/Shaders");
-		const D3D_SHADER_MACRO defines[]{ { "CSHADER", "1" }, { vr ? "VR" : nullptr, "1" }, { nullptr, nullptr } };
+		const D3D_SHADER_MACRO defines[]{ { "CSHADER", "1" }, { "VR", "1" }, { nullptr, nullptr } };
 		winrt::com_ptr<ID3DBlob> bytecode, errors;
 		const auto result = D3DCompileFromFile(path, defines, &includes, "main", "cs_5_0",
 			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
@@ -465,7 +465,7 @@ namespace
 
 	void CheckShaderOutput(DynamicCubemaps& cubemap, RecordingContext& calls)
 	{
-		Compile(L"features/Dynamic Cubemaps/Shaders/DynamicCubemaps/BC6HEncodeCS.hlsl", false, cubemap.encoderShader);
+		Compile(L"features/Dynamic Cubemaps/Shaders/DynamicCubemaps/BC6HEncodeCS.hlsl", cubemap.encoderShader);
 		D3D11_SAMPLER_DESC sampler{};
 		sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
 		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
@@ -473,8 +473,8 @@ namespace
 		Check(globals::d3d::device->CreateSamplerState(&sampler, &cubemap.computeSampler));
 		Util::SetResourceName(cubemap.computeSampler, "CubemapTest::ComputeSampler");
 		ConstantBuffer reference(ConstantBufferDesc<DynamicCubemaps::SpecularMapFilterSettingsCB>(), "CubemapTest::OriginalDynamicConstants");
-		for (bool vr : { false, true }) {
-			auto reflection = Compile(L"features/Dynamic Cubemaps/Shaders/DynamicCubemaps/SpecularIrradianceCS.hlsl", vr, cubemap.filterShader);
+		{
+			auto reflection = Compile(L"features/Dynamic Cubemaps/Shaders/DynamicCubemaps/SpecularIrradianceCS.hlsl", cubemap.filterShader);
 			D3D11ShaderTest::ConstantBuffer feature(globals::d3d::device, reflection.get(), "SharedData::FeatureData");
 			for (auto size : { 128u, 256u }) {
 				CheckStages(cubemap, calls, size);
@@ -519,7 +519,7 @@ namespace
 				}
 			}
 		}
-		std::cout << "Bit-identical filtered texels and BC6H blocks: 128/256, flat/VR, Linear Lighting off/on\n";
+		std::cout << "Bit-identical filtered texels and BC6H blocks: 128/256, VR, Linear Lighting off/on\n";
 	}
 }
 

@@ -197,8 +197,8 @@ ScreenshotApi::ScreenshotApi() :
 			{ "featureVersion", "1.0.0" },
 			{ "serviceSessionId", service.SessionId() },
 			{ "runtime", {
-							 { "game", globals::game::isVR ? "SkyrimVR" : "SkyrimSE" },
-							 { "presentation", globals::game::isVR ? "openvr" : "dxgi" },
+							 { "game", "SkyrimVR" },
+							 { "presentation", "openvr" },
 							 { "hmd", "unknown" },
 						 } },
 			{ "devBenchBuilt", ScreenshotDevBenchBridge::IsBuilt() },
@@ -414,7 +414,7 @@ ScreenshotApi::json ScreenshotApi::HandleReferenceRequest(ScreenshotFeature& a_f
 {
 	if (!a_completion)
 		throw std::invalid_argument("reference capture requires a completion callback");
-	const auto command = CSX::Screenshot::ReferenceCommand(a_request, globals::game::isVR);
+	const auto command = CSX::Screenshot::ReferenceCommand(a_request);
 	auto response = DispatchRequest(a_feature, command, a_completion);
 	if (response.value("ok", false)) {
 		const auto& receipt = response.at("result");
@@ -439,7 +439,7 @@ ScreenshotApi::json ScreenshotApi::HandleProviderBurst(ScreenshotFeature& a_feat
 	}
 	if (a_request.value("action", std::string{}) != "burst" || !a_notification)
 		throw std::invalid_argument("burst requires an action and notification callback");
-	const auto command = CSX::Screenshot::ProviderBurstCommand(a_request, globals::game::isVR);
+	const auto command = CSX::Screenshot::ProviderBurstCommand(a_request);
 	auto response = DispatchRequest(a_feature, command, a_notification);
 	if (response.value("ok", false)) {
 		json receipt;
@@ -745,16 +745,16 @@ ScreenshotApi::json ScreenshotApi::HandleValidatedRequest(ScreenshotFeature& a_f
 		if (requestedSequence.contains("burst")) {
 			try {
 				const auto count = static_cast<uint32_t>(ScreenshotBurst::Read(requestedSequence, "frameCount", 1, ScreenshotBurst::MaximumFrames));
-				sequence.burst = ScreenshotBurst::Parse(requestedSequence.at("burst"), count, globals::game::isVR ? 2u : 1u);
+				sequence.burst = ScreenshotBurst::Parse(requestedSequence.at("burst"), count, 2u);
 				const auto& outputs = descriptor.at("outputs");
 				if (sequenceUsesSettings || sequence.scheduleBasis != "game_frames" || sequence.intervalFrames != 1 ||
 					schedule.value("pausePolicy", "hold") != "hold" ||
 					ScreenshotBurst::Read(json{ { "intervalFrames", schedule.value("intervalFrames", json(1)) } }, "intervalFrames", 1, 1) != 1 ||
 					!sequence.frameManifest || outputs.size() != 1 || outputs[0].contains("crop") ||
-					outputs[0].at("view") != (globals::game::isVR ? "side_by_side" : "source_native") ||
-					descriptor.at("source").at("kind") != (globals::game::isVR ? "hmd_submission" : "desktop_mirror") ||
+					outputs[0].at("view") != "side_by_side" ||
+					descriptor.at("source").at("kind") != "hmd_submission" ||
 					descriptor.at("source").at("fallback") != "reject")
-					throw std::invalid_argument("burst requires explicit native stereo/desktop output, reject fallback, frame manifest and intervalFrames=1");
+					throw std::invalid_argument("burst requires explicit native stereo output, reject fallback, frame manifest and intervalFrames=1");
 				if (schedule.contains("startDelayFrames"))
 					(void)ScreenshotBurst::Read(schedule, "startDelayFrames", 0, CSX::ScreenshotPolicy::MaximumSequenceSpanFrames);
 				sequence.capture["burst"] = requestedSequence.at("burst");
@@ -1011,8 +1011,7 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 	}
 
 	json source = capture.value("source", json::object());
-	const auto settingsSourceKind = CSX::ScreenshotPolicy::SelectSettingsCaptureSource(
-		SourceName(a_feature.vrCaptureSource), globals::game::isVR);
+	const auto settingsSourceKind = SourceName(a_feature.vrCaptureSource);
 	std::string requestedSourceKind = source.value("kind", useSettings ? settingsSourceKind : std::string{});
 	if (requestedSourceKind == "settings_default")
 		requestedSourceKind = settingsSourceKind;
@@ -1021,13 +1020,7 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 	const auto fallback = source.value("fallback", "reject");
 	if (fallback != "reject" && fallback != "desktop_mirror")
 		throw std::runtime_error("capture.source.fallback must be reject or desktop_mirror");
-	const auto sourceResolution = CSX::ScreenshotPolicy::ResolveCaptureSource(
-		requestedSourceKind, fallback, globals::game::isVR);
-	if (!sourceResolution)
-		throw CaptureDescriptorError(
-			"source_unavailable", "capture.source.kind",
-			"hmd_submission is unavailable on this runtime and desktop fallback was not requested");
-	const std::string sourceKind(sourceResolution.resolved);
+	const auto& sourceKind = requestedSourceKind;
 
 	json outputs = capture.value("outputs", json::array());
 	if (!outputs.is_array())
@@ -1131,10 +1124,8 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 						{ "kind", sourceKind },
 						{ "requestedKind", requestedSourceKind },
 						{ "fallback", fallback },
-						{ "fallbackApplied", sourceResolution.fallbackUsed },
-						{ "fallbackReason", sourceResolution.fallbackUsed ?
-												json("hmd_submission is unavailable on this runtime") :
-												json(nullptr) },
+						{ "fallbackApplied", false },
+						{ "fallbackReason", nullptr },
 					} },
 		{ "outputs", outputs },
 		{ "destination", {
@@ -1377,9 +1368,7 @@ void ScreenshotApi::ApplySettingsPatch(ScreenshotFeature& a_feature, const json&
 
 ScreenshotApi::json ScreenshotApi::BuildCapabilities(const ScreenshotFeature&) const
 {
-	json sources = { "desktop_mirror" };
-	if (globals::game::isVR)
-		sources.push_back("hmd_submission");
+	json sources = { "desktop_mirror", "hmd_submission" };
 	return {
 		{ "schema", "urn:csx:devbench:screenshot:1" },
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -1470,7 +1459,7 @@ ScreenshotApi::json ScreenshotApi::BuildStatus(const ScreenshotFeature& a_featur
 		{ "feature", { { "loaded", a_feature.loaded }, { "enabled", a_feature.IsRuntimeEnabled() }, { "settingsSchemaVersion", 2 } } },
 		{ "sourceReadiness", {
 								 { "desktopPresentObserved", globals::state && globals::state->frameCount != 0 },
-								 { "openVrSubmitHookInstalled", globals::game::isVR },
+								 { "openVrSubmitHookInstalled", true },
 								 { "lastAcceptedEyeFrame", nullptr },
 								 { "loadingMenuOpen", globals::state && globals::state->isLoadingMenuOpen },
 							 } },

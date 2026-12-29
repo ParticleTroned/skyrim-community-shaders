@@ -41,7 +41,7 @@ namespace Test
 	};
 	struct Fixture
 	{
-		bool vr{ true }, engineFixInstalled{}, duplicateFixInstalled{};
+		bool engineFixInstalled{}, duplicateFixInstalled{};
 		std::uint32_t version{ 0x010400F0 };
 		std::size_t queries{}, reads{}, modifiedSite{ 7 }, unreadableSite{ 7 }, shortReadSite{ 7 };
 		long beginError{}, updateError{}, commitError{};
@@ -130,7 +130,6 @@ namespace REL
 {
 	struct Module
 	{
-		static bool IsVR() { return Test::state.vr; }
 		static Module& get()
 		{
 			static Module instance;
@@ -210,11 +209,6 @@ namespace Test
 	}
 	void Admission()
 	{
-		Reset();
-		state.vr = false;
-		Install();
-		Check(!attempted && state.queries == 0 && state.reads == 0 && state.calls.empty());
-		CheckProvider("none", false);
 		Reset();
 		state.version = 0;
 		Install();

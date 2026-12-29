@@ -160,8 +160,6 @@ struct UnifiedWater : OverlayFeature
 
 	virtual void RestoreDefaultSettings() override;
 
-	virtual bool SupportsVR() override { return true; }
-
 	virtual void PostPostLoad() override;
 
 private:

@@ -60,8 +60,6 @@ bool Upscaling::PerfModeState::IsRequested(const Settings& a_settings) const
 
 bool Upscaling::PerfModeState::IsEligible(const Settings& a_settings, UpscaleMethod a_method) const
 {
-	if (!REL::Module::IsVR())
-		return false;
 
 	if (!IsRequested(a_settings))
 		return false;

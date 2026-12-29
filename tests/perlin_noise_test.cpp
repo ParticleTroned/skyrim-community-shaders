@@ -13,12 +13,11 @@ namespace
 	using D3D11ShaderTest::Check;
 	using Microsoft::WRL::ComPtr;
 
-	void Run(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, UINT flags)
+	void Run(ID3D11Device* device, ID3D11DeviceContext* context, UINT flags)
 	{
 		auto includes = PackageIncludes::AllFeatures(".");
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "SKIN", "1" }, { "CS_SKIN", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		defines.push_back({ nullptr, nullptr });
 		ComPtr<ID3DBlob> code, errors;
 		const auto result = D3DCompileFromFile(L"tests/perlin_noise.hlsl", defines.data(), &includes, "main", "cs_5_0",
@@ -67,7 +66,7 @@ namespace
 				}
 		}
 		context->Unmap(staging.Get(), 0);
-		std::cout << "VR=" << vr << " flags=" << flags << " maximum gradient/noise/FBM/endpoint-puddle errors:";
+		std::cout << "flags=" << flags << " maximum gradient/noise/FBM/endpoint-puddle errors:";
 		for (float error : maximum)
 			std::cout << ' ' << error;
 		std::cout << '\n';
@@ -82,9 +81,8 @@ int main()
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-		for (bool vr : { false, true })
-			for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
-				Run(device.Get(), context.Get(), vr, flags);
+		for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
+			Run(device.Get(), context.Get(), flags);
 		std::cout << "Perlin WARP parity passed: all 16 gradients, negative coordinates, lattice boundaries, seeds and five-octave skin noise\n";
 		return 0;
 	} catch (const std::exception& error) {

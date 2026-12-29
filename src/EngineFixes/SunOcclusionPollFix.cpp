@@ -1,5 +1,7 @@
 #include "SunOcclusionPollFix.h"
 
+#include "Utils/HookTarget.h"
+
 #include <REL/IDDB.h>
 #include <REL/Module.h>
 #include <REL/Pattern.h>
@@ -54,8 +56,12 @@ bool SunOcclusionPollFix::TryInstall()
 
 	std::int32_t displacement = 0;
 	std::memcpy(&displacement, instructions.data() + kPollArgumentsSize + 1, sizeof(displacement));
-	if (pollCall + kCallSize + static_cast<std::intptr_t>(displacement) != pollOcclusionQuery) {
-		logger::warn("[Sun Occlusion Poll Fix] Poll call target differs; retaining existing code");
+	const auto target = pollCall + kCallSize + static_cast<std::intptr_t>(displacement);
+	if (target != pollOcclusionQuery) {
+		if (Util::IsHookTargetInModule(target, GetModuleHandleW(L"HitchHunter.dll")))
+			logger::info("[Sun Occlusion Poll Fix] Hitch Hunter (HitchHunter.dll) already handles the sun visibility query. CSX skipped its own patch.");
+		else
+			logger::warn("[Sun Occlusion Poll Fix] Unexpected sun visibility query target. CSX skipped its patch and left the existing code intact.");
 		return false;
 	}
 

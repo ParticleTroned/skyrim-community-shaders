@@ -63,7 +63,7 @@ void EngineFix::InstallFixes(const std::vector<EngineFix*>& fixes)
 		}
 		if (fix->TryInstall())
 			logger::info("[Engine Fixes] Installed {}", fix->GetName());
-		else
+		else if (fix->NeedsInstallWarning())
 			logger::warn("[Engine Fixes] {} was not installed", fix->GetName());
 	}
 }

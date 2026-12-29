@@ -16,6 +16,8 @@ struct EngineFix
 		Install();
 		return true;
 	}
+	/** @brief Opt out only when TryInstall reports every skip and failure itself. */
+	virtual bool NeedsInstallWarning() const { return true; }
 	/** @brief Returns the corresponding Engine Fixes installed-fix name, when one exists. */
 	virtual const char* GetEngineFixesName() const { return nullptr; }
 

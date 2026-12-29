@@ -1983,6 +1983,7 @@ if(BUILD_CONTROLLER_TESTS)
         culling_detail_test
         PRIVATE nlohmann_json::nlohmann_json
     )
+    add_controller_test(hook_target_test HookTargetOwnership tests/hook_target_test.cpp)
     add_controller_test(sun_receiver_trace_test SunReceiverTrace tests/sun_receiver_trace_test.cpp)
     target_link_libraries(sun_receiver_trace_test PRIVATE xbyak::xbyak)
     add_controller_test(sun_receiver_policy_test SunReceiverPolicy tests/sun_receiver_policy_test.cpp)

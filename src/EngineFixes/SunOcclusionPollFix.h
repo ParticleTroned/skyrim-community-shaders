@@ -6,8 +6,9 @@
 struct SunOcclusionPollFix : EngineFix
 {
 	std::string GetName() override { return "Sun Occlusion Poll Fix"; }
-	/** @brief Retains native polling when addresses or instructions are unsupported. */
+	/** @brief Preserves existing hooks and reports why the patch was skipped. */
 	bool TryInstall() override;
+	bool NeedsInstallWarning() const override { return false; }
 
 private:
 	bool installed = false;

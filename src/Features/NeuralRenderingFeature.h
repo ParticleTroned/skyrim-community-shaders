@@ -9,7 +9,6 @@ struct NeuralRenderingFeature : Feature
 	static NeuralRenderingFeature& Instance();
 	std::string GetName() override { return "Neural Rendering"; }
 	std::string GetShortName() override { return "NeuralRendering"; }
-	bool SupportsVR() override { return true; }
 	bool IsCore() const override { return true; }
 	std::string_view GetCategory() const override { return FeatureCategories::kDisplay; }
 	void LoadSettings(nlohmann::json&) override;

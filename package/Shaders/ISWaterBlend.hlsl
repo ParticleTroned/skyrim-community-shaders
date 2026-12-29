@@ -73,12 +73,10 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 motionScreenPosition = Stereo::ApplyVelocityToUV(input.TexCoord, motion, historyOutOfBounds);
 	float2 motionAdjustedScreenPosition =
 		FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(motionScreenPosition);
-#	ifdef VR
 	// Valid coordinates still need a bilinear footprint confined to the rendered eye.
 	motionAdjustedScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		motionAdjustedScreenPosition, Stereo::GetEyeIndexFromTexCoord(input.TexCoord),
 		waterHistoryTex, FrameBuffer::DynamicResolutionParams1.zw);
-#	endif
 	float4 waterHistory =
 		waterHistoryTex.Sample(waterHistorySampler, motionAdjustedScreenPosition).xyzw;
 

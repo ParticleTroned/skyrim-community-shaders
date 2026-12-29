@@ -14,15 +14,13 @@
 #include "Common/VR.hlsli"
 #include "Common/VRReproject.hlsli"
 
-#ifdef VR
-
 // Match the C++ depth binding format for strict typing.
 // TERRAIN_BLENDING ON  -> R32_FLOAT (no unorm). OFF -> R24_UNORM_X8_TYPELESS, R32_FLOAT under REVERSE_Z.
-#	if defined(TERRAIN_BLENDING)
+#if defined(TERRAIN_BLENDING)
 Texture2D<float> SrcDepthTexture : register(t0);
-#	else
+#else
 Texture2D<SCENE_DEPTH_FORMAT> SrcDepthTexture : register(t0);
-#	endif
+#endif
 Texture2D<unorm float> SrcShadowTexture : register(t1);
 
 RWTexture2D<unorm float> OutShadowTexture : register(u0);
@@ -172,5 +170,3 @@ float4 SampleCrossDepths(int2 center, int offset, uint eyeIndex)
 	float combined = min(myShadow, otherShadow);
 	OutShadowTexture[dtid] = lerp(myShadow, combined, r.blendWeight);
 }
-
-#endif  // VR

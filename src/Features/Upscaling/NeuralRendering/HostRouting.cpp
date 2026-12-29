@@ -41,8 +41,7 @@ bool Upscaling::IsCharacterNeuralRenderingRouteConfigured() const
 	       (NeuralRendering::UsesIndependentFinalLdrInputs(GetNeuralRenderingMode(), GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR) ||
 			   (GetRuntimeUpscaleMethod() == UpscaleMethod::kDLSS &&
 				   (GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution || IsFoveatedVendorDispatchEnabled(UpscaleMethod::kDLSS)))) &&
-	       !settings.foveatedPeripheryMaskVisualization &&
-	       !IsNeuralRenderingFrameGenerationBlocked();
+	       !settings.foveatedPeripheryMaskVisualization;
 }
 
 bool Upscaling::IsCharacterNeuralRenderingRouteRequested() const
@@ -118,12 +117,12 @@ void Upscaling::ServiceNeuralRenderingPrewarm()
 	if (!enabled)
 		return defer("disabled");
 	// Cached flags make gameplay cheap; current menu state alone permits creation.
-	if (!globals::game::isVR || !(Util::IsMenuOpen<RE::MainMenu>(globals::game::ui) ||
+	if (!(Util::IsMenuOpen<RE::MainMenu>(globals::game::ui) ||
 									Util::IsMenuOpen<RE::LoadingMenu>(globals::game::ui)))
 		return defer("awaiting_main_or_loading_menu");
 	if (!IsNeuralRenderingRequested() || !NeuralRendering::Runtime::IsInstalled())
 		return defer("nr_unavailable");
-	if (const auto* blocker = NeuralRendering::PrewarmConfigurationBlocker(settings, globals::game::isVR))
+	if (const auto* blocker = NeuralRendering::PrewarmConfigurationBlocker(settings))
 		return defer(blocker);
 	if (IsVRRenderScaleTransitionPending(vrRenderScaleTransitionState.load(std::memory_order_acquire)) ||
 		!IsVRRenderScaleModeActive() || !runtimeResolutionPlan.foveatedRegion.IsValid())
@@ -438,8 +437,6 @@ const char* Upscaling::GetNeuralStereoFallbackReasonName(NeuralStereoFallbackRea
 		return "temporal_source_stale";
 	case NeuralStereoFallbackReason::MaskVisualization:
 		return "mask_visualization";
-	case NeuralStereoFallbackReason::FrameGeneration:
-		return "frame_generation";
 	case NeuralStereoFallbackReason::SubmitDeviceUnavailable:
 		return "submit_device_unavailable";
 	case NeuralStereoFallbackReason::SubmitPresentationGate:

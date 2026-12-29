@@ -20,9 +20,7 @@ SPEC.loader.exec_module(VALIDATOR)
 class ValidateChangedShadersTests(unittest.TestCase):
     def test_shader_configs_and_generator_force_full_validation(self) -> None:
         configs = [
-            ".github/configs/shader-validation.yaml",
             ".github/configs/shader-validation-vr.yaml",
-            ".github/configs/runtime-upscaling-compute-shaders.yaml",
             ".github/configs/runtime-foveated-compute-shaders-vr.yaml",
             ".github/configs/generate-shader-configs.ps1",
             "tools/shader_cache_compile.py",
@@ -48,7 +46,7 @@ class ValidateChangedShadersTests(unittest.TestCase):
             ".github/configs/README.md",
             ".github/configs/fomod-metadata.yaml",
             ".github/configs/project.yaml",
-            ".github/configs/runtime-upscaling-compute-shaders.yaml.bak",
+            ".github/configs/runtime-foveated-compute-shaders-vr.yaml.bak",
         ]
         files, _ = VALIDATOR.classify_changes(metadata)
         self.assertEqual(files, [])

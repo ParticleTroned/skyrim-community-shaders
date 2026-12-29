@@ -231,11 +231,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float dirSoftShadow = dirDetailedShadow;
 	float skylightingShadowVisibility = 1.0;
 #	if defined(SKYLIGHTING)
-#		if defined(VR)
 	float3 positionMSSkylight = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#		else
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#		endif
 	Skylighting::ShadowedSample skylightingSample = Skylighting::SampleWithShadow(positionMSSkylight, normal);
 	sh2 skylightingSH = skylightingSample.Probe;
 	skylightingShadowVisibility = skylightingSample.Visibility;

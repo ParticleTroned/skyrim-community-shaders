@@ -626,12 +626,6 @@ namespace Diagnostics::D3DTextureLifetimeTracker
 	nlohmann::json BuildStatus()
 	{
 		using json = nlohmann::json;
-		if (!REL::Module::IsVR()) {
-			return json{
-				{ "supported", false },
-				{ "error", "D3D11 texture-lifetime capture requires Skyrim VR" },
-			};
-		}
 
 		auto& state = GetState();
 		std::unique_lock lock(state.mutex);

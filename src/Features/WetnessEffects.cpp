@@ -661,7 +661,7 @@ static float IncomingRainWeight(const RE::TESWeather* weather, float weatherPct)
 {
 	if (!weather)
 		return 0.0f;
-	return Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, weatherPct, REL::Module::IsAE());
+	return Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, weatherPct);
 }
 
 float WetnessEffects::GetRainIntensity(RE::NiPointer<RE::BSGeometry> precipObject, RE::TESWeather* weather)
@@ -824,7 +824,7 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 
 					float lastWeight = 0.0f;
 					if (sky->lastWeather && sky->lastWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy)) {
-						lastWeight = Util::PrecipitationFade::Outgoing(sky->lastWeather->data.precipitationEndFadeOut, sky->currentWeatherPct, REL::Module::IsAE());
+						lastWeight = Util::PrecipitationFade::Outgoing(sky->lastWeather->data.precipitationEndFadeOut, sky->currentWeatherPct);
 					}
 
 					data.Raining = (currentRaining * currentWeight) + (lastRaining * lastWeight);

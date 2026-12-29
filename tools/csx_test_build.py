@@ -23,7 +23,7 @@ SEED_SOURCE_SHA = "7b87217c62566dc45b457d60e4108c162007ef5d"
 MAX_DISCOVERY_COMMITS = 500
 GRAPHQL_DISCOVERY_BATCH = 40
 MAX_DISTRIBUTION_ATTEMPTS = 3
-BASE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+-(?:SE|VR)$")
+BASE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+-VR$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"(?:\(#|pull request #)([0-9]+)", re.IGNORECASE)
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -99,7 +99,7 @@ def validate_state(state: Any) -> None:
     if not isinstance(state["baseVersion"], str) or not BASE_VERSION_RE.fullmatch(
         state["baseVersion"]
     ):
-        raise StateError("baseVersion must use <major>.<minor>-<SE|VR> form")
+        raise StateError("baseVersion must use <major>.<minor>-VR form")
     if not isinstance(state["dateUtc"], str):
         raise StateError("dateUtc must be a real calendar date")
     try:
@@ -363,7 +363,7 @@ def allocate(
 ) -> tuple[dict[str, Any], bool]:
     validate_state(state)
     if not BASE_VERSION_RE.fullmatch(base_version):
-        raise StateError("base version must use <major>.<minor>-<SE|VR> form")
+        raise StateError("base version must use <major>.<minor>-VR form")
     if not SHA_RE.fullmatch(source_sha):
         raise StateError("source SHA must be 40 lowercase hexadecimal characters")
     if not SHA_RE.fullmatch(previous_state_sha):

@@ -834,10 +834,6 @@ namespace CSX::Diagnostics::ColourPipelineProbe
 		std::lock_guard lock(g_state.mutex);
 		ExpireLocked();
 		a_generation = g_state.generation;
-		if (!globals::game::isVR) {
-			a_error = "the stereo colour-pipeline probe requires Skyrim VR";
-			return false;
-		}
 		if (a_captureId.empty() || a_captureId.size() > Policy::kMaximumCaptureIdBytes ||
 			!a_expectedColourContractRevision || !a_metadata.is_object() ||
 			a_metadata.dump().size() > Policy::kMaximumMetadataBytes) {

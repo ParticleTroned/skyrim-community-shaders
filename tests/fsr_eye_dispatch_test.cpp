@@ -156,7 +156,6 @@ namespace globals
 	}
 	namespace game
 	{
-		bool isVR = true;
 		float testDelta = 1.0f / 90.0f;
 		float testFar = 10000;
 		float testNear = 1;
@@ -165,7 +164,7 @@ namespace globals
 		float* cameraNear = &testNear;
 	}
 }
-bool UseSplitPerEyeFSRContexts() { return globals::game::isVR; }
+bool UseSplitPerEyeFSRContexts() { return true; }
 bool ShouldEmitFidelityFXDiagLogs() { return false; }
 uint32_t UpscalerVersionToString(uint32_t a_version) { return a_version; }
 const char* GetHostFsrSdkLabel() { return "host FSR"; }

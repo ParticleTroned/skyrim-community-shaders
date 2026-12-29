@@ -194,8 +194,9 @@ namespace
 		snapshotJson["diskCache"]["installation"] = nullptr;
 		if (globals::shaderCache) {
 			using Issue = Util::ShaderCachePack::InstallationIssue;
-			const auto issue = globals::shaderCache->GetDiskCacheInstallationIssue();
-			const bool wrongRuntime = issue == Issue::FlatCacheInVR || issue == Issue::VRCacheInFlat;
+			std::string_view rejectedRuntime;
+			const auto issue = globals::shaderCache->GetDiskCacheInstallationIssue(&rejectedRuntime);
+			const bool wrongRuntime = issue == Issue::WrongRuntime;
 			const auto* issueName = "none";
 			if (wrongRuntime)
 				issueName = "wrong_runtime";
@@ -205,8 +206,8 @@ namespace
 				issueName = "not_checked";
 			snapshotJson["diskCache"]["installation"] = {
 				{ "issue", issueName },
-				{ "cachedRuntime", wrongRuntime ? json(issue == Issue::FlatCacheInVR ? "SE" : "VR") : json(nullptr) },
-				{ "requiredRuntime", globals::game::isVR ? "VR" : "SE" },
+				{ "cachedRuntime", wrongRuntime ? json(rejectedRuntime) : json(nullptr) },
+				{ "requiredRuntime", "VR" },
 				{ "repairRequired", Util::ShaderCachePack::RequiresInstallationRepair(issue) },
 			};
 		}
@@ -533,7 +534,7 @@ namespace CSX::Api::ShaderDevBenchBridge
 			return;
 		}
 		const char* descriptor = R"({
-			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX shader, feature, compilation, and cache lifecycle API. Disk-cache rollback flags in each snapshot come from one publication; compilation counters remain live. snapshot.compilation.estimate exposes the read-only startup UI ETA with elapsed and remaining milliseconds, heuristic bounds, enabled/calibration status, learned fraction, source sample count and dispatch capacity capped by remaining tasks. First-run category costs use configuration-normalized source-only reference priors; priors do not count as local measurements or enter saved history. In stages with reference priors, unsupported categories retain structural defaults and neither teach nor borrow stage calibration; direct local measurements remain authoritative. Stages without reference priors retain their existing calibration policy. Unmeasured costs adapt from median measured-to-default ratios across at least three categories in the same shader stage, with three source samples per category. Calibration requires direct measurements or a calibrated stage model to support half the remaining cost; inferred stage costs do not increase learnedFraction. The UI labels the central total separately from its heuristic range. Remaining times are available immediately, including before calibration, null when disabled and zero when enabled but idle. Startup timing history is retained beside CSX.log as CSX-CompileTimeHistory.json and checkpointed as tasks complete at most every five seconds, with a final flush at DataLoaded. The model is detached before waiting for active writers, and all history I/O drains before startup returns. ETA collection stops at DataLoaded, including when background compilation continues. Observation never schedules compilation. snapshot.diskCache.installation reports the boot admission issue (not_checked, none, wrong_runtime, invalid_pack) without triggering cache admission, cachedRuntime when mismatched, requiredRuntime (SE includes AE), and repairRequired. Rejected installations require resolving the installation or access problem and restarting; accept_cache_rebuild is blocked with cache_installation_repair_required. snapshot.compilation.sourceCompiles counts actual compiler invocations; contentDedupeTasks counts tasks reusing identical preprocessed bytecode across different shader keys. activeReuseTasks counts matching content in installed packs or the active loose cache; previousReuseTasks counts matching content in the loose rollback cache. snapshot.compilation.recentFailures contains the last 32 source compile failures as {key,path,error,epoch,frame}; error text is capped at 2000 bytes. Mutations use preflight followed by execute with the exact same arguments and returned token. backgroundCompile releases the boot compile wait and wakes the dispatcher to apply the background thread budget. exportTrace writes completed task timings as Chrome Trace JSON after a build finishes. set_skip_unchanged permits only content-verified disk hits when true; false skips disk reads while preserving disk writes.",
+			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX shader, feature, compilation, and cache lifecycle API. Disk-cache rollback flags in each snapshot come from one publication; compilation counters remain live. snapshot.compilation.estimate exposes the read-only startup UI ETA with elapsed and remaining milliseconds, heuristic bounds, enabled/calibration status, learned fraction, source sample count and dispatch capacity capped by remaining tasks. First-run category costs use configuration-normalized source-only reference priors; priors do not count as local measurements or enter saved history. In stages with reference priors, unsupported categories retain structural defaults and neither teach nor borrow stage calibration; direct local measurements remain authoritative. Stages without reference priors retain their existing calibration policy. Unmeasured costs adapt from median measured-to-default ratios across at least three categories in the same shader stage, with three source samples per category. Calibration requires direct measurements or a calibrated stage model to support half the remaining cost; inferred stage costs do not increase learnedFraction. The UI labels the central total separately from its heuristic range. Remaining times are available immediately, including before calibration, null when disabled and zero when enabled but idle. Startup timing history is retained beside CSX.log as CSX-CompileTimeHistory.json and checkpointed as tasks complete at most every five seconds, with a final flush at DataLoaded. The model is detached before waiting for active writers, and all history I/O drains before startup returns. ETA collection stops at DataLoaded, including when background compilation continues. Observation never schedules compilation. snapshot.diskCache.installation reports the boot admission issue (not_checked, none, wrong_runtime, invalid_pack) without triggering cache admission, cachedRuntime when mismatched, requiredRuntime (VR), and repairRequired. Rejected installations require resolving the installation or access problem and restarting; accept_cache_rebuild is blocked with cache_installation_repair_required. snapshot.compilation.sourceCompiles counts actual compiler invocations; contentDedupeTasks counts tasks reusing identical preprocessed bytecode across different shader keys. activeReuseTasks counts matching content in installed packs or the active loose cache; previousReuseTasks counts matching content in the loose rollback cache. snapshot.compilation.recentFailures contains the last 32 source compile failures as {key,path,error,epoch,frame}; error text is capped at 2000 bytes. Mutations use preflight followed by execute with the exact same arguments and returned token. backgroundCompile releases the boot compile wait and wakes the dispatcher to apply the background thread budget. exportTrace writes completed task timings as Chrome Trace JSON after a build finishes. set_skip_unchanged permits only content-verified disk hits when true; false skips disk reads while preserving disk writes.",
 			"inputSchema":{
 				"type":"object",
 				"required":["contractMajor","clientId","commandId","action"],
@@ -600,8 +601,8 @@ namespace CSX::Api::ShaderDevBenchBridge
 												"required":["issue","cachedRuntime","requiredRuntime","repairRequired"],
 												"properties":{
 													"issue":{"type":"string","enum":["not_checked","none","wrong_runtime","invalid_pack"]},
-													"cachedRuntime":{"enum":["SE","VR",null],"description":"Known opposite runtime; otherwise null."},
-													"requiredRuntime":{"type":"string","enum":["SE","VR"],"description":"SE covers Skyrim SE and AE."},
+													"cachedRuntime":{"type":["string","null"],"description":"Runtime identifier on an incompatible cache, otherwise null."},
+													"requiredRuntime":{"type":"string","const":"VR"},
 													"repairRequired":{"type":"boolean"}
 												}
 											}

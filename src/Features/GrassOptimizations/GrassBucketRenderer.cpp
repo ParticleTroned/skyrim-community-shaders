@@ -61,38 +61,6 @@ namespace GrassUploadDetail = CSX::ProfilerRecording::GrassUploadDetail;
 
 namespace
 {
-#if defined(ENABLE_SKYRIM_SE) || defined(ENABLE_SKYRIM_AE)
-	uintptr_t FindFlatGrassDrawCall(uintptr_t function, uintptr_t target)
-	{
-		// These bounds enclose the native SE/AE loop, not an individual draw call.
-		const auto begin = function + REL::Relocate(0x660, 0x648);
-		const auto end = function + REL::Relocate(0x759, 0x73A);
-		constexpr size_t maxInstructionBytes = 15;
-		const auto text = REL::Module::get().segment(REL::Segment::textx);
-		if (begin < text.address() || end <= begin || end - text.address() > text.size() ||
-			text.size() - (end - text.address()) < maxInstructionBytes)
-			return 0;
-		uintptr_t match = 0;
-		__try {
-			for (auto instruction = begin; instruction < end;) {
-				void* destination = nullptr;
-				const auto next = reinterpret_cast<uintptr_t>(DetourCopyInstruction(nullptr, nullptr, reinterpret_cast<void*>(instruction), &destination, nullptr));
-				if (next <= instruction || next - instruction > maxInstructionBytes || next > end)
-					return 0;
-				if (next - instruction == 5 && *reinterpret_cast<const uint8_t*>(instruction) == 0xE8 && reinterpret_cast<uintptr_t>(destination) == target) {
-					if (match)
-						return 0;
-					match = instruction;
-				}
-				instruction = next;
-			}
-		} __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-			return 0;
-		}
-		return match;
-	}
-#endif
-
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	inline constexpr UINT kCullUAVCount = 4;
 #else
@@ -336,9 +304,13 @@ namespace
 		std::array<uint32_t, 3> padding{};
 	};
 	static_assert(sizeof(DispatchParameters) == 32);
+	// Native stereo geometry uses 38 float4 registers. Offsets below count floats.
+	using NativeGeometryConstants = std::array<float, 38 * 4>;
+	inline constexpr size_t kWorldOffset = 16 * 4, kScaleOffset = 37 * 4;
+	static_assert(sizeof(NativeGeometryConstants) == 608);
 	struct CullPlan
 	{
-		std::array<float, 152> geometry{};
+		NativeGeometryConstants geometry{};
 		FrustumParameters frustum;
 		Parameters params{};
 		std::array<Mesh, 3> meshes;
@@ -361,6 +333,7 @@ namespace
 	};
 	inline constexpr uint32_t kCullArgumentBytes = 6 * 32;
 	inline constexpr uint32_t kFrameSlotBytes = 2304, kSlotsPerPage = 28, kDrawOffset = 768;
+	static_assert(sizeof(NativeGeometryConstants) <= kDrawOffset);
 	static_assert(kFrameSlotBytes * kSlotsPerPage <= D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16);
 	static_assert(GrassPolicy::kMaxResidentRecordBytes / GrassInstancePacking::kStride <= (1u << 24));
 	struct Bucket
@@ -716,7 +689,7 @@ namespace
 		if (!source.property || source.property->material != source.material || source.property->flags.underlying() != source.flags ||
 			source.property->GetBaseTexture() != source.texture.get())
 			return false;
-		const auto& data = GrassRuntime::GetPropertyData(static_cast<const RE::BSGrassShaderProperty*>(source.property.get()), globals::game::isVR);
+		const auto& data = GrassRuntime::GetPropertyData(static_cast<const RE::BSGrassShaderProperty*>(source.property.get()));
 		return GrassRuntime::MatchesPersistentProperty(data, source.wavePeriod, source.lightMask, source.lights);
 	}
 	bool CurrentGroups(const Source& source)
@@ -987,30 +960,6 @@ namespace
 		}
 		static inline REL::Relocation<decltype(thunk)> original;
 	};
-	struct RootVisibleHook
-	{
-		/** @brief VR must cull the grass root under the native child lock, which the generic NiNode slot runs before. */
-		static bool Supported() { return !REL::Module::IsVR(); }
-		static inline std::atomic<RE::NiNode*> root{ nullptr };
-		static void UpdateRoot()
-		{
-			if (!Supported())
-				return;
-			const auto* manager = RE::BGSGrassManager::GetSingleton();
-			root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
-		}
-		static void thunk(RE::NiNode* node, RE::NiCullingProcess* process, int32_t index)
-		{
-			auto& feature = globals::features::grassOptimizations;
-			if (node == root.load(std::memory_order_relaxed) && process && feature.loaded &&
-				feature.IsEnabled() && feature.GetRenderer().IsRenderingAvailable()) {
-				if (feature.GetRenderer().QueueRoot(node, process, index))
-					return;
-			}
-			original(node, process, index);
-		}
-		static inline REL::Relocation<decltype(thunk)> original;
-	};
 	struct VisibleHook
 	{
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess* process, int32_t index)
@@ -1196,19 +1145,17 @@ namespace
 	}
 	bool InstallCaptureHooks()
 	{
-		const auto address = REL::VariantID(74603, 76335, 0xD8FFE0).address();
+		const auto address = REL::Offset(0xD8FFE0).address();
 		const auto attached = Util::InstallDetour(address, reinterpret_cast<void**>(&AttachGroupsHook::func), reinterpret_cast<void*>(AttachGroupsHook::thunk));
 		if (attached.error != NO_ERROR) {
 			logger::warn("Grass attachment capture unavailable (error {}); retaining visibility capture", attached.error);
 			return false;
 		}
-		const auto bufferOffset = REL::Module::IsAE() ?
-		                              (REL::Module::get().version() >= REL::Version{ 1, 7, 99, 0 } ? 0x768 : 0x756) :
-		                              0x7FF;
-		InstallCaptureCall<QueuedBufferHook>(REL::RelocationID(15205, 15373).address() + bufferOffset);
-		InstallCaptureCall<QueuedFileHook>(REL::RelocationID(15206, 15374).address() + REL::Relocate(0x394, 0x384));
-		InstallCaptureCall<DirectBufferHook>(REL::RelocationID(15205, 15373).address() + bufferOffset + 7);
-		InstallCaptureCall<DirectFileHook>(REL::RelocationID(15206, 15374).address() + REL::Relocate(0x39B, 0x38B));
+		constexpr auto bufferOffset = 0x7FF;
+		InstallCaptureCall<QueuedBufferHook>(REL::ID(15205).address() + bufferOffset);
+		InstallCaptureCall<QueuedFileHook>(REL::ID(15206).address() + 0x394);
+		InstallCaptureCall<DirectBufferHook>(REL::ID(15205).address() + bufferOffset + 7);
+		InstallCaptureCall<DirectFileHook>(REL::ID(15206).address() + 0x39B);
 		return true;
 	}
 }
@@ -1324,7 +1271,7 @@ struct GrassBucketRenderer::Impl
 	GrassHiZ hiZ;
 	GrassTextureCache textureCache;
 	std::unique_ptr<Buffer> table, disabled;
-	std::array<float, 152> geometryCPU{};
+	NativeGeometryConstants geometryCPU{};
 	bool geometryCPUValid = false;
 	FrustumParameters frustumData;
 	float nativeRenderDistance = 8000.0f;
@@ -1782,7 +1729,7 @@ void GrassBucketRenderer::Impl::MakeNativeVisibleLocked(RE::BSMultiStreamInstanc
 	auto property = shape->GetGeometryRuntimeData().shaderProperty.get();
 	if (!property || property->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get())
 		return;
-	auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(property), globals::game::isVR);
+	auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(property));
 	ReadNativeSettings();
 	data.fadeAlphas.resize(runtime.instanceGroups.size());
 	for (uint32_t group = 0; group < runtime.instanceGroups.size(); ++group) {
@@ -1818,94 +1765,6 @@ bool GrassBucketRenderer::Impl::MatchesQueuedSources(const Bucket& bucket) const
 	const auto queued = QueuedFor(*bucket.sources.front().lifetime, frame);
 	return queued && queued->queue == bucket.sources.front().queue && queued->members.size() == bucket.sources.size() &&
 	       std::all_of(bucket.sources.begin() + 1, bucket.sources.end(), [&](const Source& source) { return QueuedFor(*source.lifetime, frame) == queued; });
-}
-
-bool GrassBucketRenderer::QueueRoot(RE::NiNode* root, RE::NiCullingProcess* process, int32_t index)
-{
-	if (!root || !process || process->camera != RE::Main::WorldRootCamera() ||
-		process->doCustomCullPlanes || process->updateAccumulateFlag ||
-		root->GetFlags().any(RE::NiAVObject::Flag::kPreProcessedNode) ||
-		(std::bit_cast<uint32_t>(root->worldBound.radius) == 0 && !root->GetFlags().any(RE::NiAVObject::Flag::kAlwaysDraw)))
-		return false;
-	struct Candidate
-	{
-		std::shared_ptr<QueueGroup> owner;
-		RE::BSMultiStreamInstanceTriShape* representative = nullptr;
-		uint32_t members = 0;
-		bool valid = true;
-	};
-	std::vector<RE::NiPointer<RE::NiAVObject>> children;
-	std::vector<uint8_t> suppressed;
-	try {
-		ankerl::unordered_dense::map<QueueGroup*, Candidate> candidates;
-		ankerl::unordered_dense::set<RE::BSMultiStreamInstanceTriShape*> seen;
-		const GrassRuntime::GroupReadLock groupsLock;
-		const auto& liveChildren = root->GetChildren();
-		if (liveChildren.size() > GrassPolicy::kMaxFrameSources)
-			return false;
-		children.assign(liveChildren.begin(), liveChildren.end());
-		suppressed.resize(children.size());
-		for (const auto& child : children)
-			if (child && child->GetRTTI() == REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
-				GrassPlacement::ObserveGroups(static_cast<RE::BSMultiStreamInstanceTriShape*>(child.get()));
-		const auto now = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
-		const bool batching = globals::features::grassOptimizations.IsCrossCellBatchingEnabled();
-		{
-			std::shared_lock lock(impl->captureMutex);
-			for (const auto& child : children) {
-				if (!child || child->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
-					continue;
-				auto* shape = static_cast<RE::BSMultiStreamInstanceTriShape*>(child.get());
-				const auto found = impl->residents.find(shape);
-				if (found == impl->residents.end() || !found->second.queue)
-					continue;
-				const auto& source = found->second;
-				auto& candidate = candidates[source.queue.get()];
-				candidate.owner = source.queue;
-				candidate.representative = shape;
-				++candidate.members;
-				candidate.valid &= seen.insert(shape).second && !shape->GetAppCulled() &&
-				                   !shape->GetFlags().any(RE::NiAVObject::Flag::kPreProcessedNode) &&
-				                   (shape->worldBound.radius > 0 || shape->GetFlags().any(RE::NiAVObject::Flag::kAlwaysDraw)) &&
-				                   source.queue->compatible.load(std::memory_order_relaxed) && source.queue->batching == batching &&
-				                   source.lifetime->alive.load(std::memory_order_acquire) &&
-				                   source.generation == source.lifetime->generation.load(std::memory_order_acquire);
-			}
-			// Resident removal shares this mutex, including members outside this root.
-			for (auto& [queue, candidate] : candidates)
-				candidate.valid &= candidate.members == queue->members.size();
-		}
-		bool queuedAny = false;
-		for (const auto& [queue, candidate] : candidates) {
-			// A partial root or a changed member retains native traversal for the entire queue.
-			if (candidate.valid) {
-				queuedAny |= QueueVisible(candidate.representative, process, index);
-			}
-		}
-		if (!queuedAny)
-			return false;
-		std::shared_lock lock(impl->captureMutex);
-		for (size_t childIndex = 0; childIndex < children.size(); ++childIndex) {
-			const auto* child = children[childIndex].get();
-			if (!child || child->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
-				continue;
-			auto* shape = static_cast<RE::BSMultiStreamInstanceTriShape*>(children[childIndex].get());
-			if (impl->QueuedFor(shape, now)) {
-				suppressed[childIndex] = true;
-				const auto identity = impl->identities.find(shape);
-				if (identity != impl->identities.end())
-					identity->second.first->observedFrame.store(now, std::memory_order_relaxed);
-			}
-		}
-	} catch (const std::exception& error) {
-		logger::warn("Grass root queue unavailable; retaining native traversal: {}", error.what());
-		return false;
-	}
-	// Native visibility may acquire the engine group lock; retain owners across that boundary.
-	for (size_t child = 0; child < children.size(); ++child)
-		if (children[child] && !suppressed[child])
-			children[child]->Cull(process, index);
-	return true;
 }
 
 bool GrassBucketRenderer::QueueVisible(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess* process, int32_t index)
@@ -2042,7 +1901,7 @@ bool GrassBucketRenderer::Impl::RefreshSource(RE::BSMultiStreamInstanceTriShape*
 	auto& runtime = shape->GetMultiStreamTrishapeRuntimeData();
 	auto& geometry = shape->GetGeometryRuntimeData();
 	auto property = static_cast<RE::BSGrassShaderProperty*>(geometry.shaderProperty.get());
-	auto& grassData = GrassRuntime::GetPropertyData(property, globals::game::isVR);
+	auto& grassData = GrassRuntime::GetPropertyData(property);
 	std::scoped_lock lock(captureMutex);
 	const auto found = residents.find(shape);
 	if (found != residents.end()) {
@@ -2126,7 +1985,7 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 			!geometry.rendererData || !Identity(shape->world))
 			return GRASS_CAPTURE_REJECT(Geometry);
 		auto property = static_cast<RE::BSGrassShaderProperty*>(geometry.shaderProperty.get());
-		auto& grassData = GrassRuntime::GetPropertyData(property, globals::game::isVR);
+		auto& grassData = GrassRuntime::GetPropertyData(property);
 		if (impl->RefreshSource(shape, nativeVisible)) {
 			captured = true;
 			return true;
@@ -2161,8 +2020,8 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 		source.vertices.copy_from(reinterpret_cast<ID3D11Buffer*>(source.mesh->vertexBuffer));
 		source.indices.copy_from(reinterpret_cast<ID3D11Buffer*>(source.mesh->indexBuffer));
 		source.descriptor = std::bit_cast<uint64_t>(geometry.vertexDesc);
-		source.lights.assign(grassData.lightData.lights.begin(), grassData.lightData.lights.end());
-		source.lightMask = grassData.lightData.activeLightMask;
+		source.lights.assign(grassData.grassLightData.lights.begin(), grassData.grassLightData.lights.end());
+		source.lightMask = grassData.grassLightData.activeLightMask;
 		source.renderDistance = runtime.renderDistance;
 		source.flags = property->flags.underlying();
 		source.wavePeriod = grassData.wavePeriod;
@@ -2386,7 +2245,6 @@ void GrassBucketRenderer::ClearShaderCache()
 
 void GrassBucketRenderer::EndFrame()
 {
-	RootVisibleHook::UpdateRoot();
 	impl->deferredGeometry = {};
 	CaptureAttached();
 	std::vector<std::shared_ptr<const QueuedGroup>> retired;
@@ -3703,7 +3561,7 @@ void GrassBucketRenderer::Impl::CullSlices(Bucket& bucket, float radius, uint32_
 		GrassFrustum::Matrix matrix{};
 		std::copy_n(geometryCPU.begin() + eye * 16, 16, matrix.begin());
 		GrassFrustum::Matrix world{}, camera{}, unjittered{};
-		std::copy_n(geometryCPU.begin() + (eyes == 2 ? 64 : 32) + eye * 16, 16, world.begin());
+		std::copy_n(geometryCPU.begin() + kWorldOffset + eye * 16, 16, world.begin());
 		std::memcpy(camera.data(), &globals::game::frameBufferCached.GetCameraViewProj(eye), sizeof(camera));
 		std::memcpy(unjittered.data(), &globals::game::frameBufferCached.GetCameraViewProjUnjittered(eye), sizeof(unjittered));
 		matrix = GrassFrustum::SelectProjection(matrix, world, camera, unjittered);
@@ -3719,9 +3577,9 @@ void GrassBucketRenderer::Impl::CullSlices(Bucket& bucket, float radius, uint32_
 
 	cullingSlices.clear();
 	instances = 0;
-	const size_t windOffset = GrassPolicy::WindVectorOffset(eyes == 2), scaleOffset = eyes == 2 ? 148 : 84;
+	constexpr size_t windOffset = GrassPolicy::WindVectorOffset();
 	CacheCullBounds(bucket, radius, { currentOrigin.x, currentOrigin.y, currentOrigin.z },
-		{ geometryCPU[scaleOffset], geometryCPU[scaleOffset + 1], geometryCPU[scaleOffset + 2] }, spatialSortBudget);
+		{ geometryCPU[kScaleOffset], geometryCPU[kScaleOffset + 1], geometryCPU[kScaleOffset + 2] }, spatialSortBudget);
 	GrassCulling::Query query;
 	query.eyes = eyes;
 	query.planes = planeSets;
@@ -3736,7 +3594,7 @@ void GrassBucketRenderer::Impl::CullSlices(Bucket& bucket, float radius, uint32_
 	query.costMinimumPixels = limits.costMinimumPixels;
 	query.costRampEnd = limits.rampEnd;
 	for (uint32_t eye = 0; eye < eyes; ++eye) {
-		std::copy_n(geometryCPU.begin() + (eyes == 2 ? 64 : 32) + eye * 16, 16, query.world[eye].begin());
+		std::copy_n(geometryCPU.begin() + kWorldOffset + eye * 16, 16, query.world[eye].begin());
 		if (query.pixelSize && std::ranges::all_of(query.world[eye], [](float value) { return std::isfinite(value); })) {
 			GrassFrustum::Matrix projection;
 			std::copy_n(geometryCPU.begin() + eye * 16, 16, projection.begin());
@@ -3748,7 +3606,7 @@ void GrassBucketRenderer::Impl::CullSlices(Bucket& bucket, float radius, uint32_
 		try {
 			GrassCulling::Hierarchy::Key key{ std::bit_cast<uint32_t>(radius) };
 			const std::array<float, 3> origin{ currentOrigin.x, currentOrigin.y, currentOrigin.z };
-			const std::array<float, 3> scale{ geometryCPU[scaleOffset], geometryCPU[scaleOffset + 1], geometryCPU[scaleOffset + 2] };
+			const std::array<float, 3> scale{ geometryCPU[kScaleOffset], geometryCPU[kScaleOffset + 1], geometryCPU[kScaleOffset + 2] };
 			for (size_t axis = 0; axis < 3; ++axis) {
 				key[axis + 1] = std::bit_cast<uint32_t>(origin[axis]);
 				key[axis + 4] = std::bit_cast<uint32_t>(scale[axis]);
@@ -3833,7 +3691,7 @@ void GrassBucketRenderer::Impl::CopyGeometryConstants()
 	if (!globals::game::currentVertexShader)
 		return;
 	if (auto shader = *globals::game::currentVertexShader; shader && shader->constantBuffers[2].data) {
-		std::memcpy(geometryCPU.data(), shader->constantBuffers[2].data, globals::game::isVR ? 608 : 352);
+		std::memcpy(geometryCPU.data(), shader->constantBuffers[2].data, sizeof(geometryCPU));
 		geometryCPUValid = true;
 	}
 }
@@ -3853,7 +3711,7 @@ void GrassBucketRenderer::Impl::RestoreCurrentGeometry()
 	if (!currentSetupPass || !currentSetup || !currentNativeWindTimer)
 		return;
 	GrassRuntime::PrepareGeometryWithoutAdvancingWind(currentNativeShader, currentSetupPass,
-		currentSetupFlags, currentSetup, globals::game::isVR, currentNativeWindTimer);
+		currentSetupFlags, currentSetup, currentNativeWindTimer);
 	CopyGeometryConstants();
 }
 
@@ -3867,10 +3725,9 @@ void GrassBucketRenderer::Impl::PrepareCulling(RE::BSRenderPass* pass, RE::BSSha
 	if (count != 1 || !std::isfinite(viewport.Height) || viewport.Height <= 0)
 		return;
 	const auto* shadow = globals::game::shadowState;
-	const float nativeAlphaReference = !shadow ? 0.0f : globals::game::isVR ? (shadow->GetVRRuntimeData().alphaTestEnabled ? shadow->GetVRRuntimeData().alphaTestRef : 0.0f) :
-	                                                                          (shadow->GetRuntimeData().alphaTestEnabled ? shadow->GetRuntimeData().alphaTestRef : 0.0f);
+	const float nativeAlphaReference = shadow && shadow->GetVRRuntimeData().alphaTestEnabled ? shadow->GetVRRuntimeData().alphaTestRef : 0.0f;
 	frameHeight = viewport.Height;
-	if (globals::game::isVR) {
+	{
 		winrt::com_ptr<ID3D11Buffer> stereo;
 		UINT first = 0, constants = 0;
 		context->VSGetConstantBuffers1(13, 1, stereo.put(), &first, &constants);
@@ -3937,7 +3794,7 @@ void GrassBucketRenderer::Impl::PrepareCulling(RE::BSRenderPass* pass, RE::BSSha
 					geometryCPUValid = true;
 				} else {
 					nativeGeometryChanged = true;
-					GrassRuntime::PrepareGeometryWithoutAdvancingWind(shader, &prototype, flags, setup, globals::game::isVR);
+					GrassRuntime::PrepareGeometryWithoutAdvancingWind(shader, &prototype, flags, setup);
 					CopyGeometryConstants();
 				}
 				bucket.plan.params.alphaThreshold = AlphaCullThreshold(*member, nativeAlphaReference);
@@ -3986,7 +3843,7 @@ bool GrassBucketRenderer::Impl::DrawBucket(Bucket& bucket, Outcome& outcome)
 	bucket.outcomes.CommitMain(outcome);
 	if (!bucket.plan.empty) {
 		EmitDraws(bucket);
-		bucket.sources.front().queue->windHistory.Commit(frame, saved[GrassPolicy::WindVectorOffset(globals::game::isVR) + 3]);
+		bucket.sources.front().queue->windHistory.Commit(frame, saved[GrassPolicy::WindVectorOffset() + 3]);
 	}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	if (diagnostics.load(std::memory_order_relaxed)) {
@@ -4047,10 +3904,10 @@ bool GrassBucketRenderer::Impl::PrepareBucket(Bucket& bucket)
 			}
 		}
 	}
-	const uint32_t eyes = globals::game::isVR ? 2 : 1;
+	const uint32_t eyes = 2;
 	if (!geometryCPUValid)
 		return GRASS_DRAW_REJECT(GeometryConstants);
-	const size_t wind = GrassPolicy::WindVectorOffset(eyes == 2);
+	const size_t wind = GrassPolicy::WindVectorOffset();
 	if (!std::isfinite(geometryCPU[wind + 3]))
 		return GRASS_DRAW_REJECT(GeometryConstants);
 	// Every pass reuses the last rendered batch phase, never a representative's native history.
@@ -4191,7 +4048,7 @@ void GrassBucketRenderer::Impl::UploadCulling()
 			}
 			auto bytes = static_cast<uint8_t*>(mapped.pData) + (plan.slot % kSlotsPerPage) * kFrameSlotBytes;
 			std::memset(bytes, 0, kFrameSlotBytes);
-			std::memcpy(bytes, plan.geometry.data(), globals::game::isVR ? 608 : 352);
+			std::memcpy(bytes, plan.geometry.data(), sizeof(plan.geometry));
 			for (uint32_t tier = 0; tier < 3; ++tier)
 				for (uint32_t eye = 0; eye < params.eyes; ++eye) {
 					const auto index = tier * params.eyes + eye;
@@ -4218,10 +4075,10 @@ void GrassBucketRenderer::Impl::UploadCulling()
 			{}, plan.frustum };
 		const auto eyes = params.eyes;
 		std::copy_n(plan.geometry.begin(), eyes * 16, input.geometry.begin());
-		std::copy_n(plan.geometry.begin() + eyes * 32, eyes * 16, input.geometry.begin() + 32);
-		const auto wind = GrassPolicy::WindVectorOffset(eyes == 2);
+		std::copy_n(plan.geometry.begin() + kWorldOffset, eyes * 16, input.geometry.begin() + 32);
+		const auto wind = GrassPolicy::WindVectorOffset();
 		std::copy_n(plan.geometry.begin() + wind, 4, input.geometry.begin() + 64);
-		std::copy_n(plan.geometry.begin() + (eyes == 2 ? 148 : 84), 3, input.geometry.begin() + 68);
+		std::copy_n(plan.geometry.begin() + kScaleOffset, 3, input.geometry.begin() + 68);
 		input.geometry[71] = plan.geometry[wind + 7];
 		input.geometry[72] = plan.geometry[wind + 11];
 		input.geometry[73] = plan.geometry[wind + 15];
@@ -4295,11 +4152,9 @@ void GrassBucketRenderer::Impl::RunCulling(const Bucket* recovery)
 #endif
 	winrt::com_ptr<ID3D11Buffer> stereo;
 	UINT first = 0, count = 0;
-	if (globals::game::isVR) {
-		context->VSGetConstantBuffers1(13, 1, stereo.put(), &first, &count);
-		auto buffer = stereo.get();
-		context->CSSetConstantBuffers1(1, 1, &buffer, &first, &count);
-	}
+	context->VSGetConstantBuffers1(13, 1, stereo.put(), &first, &count);
+	auto buffer = stereo.get();
+	context->CSSetConstantBuffers1(1, 1, &buffer, &first, &count);
 	context->CSSetShader(shader, nullptr, 0);
 	auto frameParameters = cullFrameParameters->resource.get();
 	context->CSSetConstantBuffers(2, 1, &frameParameters);
@@ -4528,7 +4383,7 @@ void GrassBucketRenderer::Impl::ValidateAlphaCulling(Bucket& bucket)
 		return true;
 	};
 	const auto* shadow = globals::game::shadowState;
-	if (shadow && (globals::game::isVR ? validate(shadow->GetVRRuntimeData()) : validate(shadow->GetRuntimeData())))
+	if (shadow && validate(shadow->GetVRRuntimeData()))
 		return;
 	// A different pass or texture must recover rejected instances before using this bucket.
 	plan.params.alphaThreshold = 0;
@@ -4551,7 +4406,7 @@ void GrassBucketRenderer::Impl::EmitDraws(const Bucket& bucket)
 	context->VSSetShader(drawVertexShaders[depth].get(), nullptr, 0);
 	context->PSSetShader(drawPixelShaders[depth * 4 + alpha * 2 + category].get(), nullptr, 0);
 	auto geometry = frameConstants[bucket.plan.slot / kSlotsPerPage]->resource.get();
-	const UINT geometryFirst = (bucket.plan.slot % kSlotsPerPage) * (kFrameSlotBytes / 16), geometryCount = eyes == 2 ? 48u : 32u;
+	const UINT geometryFirst = (bucket.plan.slot % kSlotsPerPage) * (kFrameSlotBytes / 16), geometryCount = kDrawOffset / 16;
 	context->VSSetConstantBuffers1(2, 1, &geometry, &geometryFirst, &geometryCount);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	ID3D11ShaderResourceView* normalLength = nullptr;
@@ -4667,8 +4522,8 @@ void GrassBucketRenderer::DrawRenderPass(RE::BSRenderPass* pass, uint32_t techni
 			property = shape->GetGeometryRuntimeData().shaderProperty;
 			if (!property || property->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get())
 				continue;
-			const auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(property.get()), globals::game::isVR);
-			lights.assign(data.lightData.lights.begin(), data.lightData.lights.end());
+			const auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(property.get()));
+			lights.assign(data.grassLightData.lights.begin(), data.grassLightData.lights.end());
 			impl->MakeNativeVisibleLocked(shape);
 		}
 		auto nativePass = *pass;
@@ -4781,29 +4636,20 @@ void GrassBucketRenderer::InstallHooks()
 {
 	if (impl->installed)
 		return;
-	const auto function = REL::RelocationID(100847, 107637).address();
-	auto callsite = function + 0x75B;
-#if defined(ENABLE_SKYRIM_SE) || defined(ENABLE_SKYRIM_AE)
-	if (!REL::Module::IsVR()) {
-		callsite = FindFlatGrassDrawCall(function, REL::RelocationID(75479, 77265).address());
-		if (!callsite) {
-			logger::warn("Grass optimization hook unavailable: native SE/AE draw loop is unsupported or modified");
-			return;
-		}
-	}
-#endif
+	const auto function = REL::ID(100847).address();
+	const auto callsite = function + 0x75B;
 	if (*reinterpret_cast<const uint8_t*>(callsite) != 0xE8) {
 		logger::warn("Grass optimization hook unavailable: native draw instruction differs");
 		return;
 	}
 	int32_t displacement = 0;
 	std::memcpy(&displacement, reinterpret_cast<const void*>(callsite + 1), sizeof(displacement));
-	if (callsite + 5 + displacement != REL::RelocationID(75479, 77265).address()) {
+	if (callsite + 5 + displacement != REL::ID(75479).address()) {
 		logger::warn("Grass optimization hook unavailable: native draw target differs");
 		return;
 	}
 	originalDraw = SKSE::GetTrampoline().write_call<5>(callsite, DrawGroup);
-	const auto nativeBufferHook = Util::InstallDetour(REL::RelocationID(75479, 77265).address(),
+	const auto nativeBufferHook = Util::InstallDetour(REL::ID(75479).address(),
 		reinterpret_cast<void**>(&NativeBufferDrawHook::original), reinterpret_cast<void*>(NativeBufferDrawHook::thunk));
 	if (nativeBufferHook.error == NO_ERROR) {
 		REL::Relocation<uintptr_t> resources{ RE::VTABLE_BSShaderResourceManager[0] };
@@ -4812,21 +4658,16 @@ void GrassBucketRenderer::InstallHooks()
 	} else
 		logger::warn("Grass lazy native buffers unavailable (error {}); retaining eager allocation", nativeBufferHook.error);
 	REL::Relocation<uintptr_t> table{ RE::VTABLE_BSMultiStreamInstanceTriShape[0] };
-	if (RootVisibleHook::Supported()) {
-		REL::Relocation<uintptr_t> nodeTable{ RE::VTABLE_NiNode[0] };
-		RootVisibleHook::original = nodeTable.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), RootVisibleHook::thunk);
-		logger::info("Grass root admission installed; per-shape visibility remains the fallback");
-	} else
-		logger::info("Grass root admission skipped on VR; per-shape visibility runs through the native grass root");
-	VisibleHook::original = table.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), VisibleHook::thunk);
-	AddedGroupHook::original = table.write_vfunc(REL::Relocate(0x3C, 0x3C, 0x3D), AddedGroupHook::thunk);
-	RemovedGroupHook::original = table.write_vfunc(REL::Relocate(0x3D, 0x3D, 0x3E), RemovedGroupHook::thunk);
-	GeneratedHook::original = table.write_vfunc(REL::Relocate(0x3A, 0x3A, 0x3B), GeneratedHook::thunk);
+	// The native root holds the child lock before invoking the per-shape callback.
+	VisibleHook::original = table.write_vfunc(0x35, VisibleHook::thunk);
+	AddedGroupHook::original = table.write_vfunc(0x3D, AddedGroupHook::thunk);
+	RemovedGroupHook::original = table.write_vfunc(0x3E, RemovedGroupHook::thunk);
+	GeneratedHook::original = table.write_vfunc(0x3B, GeneratedHook::thunk);
 	DestroyHook::original = table.write_vfunc(0, DestroyHook::thunk);
-	PlacementBoundHook::original = table.write_vfunc(REL::Relocate(0x2F, 0x2F, 0x30), PlacementBoundHook::thunk);
+	PlacementBoundHook::original = table.write_vfunc(0x30, PlacementBoundHook::thunk);
 	impl->attachmentHookInstalled.store(InstallCaptureHooks(), std::memory_order_release);
 	// Direct plugin loads bypass the engine's grass task call sites.
-	const auto modelHookError = stl::detour_thunk<ModelHook>(REL::RelocationID(15214, 15383));
+	const auto modelHookError = stl::detour_thunk<ModelHook>(REL::ID(15214));
 	if (modelHookError != NO_ERROR)
 		logger::warn("Grass model tracking unavailable (error {}); retaining full meshes and disabling grass placement", modelHookError);
 	impl->installed = true;

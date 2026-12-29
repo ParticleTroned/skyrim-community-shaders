@@ -18,7 +18,7 @@ namespace CSX::Diagnostics::Stutters
 		{
 			// SKSE owns this DLL until exit; joining a watchdog under the loader lock is unsafe.
 			static auto* capture = new Capture({ SKSE::log::log_directory, BuildProvenance::GetProducer,
-				BuildProvenance::ValidateExpectedBuild, [] { return globals::game::quitGame.load(std::memory_order_relaxed); }, globals::game::isVR, AssetLoadHooks::Status });
+				BuildProvenance::ValidateExpectedBuild, [] { return globals::game::quitGame.load(std::memory_order_relaxed); }, AssetLoadHooks::Status });
 			current.store(capture, std::memory_order_release);
 			return *capture;
 		}

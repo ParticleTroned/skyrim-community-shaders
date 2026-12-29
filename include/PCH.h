@@ -66,7 +66,7 @@ namespace stl
 	}
 
 	template <std::size_t idx, class T>
-	void write_vfunc(REL::VariantOffset offset)
+	void write_vfunc(REL::Offset offset)
 	{
 		REL::Relocation<std::uintptr_t> vtbl{ offset };
 		T::func = vtbl.write_vfunc(idx, T::thunk);
@@ -95,13 +95,13 @@ namespace stl
 	}
 
 	template <class T>
-	long detour_thunk(REL::RelocationID a_relId)
+	long detour_thunk(REL::ID a_relId)
 	{
 		return detour_thunk<T>(a_relId.address());
 	}
 
 	template <class T>
-	void detour_thunk_ignore_func(REL::RelocationID a_relId)
+	void detour_thunk_ignore_func(REL::ID a_relId)
 	{
 		const auto address = a_relId.address();
 		const auto result = Util::InstallDetour(address, nullptr, reinterpret_cast<PVOID>(T::thunk));

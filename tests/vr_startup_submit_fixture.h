@@ -69,7 +69,6 @@ namespace globals
 	inline State* state = nullptr;
 	namespace game
 	{
-		inline bool isVR = true;
 		inline void* ui = nullptr;
 		inline FixtureRenderer* renderer = nullptr;
 	}

@@ -26,9 +26,7 @@
 #ifdef VC
 	input.Color = projected.Color;
 #endif
-#ifdef VR
 	input.InstanceID = patch[0].InstanceID;
-#endif
 	VS_OUTPUT result = TerrainNativeVertex(input);
 	result.TerrainDecalClip = weights;
 	return result;

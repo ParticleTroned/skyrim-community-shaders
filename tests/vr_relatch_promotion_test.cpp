@@ -32,7 +32,6 @@ namespace globals
 {
 	namespace game
 	{
-		bool isVR = true;
 	}
 	namespace d3d
 	{

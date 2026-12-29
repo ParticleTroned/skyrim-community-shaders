@@ -1,4 +1,3 @@
-#define VR
 #define COMPUTESHADER
 #include "/Shaders/LightLimitFix/ContactShadowRay.hlsli"
 #include "/Test/STF/ShaderTestFramework.hlsli"

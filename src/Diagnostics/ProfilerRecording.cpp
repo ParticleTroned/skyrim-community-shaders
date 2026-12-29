@@ -41,9 +41,6 @@ namespace CSX::ProfilerRecording
 			FrameContext context;
 			Json cpu = Json::object(), gpu = Json::object();
 			bool cpuReceived = false, resolved = false, cpuComplete = false, gpuComplete = false;
-			Util::FlatFrameTiming::Sample flat;
-			uint64_t flatEpoch = 0;
-			bool flatReceived = false, flatAccepted = false;
 		};
 		Json Deltas(const Frame& frame, const std::deque<Json>& baseline)
 		{
@@ -118,7 +115,7 @@ namespace CSX::ProfilerRecording
 		try {
 			reportWriter = std::move(writeReport);
 			journalFinalized = false;
-			incompleteCpu = incompleteGpu = incompleteFlatCpu = incompleteFlatGpu = 0;
+			incompleteCpu = incompleteGpu = 0;
 			nativeIndexGaps = nativeUnavailableFrames = engineEligibilityUnknown = 0;
 			dropped = unmatchedTimings = frames = incidents = 0;
 			externalGpuObserved = externalGpuDropped = 0;
@@ -298,18 +295,6 @@ namespace CSX::ProfilerRecording
 		SubmitTimers(Kind::Resolved, frame, timers, cpu, gpu);
 	}
 
-	void Recorder::FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool update) noexcept
-	{
-		Packet packet;
-		packet.kind = Kind::Flat;
-		packet.frame = sample.frame;
-		packet.flat = sample;
-		packet.flatEpoch = epoch;
-		packet.flatAccepted = accepted;
-		packet.flatUpdate = update;
-		Submit(std::move(packet));
-	}
-
 	void Recorder::Write(const Json& record)
 	{
 		if (!journal.Append(record, [this](const char* reason) { return Footer(reason); }) && !storageStopped) {
@@ -345,7 +330,7 @@ namespace CSX::ProfilerRecording
 				{ "passDeltaBaseline", "Mean of available values in up to 60 preceding eligible frames, including detected frames. CPU and GPU validity are independent; at least 10 valid values per pass are required. Pass deltas describe the recorded engine frame and are correlations, not proof of cause; VR sources are not exactly frame-matched." },
 				{ "mispresentationPolicy", "After 10 eligible observations, trigger when mispresentations increase by more than 0.5 above the median of up to 60 preceding observations; dropped frames trigger independently. Baseline adapts and resets on eligibility, timing gaps or unavailable history." },
 				{ "skylightingDetail", { { "version", 2 }, { "maximumCapturesPerFrame", SkylightingDetail::kMaximumCaptures }, { "coverage", SkylightingDetail::kCoverage }, { "setupCpu", { { "maximumScopes", SkylightingSetupDetail::kMaximumScopes }, { "coverage", SkylightingSetupDetail::kCoverage } } } } },
-				{ "engineCpuAccounting", { { "version", 1 }, { "enabled", settings.worldDetail && header.value("vr", false) }, { "coverage", kEngineCpuAccountingCoverage } } },
+				{ "engineCpuAccounting", { { "version", 1 }, { "enabled", settings.worldDetail }, { "coverage", kEngineCpuAccountingCoverage } } },
 				{ "worldDetailPolicy", "Optional GPU-backed engine scopes only on the profiler frame-boundary thread, limited to 16 per engine frame. Scopes before the first boundary, on other threads or over budget are skipped; the count is cumulative. Scope names describe hook boundaries, not exclusive feature costs; other world work remains in SharedScene::World." },
 				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
 				{ "worldDetailScopes", { { "WorldDetail::InitialBatches", "Initial BSShaderAccumulator::RenderBatches call after StartDeferred; CPU batch breakdown in initialBatchesDetail" },
@@ -353,12 +338,11 @@ namespace CSX::ProfilerRecording
 										   { "WorldDetail::CubemapCapture", "Engine cubemap camera render call, including captures outside the world scope" },
 										   { "WorldDetail::ShadowMasks", "Engine shadow-mask render call" },
 										   { "SharedScene::World", "World render self time not covered by an instrumented nested scope" } } },
-				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. Flat Present CPU excludes the Present call; flat GPU covers the D3D11 timestamp interval. external_gpu records retain every observed completed queue contribution independently of incident selection. Sum gpuMs by pass, captureEpoch and source frame across all parts; completion IDs distinguish contributions, not frames. Queue/storage losses are explicit. Unresolved queries and completions after capture revocation are not retained; no GPU wait is added at stop. Contributions overlap D3D11 work and are excluded from totals and pass deltas. The legacy frame externalGpu array is empty. Pass deltas are correlations, not proof of root cause." } });
+				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. external_gpu records retain every observed completed queue contribution independently of incident selection. Sum gpuMs by pass, captureEpoch and source frame across all parts; completion IDs distinguish contributions, not frames. Queue/storage losses are explicit. Unresolved queries and completions after capture revocation are not retained; no GPU wait is added at stop. Contributions overlap D3D11 work and are excluded from totals and pass deltas. The legacy frame externalGpu array is empty. Pass deltas are correlations, not proof of root cause." } });
 			journal.Begin(header);
 			std::deque<Frame> pending;
 			std::deque<Json> history, baseline;
-			FrameTimeJump cpuJump, gpuJump, flatCpuJump, flatGpuJump;
-			uint64_t lastFlatEpoch = 0;
+			FrameTimeJump cpuJump, gpuJump;
 			uint64_t ordinal = 0, lastWritten = 0;
 			size_t tail = 0;
 			auto finish = std::chrono::steady_clock::time_point::max();
@@ -379,24 +363,9 @@ namespace CSX::ProfilerRecording
 						gpu += value.get<double>();
 				const auto cpuObservation = cpuJump.Observe(cpu, frame.cpuReceived && frame.cpuComplete, eligible, settings.CsxCpuJump(), settings.enableCaps, settings.cpuCapMs);
 				const auto gpuObservation = gpuJump.Observe(gpu, frame.resolved && frame.gpuComplete, eligible, settings.CsxGpuJump(), settings.enableCaps, settings.gpuCapMs);
-				if (frame.context.flatExpected && (!frame.flatReceived || !frame.flatAccepted || (lastFlatEpoch && lastFlatEpoch != frame.flatEpoch))) {
-					flatCpuJump.Reset();
-					flatGpuJump.Reset();
-				}
-				if (frame.flatReceived)
-					lastFlatEpoch = frame.flatEpoch;
-				const bool flatCpuValid = frame.context.flatExpected && frame.flatReceived && frame.flatAccepted && frame.flat.hasCpu;
-				const bool flatGpuValid = frame.context.flatExpected && frame.flatReceived && frame.flatAccepted && frame.flat.resolved && frame.flat.hasGpu;
-				if (frame.context.flatExpected && !flatCpuValid)
-					++incompleteFlatCpu;
-				if (frame.context.flatExpected && !flatGpuValid)
-					++incompleteFlatGpu;
-				const auto flatCpu = flatCpuJump.Observe(frame.flat.cpuMs, flatCpuValid, eligible, settings.FrameCpuJump(), settings.enableCaps, settings.cpuCapMs);
-				const auto flatGpu = flatGpuJump.Observe(frame.flat.gpuMs, flatGpuValid, eligible, settings.FrameGpuJump(), settings.enableCaps, settings.gpuCapMs);
 				const bool engineOverrun = cpuObservation.jump.value_or(false) || gpuObservation.jump.value_or(false) ||
 				                           cpuObservation.capExceeded.value_or(false) || gpuObservation.capExceeded.value_or(false);
-				const bool flatOverrun = flatCpu.jump.value_or(false) || flatGpu.jump.value_or(false) || flatCpu.capExceeded.value_or(false) || flatGpu.capExceeded.value_or(false);
-				const bool overrun = engineOverrun || flatOverrun || (eligible && frame.context.nativeOverrun) || frame.context.engineOverrun;
+				const bool overrun = engineOverrun || (eligible && frame.context.nativeOverrun) || frame.context.engineOverrun;
 				const bool detected = overrun;
 				Json record{ { "kind", "frame" }, { "ordinal", frame.ordinal }, { "engineFrame", frame.context.frame }, { "qpc", frame.context.qpc },
 					{ "intervalMs", Value(frame.context.intervalMs, intervalValid) }, { "eligible", eligible }, { "overrun", overrun },
@@ -423,12 +392,6 @@ namespace CSX::ProfilerRecording
 					record["initialBatchesDetail"] = InitialBatchesDetail::ToJson(frame.context.initialBatches, frame.context.frame);
 					record["cubemapDetail"] = CubemapDetail::ToJson(frame.context.cubemap, frame.context.frame);
 					record["skylightingDetail"] = SkylightingDetail::ToJson(frame.context.skylighting, frame.context.frame);
-				}
-				if (frame.context.flatExpected) {
-					record["flat"] = { { "source", "accepted D3D11 Present interval" }, { "received", frame.flatReceived }, { "accepted", frame.flatAccepted },
-						{ "epoch", frame.flatReceived ? Json(frame.flatEpoch) : Json(nullptr) }, { "presentId", frame.flatAccepted ? Json(frame.flat.presentId) : Json(nullptr) },
-						{ "cpuMs", Value(frame.flat.cpuMs, flatCpuValid) }, { "gpuMs", Value(frame.flat.gpuMs, flatGpuValid) },
-						{ "cpuDetection", DetectionJson(flatCpu) }, { "gpuDetection", DetectionJson(flatGpu) }, { "overrun", flatOverrun } };
 				}
 				const bool shaderPreparation = frame.context.runtimeDetail && frame.context.runtimeDetail->shaderPreparationCount > 0;
 				if (detected) {
@@ -502,21 +465,13 @@ namespace CSX::ProfilerRecording
 							found->cpuReceived = true;
 							found->cpuComplete = packet.cpuComplete;
 							for (const auto& pass : packet.passes) found->cpu[pass.name] = Value(pass.cpu, pass.hasCpu);
-						} else if (packet.kind == Kind::Flat) {
-							if ((!packet.flatUpdate && !found->flatReceived) || (packet.flatUpdate && found->flatReceived && found->flatAccepted && packet.flatAccepted &&
-																					found->flatEpoch == packet.flatEpoch && found->flat.presentId == packet.flat.presentId)) {
-								found->flat = packet.flat;
-								found->flatEpoch = packet.flatEpoch;
-								found->flatAccepted = packet.flatAccepted;
-								found->flatReceived = true;
-							}
 						} else {
 							found->resolved = true;
 							found->gpuComplete = packet.gpuComplete;
 							for (const auto& pass : packet.passes) found->gpu[pass.name] = Value(pass.gpu, pass.hasGpu);
 						}
 					}
-					while (!pending.empty() && ((pending.front().resolved && pending.front().cpuReceived && (!pending.front().context.flatExpected || (pending.front().flatReceived && (!pending.front().flatAccepted || pending.front().flat.resolved)))) || pending.size() > kPendingFrames)) {
+					while (!pending.empty() && ((pending.front().resolved && pending.front().cpuReceived) || pending.size() > kPendingFrames)) {
 						emit(std::move(pending.front()));
 						pending.pop_front();
 					}
@@ -563,7 +518,6 @@ namespace CSX::ProfilerRecording
 		return { { "asyncShaderDetail", AsyncShaderDetail::ToJson(session->Counters()) }, { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
 			{ "externalGpuObserved", externalGpuObserved.load() }, { "externalGpuDropped", externalGpuDropped.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
-			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
 			{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
 			{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
 			{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
@@ -637,7 +591,6 @@ namespace CSX::ProfilerRecording
 			{ "maximumPartBytes", limits.partBytes }, { "maximumParts", limits.parts }, { "maximumSessionBytes", limits.partBytes * limits.parts },
 			{ "minimumFreeBytes", limits.minimumFreeBytes }, { "storageRejectedRecords", storage.rejectedRecords }, { "reportsCompleted", reportsCompleted.load() }, { "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
-			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
 			{ "engineUpdateLost", GetEngineUpdateSampler().Lost() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
 			{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
 			{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },

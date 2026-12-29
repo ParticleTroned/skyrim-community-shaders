@@ -64,10 +64,10 @@ void Fixture::NativeSetup(RE::BSShader*, RE::BSRenderPass* pass, uint32_t flags)
         pass->shaderProperty = f.replacementProperty.get();
         f.shape.geometry.shaderProperty = f.replacementProperty;
     }
-    auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty), globals::game::isVR);
+    auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty));
     const float previous = flags & 0x10 ? 10.f : std::bit_cast<float>(data.windTimer);
     if (!(flags & 0x10)) data.windTimer = std::bit_cast<uint32_t>(10.f);
-    const auto wind = GrassPolicy::WindVectorOffset(globals::game::isVR);
+    const auto wind = GrassPolicy::WindVectorOffset();
     f.constants[wind + 3] = 10.f;
     f.constants[wind + 7] = previous;
     ++f.nativeSetupCalls;
@@ -699,8 +699,7 @@ void CheckPreparedStateFlush() {
 int main() {
     try {
         CheckConstantBufferBindings();
-        for (bool vr : {false, true}) {
-            globals::game::isVR = vr;
+        {
             CheckParameterPassthrough();
             CheckGrassParameterRestoration();
             CheckNestedParameterRestoration();
@@ -817,7 +816,7 @@ int main() {
                 Require(!source.lifetime->alive && !state.DrawBucket(state.buckets.front(), outcome),
                     "Removal before first submission must retain native fallback");
                 Require(f.property->windTimer == std::bit_cast<uint32_t>(10.f) &&
-                        f.constants[GrassPolicy::WindVectorOffset(vr) + 7] == 9.f,
+                        f.constants[GrassPolicy::WindVectorOffset() + 7] == 9.f,
                     "Concurrent removal must not disturb restoration of the real draw's wind");
             }
             for (bool sameLights : {false, true}) {
@@ -929,7 +928,7 @@ int main() {
                 Require(f.renderer.impl->submissions == 2 && GrassBucketRenderer::nativeCalls == 0 &&
                     f.renderer.impl->cullingAttempts == culls && f.nativeSetupCalls == calls,
                     "A later pass must reuse owned constants without native recovery or repeated culling");
-                const auto wind = GrassPolicy::WindVectorOffset(vr);
+                const auto wind = GrassPolicy::WindVectorOffset();
                 Require(f.property->windTimer == std::bit_cast<uint32_t>(10.f) && f.constants[wind + 7] == 10.f,
                     "Later-pass recovery must restore that pass's original native wind");
             }
@@ -985,7 +984,7 @@ int main() {
                             "The recovery case must begin without a CPU snapshot");
                         f.Draw();
                         const auto expectedHistory = std::bit_cast<uint32_t>(flags & 0x10 ? previous : 10.f);
-                        const auto wind = GrassPolicy::WindVectorOffset(vr);
+                        const auto wind = GrassPolicy::WindVectorOffset();
                         Require(f.property->windTimer == expectedHistory,
                             "Preparation must preserve the real native property's wind history");
                         Require(f.constants[wind + 7] == (flags & 0x10 ? 10.f : previous),
@@ -1017,7 +1016,7 @@ int main() {
                 f.renderer.impl->throwOnUpload = true;
                 f.Setup();
                 f.Draw();
-                const auto wind = GrassPolicy::WindVectorOffset(vr);
+                const auto wind = GrassPolicy::WindVectorOffset();
                 Require(f.renderer.impl->failed && GrassBucketRenderer::nativeCalls == 1 &&
                     f.property->windTimer == std::bit_cast<uint32_t>(10.f) && f.constants[wind + 7] == 9.f,
                     "An upload failure must preserve native wind and original constants before fallback");
@@ -1154,7 +1153,7 @@ int main() {
                 f.Setup();
                 const auto calls = f.nativeSetupCalls;
                 f.Draw();
-                const auto wind = GrassPolicy::WindVectorOffset(vr);
+                const auto wind = GrassPolicy::WindVectorOffset();
                 Require(!f.renderer.impl->currentNativeWindTimer && f.nativeSetupCalls == calls &&
                     f.renderer.impl->submissions == 0 && GrassBucketRenderer::nativeCalls == 1 &&
                     f.replacementProperty->windTimer == std::bit_cast<uint32_t>(10.f) && f.constants[wind + 7] == 3.f,
@@ -1238,9 +1237,7 @@ struct Runtime {
 };
 struct VRRuntime : Runtime { uint32_t OMUAVModifiedBits = 0, SRVModifiedBits = 0; };
 struct Shadow {
-    Runtime flat;
     VRRuntime vr;
-    auto& GetRuntimeData() { return flat; }
     auto& GetVRRuntimeData() { return vr; }
 };
 struct ID3D11ShaderResourceView {};
@@ -1250,7 +1247,7 @@ struct Context {
 };
 struct State { RE::BSShader* currentShader = nullptr; uint32_t frameCount = 1; };
 namespace globals {
-namespace game { Shadow* shadowState = nullptr; Flags* stateUpdateFlags = nullptr; bool isVR = false; }
+namespace game { Shadow* shadowState = nullptr; Flags* stateUpdateFlags = nullptr; }
 namespace d3d { Context* context = nullptr; }
 State* state = nullptr;
 }
@@ -1270,7 +1267,7 @@ bool grassCommitRequested = false;
 GrassDrawState::Cache grassCommitCache;
 PRODUCTION_METHOD
 int main() {
-    for (bool vr : {false, true}) {
+    {
         for (unsigned route = 0; route < 5; ++route) {
             for (bool failure : {false, true}) {
                 Shadow shadow;
@@ -1278,12 +1275,11 @@ int main() {
                 RE::BSShader shader;
                 State state{ &shader, 1 };
                 globals::state = &state;
-                globals::game::isVR = vr;
                 globals::game::shadowState = route == 1 ? nullptr : &shadow;
                 globals::d3d::context = route == 2 ? nullptr : &context;
                 if (route == 3) state.currentShader = nullptr;
                 if (route == 4) shader.shaderType = RE::BSShader::Type::Effect;
-                auto& runtime = vr ? static_cast<Runtime&>(shadow.vr) : shadow.flat;
+                auto& runtime = shadow.vr;
                 globals::game::stateUpdateFlags = &runtime.stateUpdateFlags;
                 runtime.stateUpdateFlags.bits = 0x400 | 1;
                 grassCommitCache = {};
@@ -1580,12 +1576,12 @@ int main() {
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <limits>
 #include <stdexcept>
 using UINT = uint32_t;
 constexpr UINT D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION = 16384;
 namespace GrassPolicy { constexpr UINT kCullResultTrimFrames = 3; }
 namespace globals {
-namespace game { constexpr bool isVR = true; }
 namespace features { struct { bool IsActive() const { return true; } } reverseZ; }
 }
 namespace logger { void warn(const char*, const char*) {} }
@@ -1885,13 +1881,16 @@ int main() {
 
     def test_graphics_revision_invalidation_coverage(self):
         source = (ROOT / "src/ShaderCache.cpp").read_text(encoding="utf-8")
-        for signature in ("void ShaderCache::Clear()", "void ShaderCache::Clear(RE::BSShader::Type"):
+        for signature in ("void ShaderCache::Clear(ClearReason", "void ShaderCache::Clear(RE::BSShader::Type"):
             with self.subTest(signature=signature):
                 self.assertIn("graphicsShaderRevision.fetch_add(1, std::memory_order_release)", block(source, signature))
 
     def test_paired_shader_readiness(self):
         source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
         method = block(source, "bool GrassBucketRenderer::Impl::PrepareDrawShaders(")
+        header = (ROOT / "src/ShaderCache.h").read_text(encoding="utf-8")
+        descriptors = block(header, "static constexpr std::array<uint32_t, 2> GrassDrawVertexDescriptors") + ";\n"
+        descriptors += block(header, "static constexpr std::array<uint32_t, 8> GetGrassDrawPixelDescriptors()")
         driver = r'''
 #include <array>
 #include <cassert>
@@ -1906,6 +1905,7 @@ struct ShaderCache {
     enum class GrassShaderTechniques { RenderDepth = 8 };
     enum class GrassShaderFlags { NoCollision = 0x400, BasicCollision = 0x800, AlphaTest = 0x10000 };
     static constexpr uint32_t GetCharacterCategoryFlag(RE::BSShader::Type) { return 0x200; }
+    DRAW_DESCRIPTORS
     struct Vertex { ID3D11VertexShader* shader; };
     struct Pixel { ID3D11PixelShader* shader; };
     std::array<ID3D11VertexShader, 2> vertexObjects;
@@ -2036,7 +2036,7 @@ int main() {
         assert(renderer.PrepareDrawShaders());
     }
 }
-'''.replace("METHOD", method)
+'''.replace("DRAW_DESCRIPTORS", descriptors).replace("METHOD", method)
         result = compile_fixture(driver)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

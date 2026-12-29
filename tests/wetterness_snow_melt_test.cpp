@@ -23,14 +23,13 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	void CheckGrass(bool vr, bool pbr, bool alpha, bool grassLighting)
+	void CheckGrass(bool pbr, bool alpha, bool grassLighting)
 	{
 		PackageIncludes includes("package/Shaders", "features/Wetterness/Shaders", "features/Snow Cover/Shaders", "features/Grass Lighting/Shaders");
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
 		if (grassLighting)
 			defines.push_back({ "GRASS_LIGHTING", "1" });
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "PBR_GRASS", "1" });
 		if (alpha)
@@ -53,7 +52,7 @@ namespace
 			Check(reflection->GetDesc(&descriptor));
 			if (melt) {
 				Require(descriptor.TempArrayCount <= baseline.TempArrayCount, "Snowmelt introduced a grass temporary array");
-				std::cout << "Grass VR=" << vr << " PBR=" << pbr << " alpha=" << alpha << " GrassLighting=" << grassLighting
+				std::cout << "Grass PBR=" << pbr << " alpha=" << alpha << " GrassLighting=" << grassLighting
 						  << ": arrays " << descriptor.TempArrayCount << "/" << baseline.TempArrayCount << std::endl;
 			} else
 				baseline = descriptor;
@@ -61,12 +60,11 @@ namespace
 		}
 	}
 
-	void CheckMelt(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr, uint32_t referenceFlags, bool sharedFire, UINT compilerFlags = 0)
+	void CheckMelt(ID3D11Device* device, ID3D11DeviceContext* context, bool pbr, uint32_t referenceFlags, bool sharedFire, UINT compilerFlags = 0)
 	{
 		PackageIncludes includes("package/Shaders", "features/Wetterness/Shaders", "features/Snow Cover/Shaders", "tests");
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "WETTERNESS", "1" }, { "SNOW_COVER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "TRUE_PBR", "1" });
 		const auto referenceFlagsText = std::to_string(referenceFlags);
@@ -107,7 +105,7 @@ namespace
 		D3D11_SHADER_DESC candidateDesc{}, referenceDesc{};
 		Check(reflection->GetDesc(&candidateDesc));
 		Check(referenceReflection->GetDesc(&referenceDesc));
-		std::cout << "Snowmelt VR=" << vr << " PBR=" << pbr << " flags=" << referenceFlags
+		std::cout << "Snowmelt PBR=" << pbr << " flags=" << referenceFlags
 				  << " sharedFire=" << sharedFire
 				  << " compilerFlags=" << compilerFlags
 				  << ": instructions " << candidateDesc.InstructionCount << "/" << referenceDesc.InstructionCount
@@ -394,21 +392,19 @@ int main()
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (bool alpha : { false, true })
-					for (bool grassLighting : { false, true })
-						if (grassLighting || !pbr)
-							CheckGrass(vr, pbr, alpha, grassLighting);
+		for (bool pbr : { false, true })
+			for (bool alpha : { false, true })
+				for (bool grassLighting : { false, true })
+					if (grassLighting || !pbr)
+						CheckGrass(pbr, alpha, grassLighting);
 		using CSX::Diagnostics::PerformanceCosts::Point;
 		const auto weatherReference = static_cast<uint32_t>(Point::SnowWeatherRange);
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (uint32_t referenceFlags : { 0u, weatherReference })
-					for (bool sharedFire : { false, true })
-						CheckMelt(device.Get(), context.Get(), vr, pbr, referenceFlags, sharedFire);
+		for (bool pbr : { false, true })
+			for (uint32_t referenceFlags : { 0u, weatherReference })
+				for (bool sharedFire : { false, true })
+					CheckMelt(device.Get(), context.Get(), pbr, referenceFlags, sharedFire);
 		for (UINT flags : { UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
-			CheckMelt(device.Get(), context.Get(), true, true, 0, true, flags);
+			CheckMelt(device.Get(), context.Get(), true, 0, true, flags);
 		std::cout << "PASS: local snowmelt, material drying, fire footprints and finite retirement\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

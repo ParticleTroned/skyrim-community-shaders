@@ -28,15 +28,6 @@ target_include_directories(
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiler_stubs"
 )
 
-add_controller_test(flat_frame_timing_test FlatFrameTiming tests/flat_frame_timing_test.cpp)
-target_sources(flat_frame_timing_test PRIVATE src/Profiler.cpp src/RenderTargetStats.cpp)
-target_link_libraries(flat_frame_timing_test PRIVATE spdlog::spdlog)
-target_include_directories(
-    flat_frame_timing_test
-    BEFORE
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiler_stubs"
-)
-
 add_controller_test(profiler_recording_test ProfilerRecording tests/profiler_recording_test.cpp)
 add_controller_test(grass_upload_detail_test GrassUploadDetail tests/grass_upload_detail_test.cpp)
 target_link_libraries(grass_upload_detail_test PRIVATE nlohmann_json::nlohmann_json)

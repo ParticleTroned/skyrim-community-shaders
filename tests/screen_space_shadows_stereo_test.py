@@ -260,7 +260,6 @@ namespace globals {
     State* state = &stateStorage;
     namespace d3d { auto* context = &contextStorage; auto* device = &deviceStorage; }
     namespace game {
-        bool isVR = true;
         auto* sky = &skyStorage;
         auto* renderer = &rendererStorage;
         auto* graphicsState = &graphicsStateStorage;
@@ -273,7 +272,6 @@ namespace globals {
         struct { float GetFarDepth() const { return 1.0f; } float GetNearDepth() const { return 0.0f; } } reverseZ;
     }
 }
-namespace REL { struct Module { static bool IsVR() { return globals::game::isVR; } }; }
 bool syncAvailable = true, reprojectAvailable = true, raymarchLeftAvailable = true, raymarchRightAvailable = true;
 bool UseTerrainBlendingDepth() { return false; }
 namespace Util {
@@ -483,10 +481,6 @@ int main() {
         Require(!feature.screenSpaceShadowsTexture && !feature.stereoSyncScratchTexture && !contextStorage.published, "Partial creation published stale output");
         Texture2D::allocationsBeforeFailure = -1;
         feature.SetupResources(); RunFrame(feature); CheckOutput(feature, true);
-        globals::game::isVR = false;
-        contextStorage.published = nullptr;
-        feature.SetupResources(); RunFrame(feature); CheckOutput(feature, false);
-        Require(!feature.stereoSyncScratchTexture, "Flat path allocated stereo scratch");
         std::cout << "PASS: production SSS stereo publication, donor coverage, padding, failures and recreation\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

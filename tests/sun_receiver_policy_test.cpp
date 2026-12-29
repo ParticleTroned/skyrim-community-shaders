@@ -190,11 +190,10 @@ namespace
 		std::array<std::uintptr_t, 40> lights{};
 		const std::uintptr_t sun = 99;
 		lights[3] = lights[31] = lights[32] = sun;
-		Require(SunMask(lights.data(), 40, sun, true) == 8, "VR uses first matching sun entry");
-		Require(SunMask(lights.data(), 40, sun, false) == 0x80000008, "flat collects duplicate representable entries");
-		Require(SunMask(lights.data(), 3, sun, false) == 0, "respect array length");
-		Require(SunMask(lights.data(), 40, std::uintptr_t{}, false) == 0, "null sun cannot match null entries");
-		Require(SunMask(static_cast<const std::uintptr_t*>(nullptr), 40, sun, false) == 0, "missing array fails closed");
+		Require(SunMask(lights.data(), 40, sun) == 8, "VR uses first matching sun entry");
+		Require(SunMask(lights.data(), 3, sun) == 0, "respect array length");
+		Require(SunMask(lights.data(), 40, std::uintptr_t{}) == 0, "null sun cannot match null entries");
+		Require(SunMask(static_cast<const std::uintptr_t*>(nullptr), 40, sun) == 0, "missing array fails closed");
 	}
 }
 int main()
@@ -204,7 +203,7 @@ int main()
 		Bounds();
 		Mapping();
 		Requests();
-		std::cout << "PASS: observe/repair, eligibility, finite bounds and VR/flat sun mapping\n";
+		std::cout << "PASS: observe/repair, eligibility, finite bounds and VR sun mapping\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

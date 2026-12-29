@@ -21,8 +21,8 @@ namespace
 			return false;
 		const auto type = pass.shader->shaderType.get();
 		if (type == RE::BSShader::Type::Lighting && pass.passEnum >= SIE::ShaderCache::LightingTechniqueStart) {
-			static REL::Relocation<uint32_t(uint32_t)> vertexTechnique{ REL::VariantID(101632, 108699, 0x1371E60) };
-			static REL::Relocation<uint32_t(uint32_t)> pixelTechnique{ REL::VariantID(101633, 108700, 0x1371E90) };
+			static REL::Relocation<uint32_t(uint32_t)> vertexTechnique{ REL::Offset(0x1371E60) };
+			static REL::Relocation<uint32_t(uint32_t)> pixelTechnique{ REL::Offset(0x1371E90) };
 			const auto raw = pass.passEnum - SIE::ShaderCache::LightingTechniqueStart;
 			vertex = vertexTechnique(raw);
 			pixel = pixelTechnique(raw);
@@ -30,8 +30,8 @@ namespace
 		}
 		if (type == RE::BSShader::Type::Utility && pass.passEnum >= UtilityTechniqueStart) {
 			// SetupTechnique filters geometry flags differently for each native stage.
-			static REL::Relocation<uint32_t(uint32_t)> vertexTechnique{ REL::VariantID(101730, 109050, 0x1372A90) };
-			static REL::Relocation<uint32_t(uint32_t)> pixelTechnique{ REL::VariantID(101731, 109051, 0x1372B00) };
+			static REL::Relocation<uint32_t(uint32_t)> vertexTechnique{ REL::Offset(0x1372A90) };
+			static REL::Relocation<uint32_t(uint32_t)> pixelTechnique{ REL::Offset(0x1372B00) };
 			const auto raw = pass.passEnum - UtilityTechniqueStart;
 			vertex = vertexTechnique(raw);
 			pixel = pixelTechnique(raw);

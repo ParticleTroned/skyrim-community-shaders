@@ -42,7 +42,7 @@ namespace UpscalingDetail
 			a_settings.foveatedVendorDispatch,
 			a_settings.foveatedCenterArea
 		};
-		NeuralRendering::NormalizeRenderingCoverage(coverage, globals::game::isVR);
+		NeuralRendering::NormalizeRenderingCoverage(coverage);
 		uint64_t hash = 0xCBF29CE484222325ull;
 		auto add = [&](uint64_t a_value) {
 			hash = HashResourceCheckValue(hash, a_value);
@@ -145,16 +145,15 @@ namespace UpscalingDetail
 			addFloat(ClampFoveatedMaskOffsetAdjustment(
 				a_settings.foveatedRightEyeMaskOffsetY));
 		};
-		const bool centralUsesMaskGeometry = globals::game::isVR &&
-		                                     a_settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent;
+		const bool centralUsesMaskGeometry = a_settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent;
 		if (centralUsesMaskGeometry) {
 			addMaskGeometry();
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
 		}
-		const bool foveatedRequested = globals::game::isVR && a_settings.foveatedVendorDispatch &&
+		const bool foveatedRequested = a_settings.foveatedVendorDispatch &&
 		                               FoveatedCommon::IsActiveCoverage(a_settings.foveatedCenterArea);
 		add(foveatedRequested);
-		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, coverage.neuralRenderingFovOnly, globals::game::isVR, coverage.neuralRenderingRenderscaleFov))
+		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, coverage.neuralRenderingFovOnly, coverage.neuralRenderingRenderscaleFov))
 			return hash;
 
 		const bool visualizeMask =
@@ -274,9 +273,6 @@ bool Upscaling::ApplyNeuralRenderingConfiguration(const json& a_configuration, s
 #endif
 		if (candidate.neuralRenderingMode > 2u || !candidate.neuralRenderingAutoMask || candidate.neuralRenderingUICorrection)
 			throw std::invalid_argument("Unsupported Neural Rendering mode or provider mask contract");
-		if (candidate.neuralRenderingEnabled && !NeuralRendering::IsRenderingConfigurationSupported(
-													IsVRRuntimeActive(), NeuralRendering::ConfiguredRenderingMode(candidate.neuralRenderingMode)))
-			throw std::invalid_argument("Neural Rendering mode is unsupported for this runtime");
 		SanitizeUpscalingSettings(candidate);
 		const json sanitized = candidate;
 		NeuralRendering::ValidateRenderingSettingsNormalization(a_configuration, sanitized, NeuralRendering::Runtime::Instance().GetTuningLimits(candidate.neuralRenderingNetwork));
@@ -330,12 +326,6 @@ void Upscaling::SetNeuralRenderingFeatureAvailable(bool a_available)
 	}
 }
 
-bool Upscaling::IsNeuralRenderingFrameGenerationBlocked() const noexcept
-{
-	return (!globals::game::isVR && settings.frameGenerationMode != 0) ||
-	       IsFrameGenerationDx12PathActive();
-}
-
 bool Upscaling::IsNeuralRenderingHardwareSupported() const noexcept
 {
 	return fidelityFX.IsNvidiaAdapterDetected();
@@ -379,7 +369,7 @@ const char* Upscaling::GetNeuralRenderingUpscalingProfileBlocker(NeuralRendering
 			return "unsupported NR mode";
 		if (!IsRenderScaleQualityMode(a_qualityMode))
 			return "DLAA";
-		return globals::game::isVR && !a_renderScaleMode ? "Render Scale off" : nullptr;
+		return !a_renderScaleMode ? "Render Scale off" : nullptr;
 	default:
 		return "unsupported upscaling";
 	}
@@ -400,17 +390,16 @@ bool Upscaling::IsNeuralRenderingUpscalingAvailable(NeuralRendering::RenderingMo
 		return false;
 	return !GetNeuralRenderingUpscalingProfileBlocker(a_mode, reduced ? GetRuntimeUpscaleMethod() : GetUpscaleMethod(),
 			   reduced ? GetRuntimeQualityMode() : GetEffectiveUpscalingQualityMode(), GetVRRenderScaleModeRequested()) &&
-	       (a_mode != NeuralRendering::RenderingMode::ReducedResolution || !globals::game::isVR ||
+	       (a_mode != NeuralRendering::RenderingMode::ReducedResolution ||
 			   (IsVRRenderScaleModeLatched() && IsVRRenderScaleModeActive()));
 }
 
 bool Upscaling::IsNeuralRenderingRequested() const noexcept
 {
 	return IsNeuralRenderingEnabled() &&
-	       NeuralRendering::IsRenderingConfigurationSupported(globals::game::isVR, GetNeuralRenderingMode()) &&
 	       IsNeuralRenderingUpscalingAvailable() &&
 	       !GetNeuralRenderingUpscalingProfileBlocker(GetNeuralRenderingMode(), GetRuntimeUpscaleMethod(), GetRuntimeQualityMode(), GetVRRenderScaleModeRequested()) &&
-	       (!NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov) ||
+	       (!NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov) ||
 			   IsNeuralRenderingFovConfigurationAvailable());
 }
 
@@ -475,7 +464,7 @@ bool Upscaling::HandleNeuralRenderingSettingsTransition(
 {
 	if (a_backendResetSucceeded)
 		*a_backendResetSucceeded = false;
-	NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
+	NeuralRendering::NormalizeRenderingCoverage(settings);
 	const bool fovChanged = ApplyNeuralRenderingFovConstraint(settings);
 	const auto acceptTransition = [&]() {
 		neuralRenderingReplacedFovTaa = IsNeuralRenderingEnabled(settings) &&

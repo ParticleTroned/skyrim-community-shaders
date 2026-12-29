@@ -17,7 +17,7 @@
     Tier 2: on mismatch, the script dumps /Fc assembly for both revisions and
     lists differing lines with base/work markers.
 
-    The default permutation sweep (VR x HDR_OUTPUT) is useful coverage, not the
+    The default permutation sweep (VR with and without HDR_OUTPUT) is useful coverage, not the
     full shader-validation matrix. Pass -Permutations for feature-specific define
     combinations.
 
@@ -34,7 +34,7 @@
 
 .PARAMETER Permutations
     Optional explicit permutation list; each entry is a space-separated define
-    set, for example -Permutations "PSHADER","PSHADER VR".
+    set, for example -Permutations "PSHADER VR","PSHADER VR TRUE_PBR".
 
 .PARAMETER Entry
     Shader entry point. Default: main.
@@ -169,9 +169,7 @@ try {
 
     if (-not $Permutations -or $Permutations.Count -eq 0) {
         $Permutations = @(
-            "$stageDefine",
             "$stageDefine VR",
-            "$stageDefine HDR_OUTPUT",
             "$stageDefine VR HDR_OUTPUT"
         )
     }

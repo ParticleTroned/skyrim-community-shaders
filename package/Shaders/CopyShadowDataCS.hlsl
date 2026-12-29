@@ -1,4 +1,3 @@
-
 struct PerGeometry
 {
 	float4 VPOSOffset;
@@ -27,29 +26,6 @@ cbuffer PerFrame : register(b0)
 
 cbuffer PerFrame2 : register(b1)
 {
-#if !defined(VR)
-	row_major float4x4 CameraView[1] : packoffset(c0);
-	row_major float4x4 CameraProj[1] : packoffset(c4);
-	row_major float4x4 CameraViewProj[1] : packoffset(c8);
-	row_major float4x4 CameraViewProjUnjittered[1] : packoffset(c12);
-	row_major float4x4 CameraPreviousViewProjUnjittered[1] : packoffset(c16);
-	row_major float4x4 CameraProjUnjittered[1] : packoffset(c20);
-	row_major float4x4 CameraProjUnjitteredInverse[1] : packoffset(c24);
-	row_major float4x4 CameraViewInverse[1] : packoffset(c28);
-	row_major float4x4 CameraViewProjInverse[1] : packoffset(c32);
-	row_major float4x4 CameraProjInverse[1] : packoffset(c36);
-	float4 CameraPosAdjust[1] : packoffset(c40);
-	float4 CameraPreviousPosAdjust[1] : packoffset(c41);  // fDRClampOffset in w
-	float4 FrameParams : packoffset(c42);                 // inverse fGamma in x, some flags in yzw
-	float4 DynamicResolutionParams1 : packoffset(c43);    // fDynamicResolutionWidthRatio in x,
-														  // fDynamicResolutionHeightRatio in y,
-														  // fDynamicResolutionPreviousWidthRatio in z,
-														  // fDynamicResolutionPreviousHeightRatio in w
-	float4 DynamicResolutionParams2 : packoffset(c44);    // inverse fDynamicResolutionWidthRatio in x, inverse
-														  // fDynamicResolutionHeightRatio in y,
-														  // fDynamicResolutionWidthRatio - fDRClampOffset in z,
-														  // fDynamicResolutionPreviousWidthRatio - fDRClampOffset in w
-#else
 	row_major float4x4 CameraView[2] : packoffset(c0);
 	row_major float4x4 CameraProj[2] : packoffset(c8);
 	row_major float4x4 CameraViewProj[2] : packoffset(c16);
@@ -71,7 +47,6 @@ cbuffer PerFrame2 : register(b1)
 														  // fDynamicResolutionHeightRatio in y,
 														  // fDynamicResolutionWidthRatio - fDRClampOffset in z,
 														  // fDynamicResolutionPreviousWidthRatio - fDRClampOffset in w
-#endif  // !VR
 }
 
 // copied from UtilShader(b2). Assume RENDER_SHADOWMASK
@@ -81,10 +56,6 @@ cbuffer PerFrame3 : register(b2)
 	float4 PropertyColor : packoffset(c1);
 	float4 AlphaTestRef : packoffset(c2);
 	float4 ShadowLightParam : packoffset(c3);  // Falloff in x, ShadowDistance squared in z
-#if !defined(VR)
-	float4x3 FocusShadowMapProj[4] : packoffset(c4);
-	float4x3 ShadowMapProj[1][3] : packoffset(c16);  // 16, 19, 22
-#else
 	float4 VRUnknown : packoffset(c4); /* used to multiply by identity matrix, see e.g., 4202499.ps.bin.hlsl
 									   r1.x = dot(cb2[4].xz, icb[r0.w+0].xz);
 									   r1.x = r0.x * cb12[86].x + -r1.x;
@@ -93,8 +64,7 @@ cbuffer PerFrame3 : register(b2)
 									   r0.w = dot(cb2[4].yw, icb[r0.w+0].xz);
 									   */
 	float4x3 FocusShadowMapProj[4] : packoffset(c5);
-	float4x3 ShadowMapProj[2][3] : packoffset(c29);  // VR has a couple of offsets of 3, e.g., {29, 32, 35} and {38, 41, 44}, compare to Flat which does [16, 19, 22]
-#endif  // VR
+	float4x3 ShadowMapProj[2][3] : packoffset(c29);  // Three registers per matrix, starting at c29 and c38 for the two eyes.
 }
 
 RWStructuredBuffer<PerGeometry> ShadowData : register(u0);
@@ -109,15 +79,9 @@ RWStructuredBuffer<PerGeometry> ShadowData : register(u0);
 	perGeometry.ShadowMapProj[0] = ShadowMapProj[0];
 
 	perGeometry.CameraViewProjInverse[0] = CameraViewProjInverse[0];
-#if defined(VR)
 	perGeometry.ShadowMapProj[1] = ShadowMapProj[1];
 
 	perGeometry.CameraViewProjInverse[1] = CameraViewProjInverse[1];
-#else
-	perGeometry.ShadowMapProj[1] = ShadowMapProj[0];
-
-	perGeometry.CameraViewProjInverse[1] = CameraViewProjInverse[0];
-#endif
 
 	perGeometry.VPOSOffset = VPOSOffset;
 	perGeometry.ShadowSampleParam = ShadowSampleParam;

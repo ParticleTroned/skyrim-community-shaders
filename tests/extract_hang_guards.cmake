@@ -8,8 +8,3 @@ extract_between(
     "${_game}" "inline float NormalizeDegrees0To360("
     "// Formatted string helpers" "angle_wrap_under_test.h"
 )
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
-extract_between(
-    "${_upscaling}" "void Upscaling::FrameLimiter()"
-    "double Upscaling::GetRefreshRate(" "frame_limiter_under_test.h"
-)

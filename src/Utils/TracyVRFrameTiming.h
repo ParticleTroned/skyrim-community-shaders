@@ -11,7 +11,7 @@
 
 namespace Util::TracyVRFrameTiming
 {
-#if defined(TRACY_ENABLE) && defined(ENABLE_SKYRIM_VR)
+#if defined(TRACY_ENABLE)
 	inline bool ValidMs(double a_value)
 	{
 		return std::isfinite(a_value) && a_value > 0.0;
@@ -79,7 +79,7 @@ namespace Util::TracyVRFrameTiming
 	/** @brief Records bounded OpenVR history as Tracy plots without inventing elapsed zones. */
 	inline void Record(std::uint32_t a_gameFrame)
 	{
-#if defined(TRACY_ENABLE) && defined(ENABLE_SKYRIM_VR)
+#if defined(TRACY_ENABLE)
 		static constexpr std::uint32_t kRetryFrames = 120;
 		static VRFrameTiming::Cursor cursor;
 		static std::uint32_t lastFrameIndex = 0;

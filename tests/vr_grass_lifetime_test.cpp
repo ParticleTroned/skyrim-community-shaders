@@ -67,7 +67,6 @@ namespace
 	std::array<std::uintptr_t, 0x36> shapeTable{};
 	HMODULE lodFixesModule = nullptr;
 	unsigned moduleQueries = 0;
-	bool vr = true;
 	bool verifyChildOwnership = true;
 	int version = 1415;
 	std::function<void(RE::NiNode*)> cullAction, clearAction;
@@ -126,7 +125,6 @@ namespace REL
 	};
 	struct Module
 	{
-		static bool IsVR() { return vr; }
 		static Module get() { return {}; }
 		int version() const { return ::version; }
 	};
@@ -215,9 +213,6 @@ namespace
 		std::copy(kGroupLockReference.begin(), kGroupLockReference.end(), lockCode.begin());
 		VRGrassLifetimeFix fix;
 		const auto initialQueries = moduleQueries;
-		vr = false;
-		Require(!fix.TryInstall() && transactions == 0);
-		vr = true;
 		version = 1416;
 		Require(!fix.TryInstall() && transactions == 0);
 		version = 1415;

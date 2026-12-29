@@ -40,12 +40,12 @@ namespace
 		HRESULT Close(LPCVOID data) override { return package.Close(data); }
 	};
 
-	ComPtr<ID3DBlob> Compile(const wchar_t* path, bool vr, bool allowCooperativeCacheWarnings = false)
+	ComPtr<ID3DBlob> Compile(const wchar_t* path, bool allowCooperativeCacheWarnings = false)
 	{
 		ShaderIncludes includes;
 		const D3D_SHADER_MACRO defines[] = { { "VR", "1" }, { nullptr, nullptr } };
 		ComPtr<ID3DBlob> code, errors;
-		const auto result = D3DCompileFromFile(path, vr ? defines : defines + 1, &includes, "main", "cs_5_0",
+		const auto result = D3DCompileFromFile(path, defines, &includes, "main", "cs_5_0",
 			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 | (allowCooperativeCacheWarnings ? 0 : D3DCOMPILE_WARNINGS_ARE_ERRORS),
 			0, code.GetAddressOf(), errors.GetAddressOf());
 		if (errors)
@@ -66,7 +66,7 @@ namespace
 		return code;
 	}
 
-	void CheckProductionLayouts(ID3D11Device* device, bool vr)
+	void CheckProductionLayouts(ID3D11Device* device)
 	{
 		struct Layout
 		{
@@ -79,7 +79,7 @@ namespace
 				 Layout{ L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "FoveatedCenterBlendCB", "BlendFalloff", 96, 76 },
 				 Layout{ L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", "FoveatedSpatialCompositeCB", "Tuning", 112, 80 },
 				 Layout{ L"features/Upscaling/Shaders/Upscaling/PeripheryTAACS.hlsl", "PeripheryTAACB", "BlendTuning", 336, 320 } }) {
-			auto code = Compile(layout.path, vr, std::string_view(layout.buffer) == "PeripheryTAACB");
+			auto code = Compile(layout.path, std::string_view(layout.buffer) == "PeripheryTAACB");
 			ComPtr<ID3D11ShaderReflection> reflection;
 			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			ConstantBuffer buffer(device, reflection.Get(), layout.buffer);
@@ -89,9 +89,9 @@ namespace
 		}
 	}
 
-	void CheckWeights(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckWeights(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		auto code = Compile(L"tests/foveated_blend_curve.hlsl", vr);
+		auto code = Compile(L"tests/foveated_blend_curve.hlsl");
 		ComPtr<ID3D11ComputeShader> shader;
 		Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
 		Util::SetResourceName(shader.Get(), "FoveatedBlendTest::CS");
@@ -169,9 +169,9 @@ int main()
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
-		for (bool vr : { false, true }) {
-			CheckProductionLayouts(device.Get(), vr);
-			CheckWeights(device.Get(), context.Get(), vr);
+		{
+			CheckProductionLayouts(device.Get());
+			CheckWeights(device.Get(), context.Get());
 		}
 		std::cout << "PASS: neutral/bounds/stereo FOV curve samples and production buffer layouts\n";
 	} catch (const std::exception& error) {

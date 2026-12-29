@@ -112,10 +112,10 @@ namespace
 		}
 		reject(Json::array());
 		reject(Json(nullptr));
-		for (const auto runtime : { "SE", "AE", "VR" }) {
-			const auto label = std::string("CSX 3.21.1-") + runtime;
+		{
+			const auto label = "CSX 3.21.1-VR";
 			for (const auto revision : { 1u, 40u, 41u }) {
-				Json saved{ { "Settings Format", { { "version", 1u }, { "settingsRevision", revision }, { "runtime", runtime } } },
+				Json saved{ { "Settings Format", { { "version", 1u }, { "settingsRevision", revision }, { "runtime", "VR" } } },
 					{ "Upscaling", { { "upscaleMethod", 2 }, { "qualityMode", 1 } } },
 					{ "Unavailable Feature", { { "enabled", false }, { "custom", 0 } } } };
 				assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
@@ -252,9 +252,11 @@ int main()
 	invalidRange["Preset Compatibility"]["target"]["minimumVersion"] = "3.19.0";
 	assert(!PresetCompatibility::Evaluate(invalidRange, "CSX 3.21.0-VR").ShouldApply());
 
-	const auto wrongRuntime = PresetCompatibility::Evaluate(CompatiblePreset(), "CSX 3.21.0-SE");
+	auto wrongTarget = CompatiblePreset();
+	wrongTarget["Preset Compatibility"]["target"]["runtime"] = "SE";
+	const auto wrongRuntime = PresetCompatibility::Evaluate(wrongTarget, "CSX 3.21.0-VR");
 	assert(wrongRuntime.disposition == Disposition::kRejected);
-	assert(wrongRuntime.message.find("VR runtime") != std::string::npos && wrongRuntime.message.find("is SE") != std::string::npos);
+	assert(wrongRuntime.message.find("SE runtime") != std::string::npos && wrongRuntime.message.find("requires VR") != std::string::npos);
 
 	auto futureContract = CompatiblePreset();
 	futureContract["Preset Compatibility"]["contractVersion"] = 2u;

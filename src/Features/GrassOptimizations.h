@@ -19,7 +19,6 @@ struct GrassOptimizations : Feature
 	std::string_view GetCategory() const override { return FeatureCategories::kFoliage; }
 	std::string_view GetShaderDefineName() override { return "GRASS_OPTIMIZATIONS"; }
 	bool HasShaderDefine(RE::BSShader::Type type) override { return type == RE::BSShader::Type::Grass; }
-	bool SupportsVR() override { return true; }
 	std::string_view GetShaderCacheAbiVersion() override { return "native-cell-buckets-v13"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;

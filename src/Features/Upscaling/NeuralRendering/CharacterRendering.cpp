@@ -79,8 +79,6 @@ namespace NeuralRendering
 		RE::NiPoint3 GetProjectionAverageEyePosition() noexcept
 		{
 			const auto left = GetProjectionEyePosition(0);
-			if (!globals::game::isVR)
-				return left;
 			const auto right = GetProjectionEyePosition(1);
 			return { left.x * 0.5f + right.x * 0.5f,
 				left.y * 0.5f + right.y * 0.5f, left.z * 0.5f + right.z * 0.5f };
@@ -1802,7 +1800,7 @@ namespace NeuralRendering
 			projectedActors_.resize(capturedGeometry_.admissions.size());
 			for (std::size_t index = 0; index < projectedActors_.size(); ++index)
 				projectedActors_[index].actorFormId = capturedGeometry_.admissions[index].first;
-			const auto eyeCount = globals::game::isVR ? 2u : 1u;
+			const auto eyeCount = 2u;
 			for (const auto& observation : capturedGeometry_.observations) {
 				if (!IsCharacterCategoryEnabled(observation.category, a_args.settings))
 					continue;
@@ -2550,7 +2548,7 @@ namespace NeuralRendering
 		observation.actors[count] = actor;
 		const State::Observation sphere{ .center = { bound.centerX, bound.centerY, bound.centerZ }, .radius = bound.radius };
 		constexpr std::uint32_t projectionExtent = 16384;
-		const auto eyeCount = globals::game::isVR ? 2u : 1u;
+		const auto eyeCount = 2u;
 		for (std::uint32_t eye = 0; eye < eyeCount; ++eye) {
 			CharacterRect rect{};
 			const auto result = state_->ProjectGeometry(sphere, GetProjectionEyePosition(eye),
@@ -2570,7 +2568,7 @@ namespace NeuralRendering
 
 	FaceDetailRegions CharacterRendering::GetFaceDetailRegions(std::uint32_t frame, std::uint32_t eye, const UpscalingDLSS::ViewportCrop& crop) const
 	{
-		const auto eyeCount = globals::game::isVR ? 2u : 1u;
+		const auto eyeCount = 2u;
 		if (!state_ || frame == std::numeric_limits<std::uint32_t>::max() || eye >= eyeCount || !crop.input.IsValidFor(crop.fullInput))
 			return {};
 		std::scoped_lock lock(state_->mutex_);
@@ -2676,7 +2674,7 @@ namespace NeuralRendering
 					.radius = a_bound.radius,
 				};
 				std::uint32_t pixelSize = 0;
-				const auto eyeCount = globals::game::isVR ? 2u : 1u;
+				const auto eyeCount = 2u;
 				for (std::uint32_t eye = 0; eye < eyeCount; ++eye) {
 					CharacterRect projected{};
 					const auto projection = state_->ProjectGeometry(sphere, GetProjectionEyePosition(eye),
@@ -2834,7 +2832,7 @@ namespace NeuralRendering
 			evidence->captureEpoch = Color::Registry::Instance().CaptureEpoch();
 			evidence->eyeWidth = a_sourceEyeWidth;
 			evidence->height = a_sourceHeight;
-			evidence->eyeCount = globals::game::isVR ? 2u : 1u;
+			evidence->eyeCount = 2u;
 			evidence->jitterX = a_jitterX;
 			evidence->jitterY = a_jitterY;
 			evidence->captureTiming = AllocateEvidence<Util::PassTimingCapture>();
@@ -2899,7 +2897,7 @@ namespace NeuralRendering
 						return (a_enabledCategoryMask &
 								   CharacterPolicy::CategoryBit(a_observation.category)) != 0;
 					});
-			const auto eyeCount = globals::game::isVR ? 2u : 1u;
+			const auto eyeCount = 2u;
 			if (!hasSelectedObservation) {
 				state_->CaptureSourceGeometry(a_frame, eyeCount);
 				// A logical empty capture bypasses Feature 18 without copying
@@ -3099,7 +3097,7 @@ namespace NeuralRendering
 	bool CharacterRendering::IsCurrentSelectionEmpty(const CharacterMaskPrepareArgs& a_args) noexcept
 	{
 		if (!state_ || !a_args.settings.enabled || !IsValidCharacterSettings(a_args.settings) ||
-			a_args.eyeIndex >= (globals::game::isVR ? 2u : 1u) ||
+			a_args.eyeIndex >= 2u ||
 			a_args.frameId != a_args.sourceWorldFrame || !a_args.generation ||
 			!a_args.viewportCrop.MatchesEvaluationExtents(a_args.viewportCrop.input.Width(),
 				a_args.viewportCrop.input.Height(), a_args.outputWidth, a_args.outputHeight))
@@ -3110,7 +3108,7 @@ namespace NeuralRendering
 				state_->capturedGeometry_.frame != a_args.sourceWorldFrame ||
 				state_->capturedEyeWidth_ != a_args.viewportCrop.fullInput.width ||
 				state_->capturedHeight_ != a_args.viewportCrop.fullInput.height ||
-				state_->capturedEyeCount_ != (globals::game::isVR ? 2u : 1u) ||
+				state_->capturedEyeCount_ != 2u ||
 				(GetEnabledCharacterCategoryMask(a_args.settings) & ~state_->capturedEnabledCategoryMask_) != 0)
 				return false;
 			if (a_args.settings.maskTestMode == CharacterMaskTestMode::ForceZero)
@@ -3188,7 +3186,7 @@ namespace NeuralRendering
 
 			if (!IsCharacterMaskActive(a_args.settings))
 				return fail("character mask preparation was requested while disabled");
-			if (!a_args.device || !a_args.context || a_args.eyeIndex >= (globals::game::isVR ? 2u : 1u) ||
+			if (!a_args.device || !a_args.context || a_args.eyeIndex >= 2u ||
 				a_args.featureSlot >= state_->slots_.size() ||
 				(a_args.featureSlot & 1u) != a_args.eyeIndex ||
 				a_args.frameId == invalidFrame || sourceWorldFrame == invalidFrame ||
@@ -3221,7 +3219,7 @@ namespace NeuralRendering
 			}
 			const bool logicalEmptyCapture = state_->capturedCategoriesEmpty_;
 			if (state_->capturedFrame_ != sourceWorldFrame || state_->capturedGeometry_.frame != sourceWorldFrame ||
-				state_->capturedEyeCount_ != (globals::game::isVR ? 2u : 1u) ||
+				state_->capturedEyeCount_ != 2u ||
 				state_->capturedEyeWidth_ != a_args.viewportCrop.fullInput.width ||
 				state_->capturedHeight_ != a_args.viewportCrop.fullInput.height ||
 				(!logicalEmptyCapture &&
@@ -3858,7 +3856,7 @@ namespace NeuralRendering
 		if constexpr (!kDevelopmentDiagnostics) {
 			return false;
 		} else {
-			if (!state_ || keys.size() != (globals::game::isVR ? 2u : 1u) ||
+			if (!state_ || keys.size() != 2u ||
 				!IsWinningCharacterCropCalibration(calibration))
 				return false;
 			std::scoped_lock lock(state_->mutex_);
@@ -3894,7 +3892,7 @@ namespace NeuralRendering
 					args.viewportCrop.fullInput != a_args.front().viewportCrop.fullInput ||
 					args.viewportCrop.fullOutput != a_args.front().viewportCrop.fullOutput ||
 					args.context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
-					args.featureSlot >= state_->slots_.size() || args.eyeIndex >= (globals::game::isVR ? 2u : 1u) ||
+					args.featureSlot >= state_->slots_.size() || args.eyeIndex >= 2u ||
 					(args.featureSlot & 1u) != args.eyeIndex || (slotMask & (1u << args.featureSlot)) ||
 					(eyeMask & (1u << args.eyeIndex)) ||
 					args.featureSlot / 2u != a_args.front().featureSlot / 2u)

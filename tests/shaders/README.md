@@ -6,14 +6,14 @@ GPU-executed unit tests for HLSL shader code using [ShaderTestFramework](https:/
 
 ```bash
 # Configure with shader tests enabled (ON by default)
-cmake --preset ALL -DBUILD_SHADER_TESTS=ON
+cmake --preset VR -DBUILD_SHADER_TESTS=ON
 
 # Build and run tests
-cmake --build build/ALL --config Release --target run_shader_tests
+cmake --build build/VR --config Release --target run_shader_tests
 
 # Or build then run separately
-cmake --build build/ALL --target shader_tests --config Release
-ctest --test-dir build/ALL -C Release -R ShaderTests --output-on-failure
+cmake --build build/VR --target shader_tests --config Release
+ctest --test-dir build/VR -C Release -R ShaderTests --output-on-failure
 ```
 
 **Note**: Tests run automatically when building Package targets (e.g., `Package-AIO-Manual`, `Package-Core`).
@@ -154,10 +154,10 @@ Enable-WindowsOptionalFeature -Online -FeatureName GraphicsTools -All
 
 ```bash
 # CMake will warn if Graphics Tools are missing
-cmake --preset ALL -DBUILD_SHADER_TESTS=ON
+cmake --preset VR -DBUILD_SHADER_TESTS=ON
 
 # To automatically open Windows Optional Features dialog:
-cmake --preset ALL -DBUILD_SHADER_TESTS=ON -DAUTO_OPEN_OPTIONAL_FEATURES=ON
+cmake --preset VR -DBUILD_SHADER_TESTS=ON -DAUTO_OPEN_OPTIONAL_FEATURES=ON
 ```
 
 **Common error without Graphics Tools:**
@@ -174,8 +174,8 @@ This means `d3d12SDKLayers.dll` is missing. Install Graphics Tools and reboot to
 
 ```bash
 # Clear CMake cache and rebuild
-rm -rf build/ALL
-cmake --preset ALL
+rm -rf build/VR
+cmake --preset VR
 ```
 
 **Linker errors:**

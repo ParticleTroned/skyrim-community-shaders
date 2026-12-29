@@ -564,7 +564,6 @@ namespace SIE
 		struct GlobalCompileStateSnapshot
 		{
 			bool developerMode;
-			bool isVR;
 			bool partialPrecision;
 			bool avoidFlowControl;
 			std::shared_ptr<const State::ShaderDefinesSnapshot> shaderDefines;
@@ -598,8 +597,7 @@ namespace SIE
 			std::string state;
 			if (a_snapshot.developerMode)
 				state += "D3DCOMPILE_SKIP_OPTIMIZATION;D3DCOMPILE_DEBUG;";
-			if (a_snapshot.isVR)
-				state += "VR;";
+			state += "VR;";
 			if (a_snapshot.partialPrecision)
 				state += "D3DCOMPILE_PARTIAL_PRECISION;";
 			if (a_snapshot.avoidFlowControl)
@@ -614,7 +612,6 @@ namespace SIE
 			auto* state = globals::state;
 			GlobalCompileStateSnapshot snapshot{
 				state->IsDeveloperMode(),
-				REL::Module::IsVR(),
 				state->enablePartialPrecision.load(std::memory_order_relaxed),
 				state->enableAvoidFlowControl.load(std::memory_order_relaxed),
 				state->GetShaderDefinesSnapshot(),
@@ -623,7 +620,7 @@ namespace SIE
 			snapshot.digest = GetGlobalCompileStateDigest(snapshot);
 			// Disabled features retain their ABI contract so toggles do not change this boundary.
 			snapshot.reuseAbiDigest = Util::ContentHash::HashString(
-				std::string(snapshot.isVR ? "VR;" : "SE-AE;") + GetShaderAbiSignature(false));
+				"VR;" + GetShaderAbiSignature(false));
 			return snapshot;
 		}
 
@@ -805,6 +802,7 @@ namespace SIE
 		{
 			std::once_flag initialized;
 			Util::ShaderCachePack::LayoutState layoutState = Util::ShaderCachePack::LayoutState::Absent;
+			std::string rejectedRuntime;
 			std::atomic<Util::ShaderCachePack::InstallationIssue> installationIssue{ Util::ShaderCachePack::InstallationIssue::NotChecked };
 			std::unique_ptr<Util::ShaderCachePack::Store> optimized;
 			std::unique_ptr<Util::ShaderCachePack::Store> developer;
@@ -891,15 +889,15 @@ namespace SIE
 					}
 					nlohmann::json manifest;
 					manifestStream >> manifest;
-					const auto expectedRuntime = REL::Module::IsVR() ? "VR" : "SE";
 					std::string manifestError;
 					Util::ShaderCachePack::InstallationIssue manifestIssue;
 					auto contract = Util::ShaderCachePack::ParseManifestContract(
 						manifest,
-						expectedRuntime,
 						&manifestError,
 						&manifestIssue);
 					if (!contract) {
+						if (manifestIssue == Util::ShaderCachePack::InstallationIssue::WrongRuntime)
+							packs.rejectedRuntime = manifest.at("runtime").get<std::string>();
 						installationIssue = manifestIssue;
 						logger::error("Managed shader pack manifest is invalid; compiling from source without disk persistence: {}", manifestError);
 						return;
@@ -1490,7 +1488,7 @@ namespace SIE
 		{
 			static_assert((static_cast<uint32_t>(ShaderCache::LightingShaderFlags::LandscapeSeams) &
 							  ShaderCache::GetCharacterCategoryFlag(RE::BSShader::Type::Lighting)) == 0);
-			static REL::Relocation<void(uint32_t, D3D_SHADER_MACRO*)> VanillaGetLightingShaderDefines(RELOCATION_ID(101631, 108698));
+			static REL::Relocation<void(uint32_t, D3D_SHADER_MACRO*)> VanillaGetLightingShaderDefines(REL::ID(101631));
 			VanillaGetLightingShaderDefines(descriptor & ~static_cast<uint32_t>(ShaderCache::LightingShaderFlags::DetailMaps), defines.data());
 
 			size_t lastIndex = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; }) - defines.begin();
@@ -2174,12 +2172,12 @@ namespace SIE
 				{ "SplitDistance", lightingPSConstants.SplitDistance },
 				{ "SSRParams", lightingPSConstants.SSRParams },
 				{ "WorldMapOverlayParametersPS", lightingPSConstants.WorldMapOverlayParametersPS },
-				{ "ShadowSampleParam", lightingPSConstants.ShadowSampleParam },      // VR only
-				{ "EndSplitDistances", lightingPSConstants.EndSplitDistances },      // VR only
-				{ "StartSplitDistances", lightingPSConstants.StartSplitDistances },  // VR only
-				{ "DephBiasParam", lightingPSConstants.DephBiasParam },              // VR only
-				{ "ShadowLightParam", lightingPSConstants.ShadowLightParam },        // VR only
-				{ "ShadowMapProj", lightingPSConstants.ShadowMapProj },              // VR only
+				{ "ShadowSampleParam", lightingPSConstants.ShadowSampleParam },
+				{ "EndSplitDistances", lightingPSConstants.EndSplitDistances },
+				{ "StartSplitDistances", lightingPSConstants.StartSplitDistances },
+				{ "DephBiasParam", lightingPSConstants.DephBiasParam },
+				{ "ShadowLightParam", lightingPSConstants.ShadowLightParam },
+				{ "ShadowMapProj", lightingPSConstants.ShadowMapProj },
 				{ "AmbientColor", lightingPSConstants.AmbientColor },
 				{ "FogColor", lightingPSConstants.FogColor },
 				{ "ColourOutputClamp", lightingPSConstants.ColourOutputClamp },
@@ -2198,8 +2196,8 @@ namespace SIE
 				{ "LandscapeTexture5to6IsSpecPower", lightingPSConstants.LandscapeTexture5to6IsSpecPower },
 				{ "SnowRimLightParameters", lightingPSConstants.SnowRimLightParameters },
 				{ "CharacterLightParams", lightingPSConstants.CharacterLightParams },
-				{ "InvWorldMat", lightingPSConstants.InvWorldMat },            // VR only
-				{ "PreviousWorldMat", lightingPSConstants.PreviousWorldMat },  // VR only
+				{ "InvWorldMat", lightingPSConstants.InvWorldMat },
+				{ "PreviousWorldMat", lightingPSConstants.PreviousWorldMat },
 
 				{ "PBRFlags", lightingPSConstants.PBRFlags },
 				{ "PBRParams1", lightingPSConstants.PBRParams1 },
@@ -2289,13 +2287,8 @@ namespace SIE
 				{ "AmbientColor", 11 },
 				{ "AlphaParam2", 12 },
 				{ "ScaleMask", 13 },
+				{ "Padding", 14 },
 			};
-
-			if (REL::Module::IsVR()) {
-				grassVS.insert({ "Padding", 14 });
-			} else {
-				grassVS.insert({ "ShadowClampValue", 14 });
-			}
 			auto& grassPS = result[static_cast<size_t>(RE::BSShader::Type::Grass)][static_cast<size_t>(ShaderClass::Pixel)];
 			grassPS = grassVS;
 			const auto& grassConstants = ShaderConstants::GrassPS::Get();
@@ -2396,15 +2389,6 @@ namespace SIE
 				{ "CellTexCoordOffset", 11 },
 			};
 
-			if (!REL::Module::IsVR()) {
-				waterVS.insert(
-					{
-						{ "SubTexOffset", 12 },
-						{ "PosAdjust", 13 },
-						{ "MatProj", 14 },
-					});
-			}
-
 			auto& waterPS = result[static_cast<size_t>(RE::BSShader::Type::Water)]
 								  [static_cast<size_t>(ShaderClass::Pixel)];
 			waterPS = {
@@ -2461,28 +2445,13 @@ namespace SIE
 				{ "ShadowMapProj", 6 },
 				{ "ShadowSampleParam", 7 },
 				{ "ShadowLightParam", 8 },
+				{ "StereoClipRects", 9 },
+				{ "ShadowFadeParam", 10 },
+				{ "VPOSOffset", 11 },
+				{ "EndSplitDistances", 12 },
+				{ "StartSplitDistances", 13 },
+				{ "FocusShadowFadeParam", 14 },
 			};
-
-			if (!REL::Module::IsVR()) {
-				utilityPS.insert(
-					{
-						{ "ShadowFadeParam", 9 },
-						{ "VPOSOffset", 10 },
-						{ "EndSplitDistances", 11 },
-						{ "StartSplitDistances", 12 },
-						{ "FocusShadowFadeParam", 13 },
-					});
-			} else {
-				utilityPS.insert(
-					{
-						{ "StereoClipRects", 9 },  // VR only
-						{ "ShadowFadeParam", 10 },
-						{ "VPOSOffset", 11 },
-						{ "EndSplitDistances", 12 },
-						{ "StartSplitDistances", 13 },
-						{ "FocusShadowFadeParam", 14 },
-					});
-			}
 
 			return result;
 		}
@@ -2844,8 +2813,7 @@ namespace SIE
 				defines.push_back({ "D3DCOMPILE_SKIP_OPTIMIZATION", nullptr });
 				defines.push_back({ "D3DCOMPILE_DEBUG", nullptr });
 			}
-			if (compileState.isVR)
-				defines.push_back({ "VR", nullptr });
+			defines.push_back({ "VR", nullptr });
 			for (const auto& [name, definition] : compileState.shaderDefines->defines)
 				defines.push_back({ name.c_str(), definition.c_str() });
 			const auto descriptorEnd = std::ranges::find_if(descriptorDefines, [](const auto& macro) { return !macro.Name; });
@@ -3180,12 +3148,12 @@ namespace SIE
 			const RE::BSShader& shader, uint32_t descriptor)
 		{
 			static const auto perTechniqueBuffersArray =
-				REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524755, 411371));
+				REL::Relocation<ID3D11Buffer**>(REL::ID(524755));
 			static const auto perMaterialBuffersArray =
-				REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524757, 411373));
+				REL::Relocation<ID3D11Buffer**>(REL::ID(524757));
 			static const auto perGeometryBuffersArray =
-				REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524759, 411375));
-			static const auto bufferData = REL::Relocation<void*>(RELOCATION_ID(524965, 411446));
+				REL::Relocation<ID3D11Buffer**>(REL::ID(524759));
+			static const auto bufferData = REL::Relocation<void*>(REL::ID(524965));
 
 			const auto bytecodeSize = shaderData.GetBufferSize();
 			auto newShader = Util::ShaderAllocation::MakeWithTrailingBytes<RE::BSGraphics::VertexShader>(bytecodeSize);
@@ -3259,10 +3227,10 @@ namespace SIE
 		{
 			if (!reflected.shader)
 				return {};
-			static const auto perTechnique = REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524761, 411377));
-			static const auto perMaterial = REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524763, 411379));
-			static const auto perGeometry = REL::Relocation<ID3D11Buffer**>(RELOCATION_ID(524765, 411381));
-			static const auto bufferData = REL::Relocation<void*>(RELOCATION_ID(524967, 411448));
+			static const auto perTechnique = REL::Relocation<ID3D11Buffer**>(REL::ID(524761));
+			static const auto perMaterial = REL::Relocation<ID3D11Buffer**>(REL::ID(524763));
+			static const auto perGeometry = REL::Relocation<ID3D11Buffer**>(REL::ID(524765));
+			static const auto bufferData = REL::Relocation<void*>(REL::ID(524967));
 			const std::array buffers{ perTechnique.get(), perMaterial.get(), perGeometry.get() };
 			for (size_t i = 0; i < buffers.size(); ++i) {
 				if (reflected.bufferSizes[i])
@@ -3430,7 +3398,6 @@ namespace SIE
 				{ "BSImagespaceShaderVolumetricLightingBlurHCS", RE::ImageSpaceManager::GetCurrentIndex(ISVolumetricLightingBlurHCS) },
 				{ "BSImagespaceShaderVolumetricLightingBlurVCS", RE::ImageSpaceManager::GetCurrentIndex(ISVolumetricLightingBlurVCS) },
 
-				// VR only shaders
 				// Disable BSImagespaceShaderCopyDepthBuffer since we don't have it REed and it causes issues with cache and upscaling
 				// https://github.com/doodlum/skyrim-community-shaders/issues/1552
 				// { "BSImagespaceShaderCopyDepthBuffer", RE::ImageSpaceManager::GetCurrentIndex(ISCopyDepthBuffer) },
@@ -3499,7 +3466,7 @@ namespace SIE
 
 		auto state = globals::state;
 		const bool developerMode = state->IsDeveloperMode();
-		if (globals::game::isVR && strcmp(shader.fxpFilename, "OBBOcclusionTesting") == 0)
+		if (strcmp(shader.fxpFilename, "OBBOcclusionTesting") == 0)
 			// use vanilla shader
 			return nullptr;
 
@@ -3631,7 +3598,7 @@ namespace SIE
 		if (a_lookup == PixelShaderLookup::Draw)
 			state->deferredPixelShaderMissing = false;
 		const bool developerMode = state->IsDeveloperMode();
-		if (globals::game::isVR && strcmp(shader.fxpFilename, "OBBOcclusionTesting") == 0)
+		if (strcmp(shader.fxpFilename, "OBBOcclusionTesting") == 0)
 			// use vanilla shader
 			return nullptr;
 
@@ -4429,8 +4396,7 @@ namespace SIE
 	{
 		auto& upscaling = globals::features::upscaling;
 		auto renderScaleAuthorityLock = upscaling.DeferVRRenderScaleAuthority();
-		if (globals::game::isVR)
-			renderScaleAuthorityLock.lock();
+		renderScaleAuthorityLock.lock();
 
 		const auto action = ShaderCacheEnablePolicy::Resolve({
 			.enabled = IsEnabled(),
@@ -4448,25 +4414,21 @@ namespace SIE
 			pendingDisableAfterVRNativeRestore.store(false, std::memory_order_release);
 			isEnabled.store(true, std::memory_order_release);
 
-			if (globals::game::isVR) {
-				if (ShaderCacheDisablePolicy::ShouldRequestRelatchOnEnable({
-						.enableAlreadyRequested = enableAlreadyRequested,
-						.vrRenderScaleRequested = upscaling.IsRenderScaleModeRequested(),
-						.vrRenderScaleLatched = upscaling.IsVRRenderScaleModeLatched(),
-					})) {
-					upscaling.RequestPerfModeRenderTargetRecreate(
-						"custom shaders re-enabled",
-						Upscaling::VRUpscalingTransitionOrigin::CSMenu);
-				}
+			if (ShaderCacheDisablePolicy::ShouldRequestRelatchOnEnable({
+					.enableAlreadyRequested = enableAlreadyRequested,
+					.vrRenderScaleRequested = upscaling.IsRenderScaleModeRequested(),
+					.vrRenderScaleLatched = upscaling.IsVRRenderScaleModeLatched(),
+				})) {
+				upscaling.RequestPerfModeRenderTargetRecreate(
+					"custom shaders re-enabled",
+					Upscaling::VRUpscalingTransitionOrigin::CSMenu);
 			}
 			return;
 		}
 
-		const bool vrRenderScaleRelevant = globals::game::isVR &&
-		                                   (globals::features::upscaling.IsRenderScaleModeRequested() ||
-											   globals::features::upscaling.IsVRRenderScaleModeLatched() ||
-											   globals::features::upscaling.GetVRRenderScaleModeStatus() ==
-												   Upscaling::VRRenderScaleStatus::PendingRelatch);
+		const bool vrRenderScaleRelevant = upscaling.IsRenderScaleModeRequested() ||
+		                                   upscaling.IsVRRenderScaleModeLatched() ||
+		                                   upscaling.GetVRRenderScaleModeStatus() == Upscaling::VRRenderScaleStatus::PendingRelatch;
 		enableRequested.store(false, std::memory_order_release);
 
 		const auto disableAction = ShaderCacheDisablePolicy::ResolveDisableRequest({
@@ -4557,7 +4519,6 @@ namespace SIE
 		const auto state = CaptureGlobalCompileState();
 		return {
 			.developerMode = state.developerMode,
-			.virtualReality = state.isVR,
 			.partialPrecision = state.partialPrecision,
 			.avoidFlowControl = state.avoidFlowControl,
 			.shaderDefinesCanonical = state.shaderDefines->canonicalText,
@@ -5444,9 +5405,15 @@ namespace SIE
 		a_state.flags.previousDiskCacheAvailable = available;
 	}
 
-	Util::ShaderCachePack::InstallationIssue ShaderCache::GetDiskCacheInstallationIssue() const
+	Util::ShaderCachePack::InstallationIssue ShaderCache::GetDiskCacheInstallationIssue(std::string_view* a_rejectedRuntime) const
 	{
-		return ManagedPacks().installationIssue.load(std::memory_order_acquire);
+		const auto& packs = ManagedPacks();
+		const auto issue = packs.installationIssue.load(std::memory_order_acquire);
+		// The boot admission result publishes the immutable rejected runtime along with the issue.
+		if (a_rejectedRuntime)
+			*a_rejectedRuntime = issue == Util::ShaderCachePack::InstallationIssue::WrongRuntime ?
+			                         std::string_view(packs.rejectedRuntime) : std::string_view{};
+		return issue;
 	}
 
 	void ShaderCache::ValidateDiskCache()

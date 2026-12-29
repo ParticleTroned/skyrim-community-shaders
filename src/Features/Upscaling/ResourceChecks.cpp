@@ -55,7 +55,6 @@ namespace UpscalingDetail
 		add(Upscaling::ClampDLSSPresetUInt(a_settings.dlssPreset));
 		add(ClampToggleUInt(a_settings.renderScaleMode));
 		add(ClampToggleUInt(a_settings.perfMode));
-		add(ClampToggleUInt(a_settings.frameGenerationMode));
 		add(a_settings.fsr4RuntimeEnable);
 		const bool foveatedRequested = a_settings.foveatedVendorDispatch;
 		add(foveatedRequested);
@@ -110,14 +109,9 @@ namespace UpscalingDetail
 		if (a_upscaleMethod == Upscaling::UpscaleMethod::kDLSS)
 			add(a_upscaling.GetRuntimeDLSSPreset());
 
-		const uint32_t trackedRenderScaleMode = !globals::game::isVR ?
-		                                            (a_upscaling.IsRenderScaleModeRequested() ? 1u : 0u) :
-		                                            (IsRenderScaleMethodEligible(a_upscaleMethod) && a_upscaling.IsVRRenderScaleModeLatched() ? 1u : 0u);
+		const uint32_t trackedRenderScaleMode = (IsRenderScaleMethodEligible(a_upscaleMethod) && a_upscaling.IsVRRenderScaleModeLatched() ? 1u : 0u);
 		add(trackedRenderScaleMode);
-		add(globals::game::isVR ? trackedRenderScaleMode : ClampToggleUInt(settings.perfMode));
-		if (globals::game::isVR)
-			add(a_upscaling.GetVRVendorEffectiveWorkGateState());
-		add(settings.frameGenerationMode && a_upscaling.d3d12SwapChainActive);
+		add(a_upscaling.GetVRVendorEffectiveWorkGateState());
 		if (a_upscaleMethod == Upscaling::UpscaleMethod::kFSR) {
 			const bool runtimePathActive = a_upscaling.IsFSRRuntimePathActive(a_upscaleMethod);
 			const bool runtimeFsr4Configured =
@@ -326,8 +320,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		return key;
 	};
 	const auto getTrackedRenderScaleMode = [&]() {
-		if (!globals::game::isVR)
-			return IsRenderScaleModeRequested() ? 1u : 0u;
 
 		if (!IsRenderScaleMethodEligible(a_upscalemethod))
 			return 0u;
@@ -335,14 +327,11 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		return IsVRRenderScaleModeLatched() ? 1u : 0u;
 	};
 	const auto getTrackedPerfMode = [&]() {
-		if (!globals::game::isVR)
-			return ClampToggleUInt(settings.perfMode);
 
 		return IsVRRenderScaleModeLatched() ? 1u : 0u;
 	};
 
 	static auto previousUpscaleMode = UpscaleMethod::kTAA;
-	static bool previousFrameGenMode = false;
 	static bool previousFoveatedDispatch = false;
 	static bool previousPeripheryTAA = false;
 	static bool previousFSRRuntimePathActive = false;
@@ -354,8 +343,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 	static uint32_t previousPerfMode = getTrackedPerfMode();
 	static FoveatedLayoutKey previousFoveatedLayout = makeFoveatedLayoutKey(settings.periphery_taa_enable, settings.periphery_taa_enable);
 
-	bool frameGenModeCurrent = (settings.frameGenerationMode && d3d12SwapChainActive);
-	bool frameGenModeChanged = frameGenModeCurrent != previousFrameGenMode;
 	bool upscaleModeChanged = (previousUpscaleMode != a_upscalemethod);
 	const uint32_t qualityModeCurrent = GetRuntimeQualityMode();
 	const uint32_t dlssPresetCurrent = GetRuntimeDLSSPreset();
@@ -422,8 +409,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 	constexpr bool fsrColorContractReplacementReady = false;
 #endif
 	const auto canPreserveFSRResourcesForCurrentVRPlan = [&]() {
-		if (!globals::game::isVR ||
-			runtimeResolutionPlan.finalOutputSize.x <= 0.0f ||
+		if (runtimeResolutionPlan.finalOutputSize.x <= 0.0f ||
 			runtimeResolutionPlan.finalOutputSize.y <= 0.0f ||
 			runtimeResolutionPlan.engineRenderSize.x <= 0.0f ||
 			runtimeResolutionPlan.engineRenderSize.y <= 0.0f) {
@@ -453,7 +439,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		canPreserveFSRResourcesForCurrentVRPlan();
 	const bool runtimeFailureFallbackCanPreserveHostFSR =
 		VRVendorRelatchPolicy::CanReuseHostFSRAfterRuntimeFailure({
-			.isVR = globals::game::isVR,
 			.targetIsFSR = a_upscalemethod == UpscaleMethod::kFSR,
 			.runtimePathChanged = fsrRuntimePathChanged,
 			.runtimeFailureLatched =
@@ -469,7 +454,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 	const bool renderScaleTransitionRelevant = ShouldIncludeInactiveVRVendorReset(*this, a_upscalemethod);
 	const bool resourceChangeDetected =
 		upscaleModeChanged ||
-		frameGenModeChanged ||
 		foveatedDispatchChanged ||
 		peripheryTAAChanged ||
 		fsrRuntimePathChanged ||
@@ -485,14 +469,12 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 	const bool physicalRelatchInProgress =
 		perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire);
 	const bool vrRenderScaleRelatchOwnsResourceChange =
-		globals::game::isVR &&
 		(physicalRelatchPending || physicalRelatchInProgress);
 	const auto relatchController = GetVRRenderScaleTransitionSnapshot();
 	const bool appliedStatePublishable =
 		relatchController.state == VRRenderScaleTransitionState::Stabilizing ||
 		relatchController.state == VRRenderScaleTransitionState::Active;
 	const bool vrRenderScaleRelatchCanSyncResourceChange =
-		globals::game::isVR &&
 		VRVendorRelatchPolicy::CanSyncRelatchResourceTracking({
 			.syncPending =
 				vrRenderScaleResourceTrackingSyncPending.load(
@@ -506,13 +488,11 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 				relatchController.applied.transitionEpoch ==
 					relatchController.targetEpoch,
 			.appliedStatePublishable = appliedStatePublishable,
-			.frameGenerationChanged = frameGenModeChanged,
 			.foveatedChanged = foveatedDispatchChanged,
 			.peripheryTAAChanged = peripheryTAAChanged,
 		});
 	auto syncResourceChangeTracking = [&]() {
 		previousUpscaleMode = a_upscalemethod;
-		previousFrameGenMode = (settings.frameGenerationMode && d3d12SwapChainActive);
 		previousFoveatedDispatch = foveatedDispatchCurrent;
 		previousPeripheryTAA = peripheryTAACurrent;
 		previousFSRRuntimePathActive = fsrRuntimePathCurrent;
@@ -533,15 +513,14 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 	} else if (resourceChangeDetected && vrRenderScaleRelatchOwnsResourceChange) {
 		return false;
 	} else if (resourceChangeDetected) {
-		logger::debug("[Upscaling] Resource change detected - Upscale: {} ({}) -> {} ({}), Quality: {} -> {}, DLSSPreset: {} -> {}, SubmitStage: {} -> {}, VRRenderScaleLatch: {} -> {}, FrameGen: {} -> {} (d3d12Active={}), FSRRuntimePath: {} -> {}",
+		logger::debug("[Upscaling] Resource change detected - Upscale: {} ({}) -> {} ({}), Quality: {} -> {}, DLSSPreset: {} -> {}, SubmitStage: {} -> {}, VRRenderScaleLatch: {} -> {}, FSRRuntimePath: {} -> {}",
 			static_cast<int>(previousUpscaleMode), magic_enum::enum_name(previousUpscaleMode), static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod),
-			previousQualityMode, qualityModeCurrent, previousDLSSPreset, dlssPresetCurrent, previousRenderScaleMode, renderScaleModeCurrent, previousPerfMode, perfModeCurrent, previousFrameGenMode, frameGenModeCurrent, d3d12SwapChainActive.load(std::memory_order_acquire), previousFSRRuntimePathActive, fsrRuntimePathCurrent);
+			previousQualityMode, qualityModeCurrent, previousDLSSPreset, dlssPresetCurrent, previousRenderScaleMode, renderScaleModeCurrent, previousPerfMode, perfModeCurrent, previousFSRRuntimePathActive, fsrRuntimePathCurrent);
 
 		const bool requiresFullPipelineUnbind =
 			upscaleModeChanged ||
 			renderScaleModeChanged ||
 			perfModeChanged ||
-			frameGenModeChanged ||
 			fsrRuntimePathChanged ||
 			fsrRuntimeFsr4ConfiguredChanged ||
 			(fsrRuntimeVersionChanged && !fidelityFX.IsRuntimeFsr4FailureLatched()) ||
@@ -552,24 +531,19 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 			UnbindUpscalingResources();
 
 		if (renderScaleModeChanged || perfModeChanged) {
-			if (globals::game::isVR) {
-				if (ResetVRSubmitStageState(false) != VRVendorResourceResetResult::Ready)
-					return false;
-			} else {
-				RequestHistoryReset();
-			}
+			if (ResetVRSubmitStageState(false) != VRVendorResourceResetResult::Ready)
+				return false;
 		}
 
 		const auto createFSRResourcesWhenSafe = [&]() {
 			auto createResult = fidelityFX.CreateFSRResources();
 			const bool compatibleResourcesCreated =
 				createResult == FidelityFX::LifecycleResult::Ready &&
-				(!globals::game::isVR ||
-					a_upscalemethod != UpscaleMethod::kFSR ||
+				(a_upscalemethod != UpscaleMethod::kFSR ||
 					canPreserveFSRResourcesForCurrentVRPlan());
 			if (createResult == FidelityFX::LifecycleResult::Ready && !compatibleResourcesCreated)
 				createResult = FidelityFX::LifecycleResult::Failed;
-			if (globals::game::isVR && a_upscalemethod == UpscaleMethod::kFSR) {
+			if (a_upscalemethod == UpscaleMethod::kFSR) {
 				if (compatibleResourcesCreated)
 					MarkVendorRuntimeResourcesReady(UpscaleMethod::kFSR);
 			}
@@ -582,8 +556,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		if (qualityModeChanged || dlssPresetResourceChanged) {
 			bool foveatedResourcesDestroyedForQuality = false;
 			const auto destroyVRQualityResources = [&]() {
-				if (!globals::game::isVR)
-					return true;
 				if (!foveatedResourcesDestroyedForQuality) {
 					DestroyFoveatedResources();
 					foveatedResourcesDestroyedForQuality = true;
@@ -593,7 +565,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 
 			RequestHistoryReset();
 			if (dlssResourceSettingsChanged) {
-				if (globals::game::isVR && a_upscalemethod == UpscaleMethod::kDLSS) {
+				if (a_upscalemethod == UpscaleMethod::kDLSS) {
 					const bool relatchAlreadyRebuiltDLSS =
 						previousUpscaleMode == UpscaleMethod::kDLSS &&
 						vrDLSSSettingsRelatched.exchange(false, std::memory_order_acq_rel);
@@ -620,7 +592,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 							return false;
 					}
 				}
-				if (!(globals::game::isVR && previousUpscaleMode == UpscaleMethod::kDLSS && a_upscalemethod == UpscaleMethod::kDLSS))
+				if (!(previousUpscaleMode == UpscaleMethod::kDLSS && a_upscalemethod == UpscaleMethod::kDLSS))
 					streamline.InvalidateDLSSOptionsCache();
 				if (!dlssOptionSettingsChanged && qualityModeChanged && a_upscalemethod != UpscaleMethod::kDLSS &&
 					!destroyVRQualityResources())
@@ -635,8 +607,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 					} else {
 						const auto destroyResult = fidelityFX.DestroyFSRResources();
 #ifdef DEVBENCH_BRIDGE_ENABLED
-						if (globals::game::isVR &&
-							destroyResult == FidelityFX::LifecycleResult::Ready) {
+						if (destroyResult == FidelityFX::LifecycleResult::Ready) {
 							VRRenderScaleDevBenchBridge::RecordPhysicalMutationBoundary(
 								GetVRRenderScaleTransitionSnapshot().targetEpoch,
 								VRRenderScaleDevBenchBridge::PhysicalMutationBoundarySource::
@@ -676,7 +647,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 				if (previousUpscaleMode == UpscaleMethod::kDLSS) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 					const bool hadDLSSResources =
-						globals::game::isVR &&
 						streamline.HasDLSSResourcesPendingTeardown();
 #endif
 					const auto dlssTeardownResult = streamline.DestroyDLSSResources();
@@ -693,7 +663,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 							static_cast<uint32_t>(UpscaleMethod::kDLSS));
 					}
 #endif
-					if (globals::game::isVR) {
+					{
 						const auto resetResult = HandleVRDLSSResourceTeardownResult(
 							dlssTeardownResult,
 							0,
@@ -701,14 +671,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 							"upscale method DLSS resource teardown");
 						if (resetResult != VRVendorResourceResetResult::Ready)
 							return false;
-					} else if (dlssTeardownResult == Streamline::DLSSResourceTeardownResult::Ready) {
-						ClearVendorRuntimeResourcesDirty(UpscaleMethod::kDLSS, true);
-					} else {
-						if (dlssTeardownResult == Streamline::DLSSResourceTeardownResult::Failed ||
-							dlssTeardownResult == Streamline::DLSSResourceTeardownResult::FailedAfterMutation) {
-							MarkSubmitStageDeviceLostIfDeviceRemoved("upscale method DLSS resource teardown");
-						}
-						return false;
 					}
 				} else if (previousUpscaleMode == UpscaleMethod::kFSR &&
 						   !fsrResourcesDestroyedForQuality &&
@@ -725,7 +687,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 					}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 					const bool hadFSRResources =
-						globals::game::isVR && fidelityFX.HasFSRResources();
+						fidelityFX.HasFSRResources();
 #endif
 					const auto destroyResult = fidelityFX.DestroyFSRResources(!renderScaleTransitionRelevant);
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -746,8 +708,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 					ClearVendorRuntimeResourcesDirty(UpscaleMethod::kFSR, true);
 				}
 
-				if (globals::game::isVR &&
-					!fsrResourcesDestroyedForQuality &&
+				if (!fsrResourcesDestroyedForQuality &&
 					!fsrResourcesRetainedAfterTerminalFailure &&
 					!DestroyVRIntermediateTextures())
 					return false;
@@ -785,8 +746,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 			if (!runtimeFailureFallbackCanPreserveHostFSR) {
 				const auto destroyResult = fidelityFX.DestroyFSRResources();
 #ifdef DEVBENCH_BRIDGE_ENABLED
-				if (globals::game::isVR &&
-					destroyResult == FidelityFX::LifecycleResult::Ready) {
+				if (destroyResult == FidelityFX::LifecycleResult::Ready) {
 					VRRenderScaleDevBenchBridge::RecordPhysicalMutationBoundary(
 						GetVRRenderScaleTransitionSnapshot().targetEpoch,
 						VRRenderScaleDevBenchBridge::PhysicalMutationBoundarySource::
@@ -815,7 +775,7 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 						"runtime-provider FSR resource reset")) {
 					return false;
 				}
-				if (globals::game::isVR && !canPreserveFSRResourcesForCurrentVRPlan()) {
+				if (!canPreserveFSRResourcesForCurrentVRPlan()) {
 					const auto createResult = createFSRResourcesWhenSafe();
 					if (!acceptFSRResourceLifecycleResult(
 							createResult,
@@ -850,7 +810,6 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 
 	if (!AreCommonVendorTexturesReady(a_upscalemethod)) {
 		const bool vrRelatchRecoveryRelevant =
-			globals::game::isVR &&
 			(IsVRRenderScaleTransitionSafetyRelevant(*this, a_upscalemethod) ||
 				pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
 				perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire));
@@ -1030,10 +989,9 @@ ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS()
 	auto upscaleMethod = GetRuntimeUpscaleMethod();
 	uint methodIndex = (uint)upscaleMethod;
 
-	// FSR runtime sharing and VR require typed R32_FLOAT depth instead of the
+	// The upscalers require typed R32_FLOAT depth instead of the
 	// game's typeless depth allocation.
-	if (upscaleMethod == UpscaleMethod::kFSR &&
-		(globals::game::isVR || runtimeFsrDepthTexture)) {
+	if (upscaleMethod == UpscaleMethod::kFSR) {
 		return encodeTexturesCSDepthOutput.Get(
 			L"Data/Shaders/Upscaling/EncodeTexturesCS.hlsl", { { "FSR", "" }, { "DEPTH_OUTPUT", "" } }, "cs_5_0",
 			"main", "Upscaling::EncodeTexturesDepthOutputCS");
@@ -1046,11 +1004,7 @@ ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS()
 	};
 	switch (upscaleMethod) {
 	case UpscaleMethod::kDLSS:
-		if (globals::game::isVR)
-			return getShader({ { "DLSS", "" }, { "DEPTH_OUTPUT", "" } });
-		return getShader({ { "DLSS", "" } });
-	case UpscaleMethod::kFSR:
-		return getShader({ { "FSR", "" } });
+		return getShader({ { "DLSS", "" }, { "DEPTH_OUTPUT", "" } });
 	default:
 		return getShader({});
 	}
@@ -1076,27 +1030,22 @@ ID3D11PixelShader* Upscaling::GetUnderwaterMaskUpscalePS(UnderwaterMaskUpscaleVa
 			L"Data/Shaders/Upscaling/UnderwaterMaskUpscalePS.hlsl", defines,
 			"ps_5_0", "main", "Upscaling::UnderwaterMaskUpscalePS");
 	};
-	if (globals::game::isVR) {
-		if (UnderwaterMaskUpscaleVariantUsesRawSceneDepth(a_variant))
-			return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" }, { "RAW_SCENE_DEPTH", "" } });
-		if (UnderwaterMaskUpscaleVariantUsesDynamicSceneDepth(a_variant))
-			return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" }, { "DYNAMIC_SCENE_DEPTH", "" } });
-		if (UnderwaterMaskUpscaleVariantUsesNoHMDStencil(a_variant))
-			return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" } });
-		return getShader({ { "PSHADER", "" }, { "VR", "" } });
-	}
-	return getShader({ { "PSHADER", "" } });
+	if (UnderwaterMaskUpscaleVariantUsesRawSceneDepth(a_variant))
+		return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" }, { "RAW_SCENE_DEPTH", "" } });
+	if (UnderwaterMaskUpscaleVariantUsesDynamicSceneDepth(a_variant))
+		return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" }, { "DYNAMIC_SCENE_DEPTH", "" } });
+	if (UnderwaterMaskUpscaleVariantUsesNoHMDStencil(a_variant))
+		return getShader({ { "PSHADER", "" }, { "VR", "" }, { "NO_HMD_STENCIL_MASK", "" } });
+	return getShader({ { "PSHADER", "" }, { "VR", "" } });
+
 }
 
 ID3D11PixelShader* Upscaling::GetCameraMotionVectorsPS()
 {
-	if (globals::game::isVR)
-		return cameraMotionVectorsPS.Get(
+	return cameraMotionVectorsPS.Get(
 			L"Data/Shaders/Upscaling/CameraMotionVectorsPS.hlsl", { { "PSHADER", "" }, { "VR", "" } },
 			"ps_5_0", "main", "Upscaling::CameraMotionVectorsPS");
-	return cameraMotionVectorsPS.Get(
-		L"Data/Shaders/Upscaling/CameraMotionVectorsPS.hlsl", { { "PSHADER", "" } },
-		"ps_5_0", "main", "Upscaling::CameraMotionVectorsPS");
+
 }
 
 ID3D11VertexShader* Upscaling::GetUpscaleVS()

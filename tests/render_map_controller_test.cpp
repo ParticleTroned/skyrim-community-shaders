@@ -206,7 +206,7 @@ namespace
 				{ "csxBuildManifest", unavailable },
 			},
 			.environment = {
-				{ "skyrim", BuildSkyrimModuleIdentity(true, "1.4.15.0", true) },
+				{ "skyrim", BuildSkyrimModuleIdentity("1.4.15.0", true) },
 				{ "csx", { { "name", "CommunityShaders.dll" }, { "version", "test" }, { "sha256", nullptr } } },
 				{ "runtimeRoute", "unknown" },
 				{ "modEnvironment", {
@@ -302,18 +302,14 @@ namespace
 
 	void TestRuntimeArtifactIdentity()
 	{
-		const auto vr = BuildSkyrimModuleIdentity(true, "1.4.15.0", true);
+		const auto vr = BuildSkyrimModuleIdentity("1.4.15.0", true);
 		Check(vr["name"] == "SkyrimVR.exe" && vr["version"] == "1.4.15.0", "VR identity was not retained");
-		for (const auto version : { "1.5.97.0", "1.6.629.0" }) {
-			const auto flat = BuildSkyrimModuleIdentity(false, version, false);
-			Check(flat["name"] == "SkyrimSE.exe" && flat["version"] == version, "SE/AE identity was mislabeled");
-			Check(flat["sha256"].is_null(), "unobserved executable hash was invented");
-		}
-		Check(BuildSkyrimModuleIdentity(false, "")["version"].is_null(), "missing runtime version was substituted");
-		for (const auto vrRuntime : { false, true }) {
+		Check(vr["sha256"].is_null(), "unobserved executable hash was invented");
+		Check(BuildSkyrimModuleIdentity("")["version"].is_null(), "missing runtime version was substituted");
+		{
 			bool rejected = false;
 			try {
-				BuildSkyrimModuleIdentity(vrRuntime, "observed-version", !vrRuntime);
+				BuildSkyrimModuleIdentity("observed-version", false);
 			} catch (const std::invalid_argument&) {
 				rejected = true;
 			}

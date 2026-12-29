@@ -15,7 +15,6 @@ namespace globals
 	State* state = nullptr;
 	namespace game
 	{
-		bool isVR = false;
 	}
 }
 
@@ -47,13 +46,11 @@ struct Upscaling
 		MenuContext,
 		GamePaused,
 		TemporalSourceStale,
-		FrameGeneration,
 		StereoPreflightFailed,
 		CombatPause
 	};
 	struct Settings
 	{
-		uint32_t frameGenerationMode = 0;
 		uint64_t key = 12;
 	} settings;
 	struct NeuralStereoRouteSnapshot
@@ -65,7 +62,6 @@ struct Upscaling
 		uint32_t arrangement = 0;
 		uint32_t insertionPoint = 0;
 		bool requested = false, eligible = false, sourceBatchEligible = false, sourceSignatureProven = false;
-		bool frameGenerationActive = false, frameGenerationGatePassed = false;
 		bool hardMenuBlocked = false, menuContinuityAllowed = false;
 		bool pairComplete = false;
 		NeuralRendering::TemporalAdmissionResult temporalAdmission{};
@@ -85,7 +81,7 @@ struct Upscaling
 	uint32_t mainFullResolutionNeuralPreparationFrame = std::numeric_limits<uint32_t>::max();
 	uint64_t vrDLSSRuntimeResourceGeneration = 5;
 	NeuralRendering::RenderingMode mode = NeuralRendering::RenderingMode::FullResolution;
-	bool requested = true, presentation = false, hardMenu = false, transition = false, frameGeneration = false;
+	bool requested = true, presentation = false, hardMenu = false, transition = false;
 	bool dimensionsAvailable = true, guidePreparationSucceeds = true, guidePreparationThrows = false;
 	bool guidePreparationThrowsUnknown = false;
 	uint32_t guideCopies = 0, captureFrames = 0, resets = 0, publications = 0;
@@ -102,8 +98,6 @@ struct Upscaling
 	auto GetNeuralRenderingArrangement() const { return NeuralRendering::ResolvePipelineArrangement(mode); }
 	bool IsPresentationUpscalingActive() const { return presentation; }
 	bool IsNeuralRenderingInsertionTransitionBlocked() const { return transition; }
-	bool IsFrameGenerationDx12PathActive() const { return frameGeneration; }
-	bool IsNeuralRenderingFrameGenerationBlocked() const noexcept;
 	auto BuildNeuralTemporalAdmission(NeuralStereoRouteRole, bool blocked, bool continuity) const
 	{
 		auto inputs = world;
@@ -177,10 +171,8 @@ namespace
 					route.disposition == Upscaling::NeuralStereoPairDisposition::NormalDLSSPair && route.fallbackReason == reason,
 			"Failed preparation must report its reason without claiming an NR attempt, bypass or commit");
 		Require(route.temporalAdmission.currentFrame == state.frameCount && route.hardMenuBlocked == upscaling.hardMenu &&
-					route.menuContinuityAllowed == !upscaling.hardMenu &&
-					route.frameGenerationActive == (upscaling.frameGeneration || (!globals::game::isVR && upscaling.settings.frameGenerationMode != 0)) &&
-					route.frameGenerationGatePassed == !route.frameGenerationActive,
-			"Preparation fallback must preserve the current admission and frame-generation evidence");
+					route.menuContinuityAllowed == !upscaling.hardMenu,
+			"Preparation fallback must preserve the current admission");
 	}
 }
 
@@ -257,18 +249,16 @@ int main()
 		upscaling.PrepareMainFullResolutionNeuralFrame();
 		Require(upscaling.mainFinalLdrNeuralState.ready, "Paused fresh world remains valid");
 
-		for (int gate = 0; gate < 9; ++gate) {
+		for (int gate = 0; gate < 7; ++gate) {
 			NextFrame(upscaling, state);
 			upscaling.mainFinalLdrNeuralState = {};
 			upscaling.requested = gate != 0;
 			upscaling.presentation = gate == 1;
 			upscaling.mode = gate == 2 ? NeuralRendering::RenderingMode::Foveated : NeuralRendering::RenderingMode::FullResolution;
 			upscaling.transition = gate == 3;
-			upscaling.frameGeneration = gate == 4;
-			upscaling.hardMenu = gate == 5;
-			upscaling.settings.frameGenerationMode = gate == 6 ? 1u : 0u;
-			upscaling.world.worldFrameStateAvailable = gate != 7;
-			upscaling.world.combatPaused = gate == 8;
+			upscaling.hardMenu = gate == 4;
+			upscaling.world.worldFrameStateAvailable = gate != 5;
+			upscaling.world.combatPaused = gate == 6;
 			const auto before = upscaling.guideCopies;
 			const auto publications = upscaling.publications;
 			const auto captures = upscaling.captureFrames;
@@ -282,10 +272,9 @@ int main()
 				Require(upscaling.publications == publications + 1 && upscaling.captureFrames == captures + 1,
 					"An active route refused before guide preparation must publish its capture decision");
 				const auto reason = gate == 3 ? Upscaling::NeuralStereoFallbackReason::RouteIneligible :
-				                    gate == 5 ? Upscaling::NeuralStereoFallbackReason::MenuContext :
-				                    gate == 7 ? Upscaling::NeuralStereoFallbackReason::TemporalSourceStale :
-				                    gate == 8 ? Upscaling::NeuralStereoFallbackReason::CombatPause :
-				                                Upscaling::NeuralStereoFallbackReason::FrameGeneration;
+				                    gate == 4 ? Upscaling::NeuralStereoFallbackReason::MenuContext :
+				                    gate == 5 ? Upscaling::NeuralStereoFallbackReason::TemporalSourceStale :
+				                    Upscaling::NeuralStereoFallbackReason::CombatPause;
 				RequireNoAttemptFallback(upscaling, state, reason);
 			}
 		}
@@ -307,23 +296,6 @@ int main()
 			Require(fsr.guideCopies == (finalScene ? 1u : 0u), "Repeated FSR hooks must not add guide copies");
 		}
 
-		for (const bool isVR : { false, true }) {
-			globals::game::isVR = isVR;
-			for (const uint32_t savedMode : { 0u, 1u, 2u }) {
-				for (const bool dx12Owned : { false, true }) {
-					Upscaling preset;
-					preset.settings.frameGenerationMode = savedMode;
-					preset.frameGeneration = dx12Owned;
-					NextFrame(preset, state);
-					preset.PrepareMainFullResolutionNeuralFrame();
-					const bool blocked = dx12Owned || (!isVR && savedMode != 0);
-					Require(preset.mainFinalLdrNeuralState.ready == !blocked && preset.guideCopies == (blocked ? 0u : 1u),
-						"Saved frame-generation preferences must not block VR NR; flat requests and DX12 ownership must still block");
-					if (blocked)
-						RequireNoAttemptFallback(preset, state, Upscaling::NeuralStereoFallbackReason::FrameGeneration);
-				}
-			}
-		}
 		std::cout << "Full-resolution preparation lifecycle passed\n";
 		return 0;
 	} catch (const std::exception& error) {

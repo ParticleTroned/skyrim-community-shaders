@@ -1,6 +1,5 @@
 #include "Menu/PerformanceTuningController.h"
 #include "Menu/PerformanceTuningStatistics.h"
-#include "Utils/FlatFrameTiming.h"
 #include "Utils/VRFrameTiming.h"
 #include "Utils/VanityCamera.h"
 
@@ -81,6 +80,8 @@ namespace
 		timing.gameCpuSampleMs = 4.0f;
 		timing.hasGameGpuSample = true;
 		timing.hasGameCpuSample = true;
+		timing.sampleFrameCount = timing.vrLatestFrameIndex = frame;
+		timing.vrSamples.push_back({ .frameIndex = frame, .frameMs = frameMs, .gpuMs = timing.gameGpuSampleMs, .cpuMs = timing.gameCpuSampleMs, .hasFrame = true, .hasGpu = true, .hasCpu = true });
 		return timing;
 	}
 
@@ -159,33 +160,22 @@ namespace
 		Near(GetFeatureCostRemainingSeconds(state, totalSeconds), 0.0, "completed run must have no measurement countdown");
 	}
 
-	void TestBlockBoundaries(bool flatTiming)
+	void TestBlockBoundaries()
 	{
 		FeatureCostSample sample;
 		auto timing = Timing(1);
-		timing.flatTiming = flatTiming;
-		timing.flatTimingEpoch = 7;
+		ResetFeatureCostSampleWindow(sample, timing);
 		const std::array frameTimes{ 17.0f, 33.0f, 731.0f, 19.0f, 41.0f };
-		std::vector<Util::FlatFrameTiming::Sample> delayed;
 		SampleResult result = SampleResult::Pending;
 		std::size_t index = 0;
 		while (result != SampleResult::Complete) {
-			timing.frameCount = static_cast<std::uint32_t>(index + 1);
-			timing.flatPresentId = index;
-			timing.frameSampleMs = frameTimes[index % frameTimes.size()];
+			timing = Timing(static_cast<std::uint32_t>(index + 2), frameTimes[index % frameTimes.size()]);
 			result = AddFeatureCostSample(sample, timing);
 			Require(result != SampleResult::Interrupted, "contiguous frames must not interrupt a measurement");
-			delayed.push_back({ index + 1, timing.frameCount, 4.0f, 6.0f, true, true, true });
 			++index;
 		}
 		Near(sample.sampledDurationMs, 3000.0, "crossing the last block must clamp to three seconds");
 		Require(sample.frame.blocks.size() == 6, "measurement must contain six blocks");
-		if (flatTiming) {
-			timing.flatPresentId = index;
-			timing.flatSamples = delayed;
-			ResolveFlatFeatureCostSamples(sample, timing, true);
-			Require(sample.pendingFlatSamples.empty(), "delayed query weights must all resolve");
-		}
 		for (std::size_t block = 0; block < sample.frame.blocks.size(); ++block) {
 			Near(sample.frame.blocks[block].sum, 500.0, "variable frames must partition each block at 500 ms");
 			Near(sample.gameGpu.blocks[block].sampleWeight, sample.frame.blocks[block].sampleWeight,
@@ -240,7 +230,7 @@ namespace
 		Require(state.phase == Phase::MeasuringTest, "comparison retry must resume after its full wait");
 		UpdateFeatureCostMeasurement(&feature, state, Timing(9), state.phaseStartTime + 0.1);
 		auto invalid = Timing(10);
-		invalid.hasFrameSample = false;
+		invalid.vrSamples.back().hasFrame = invalid.hasFrameSample = false;
 		UpdateFeatureCostMeasurement(&feature, state, invalid, state.phaseStartTime + 0.2);
 		Require(state.phase == Phase::MeasuringTest && state.testSample.sampledDurationMs == 0.0,
 			"invalid timing must restart only the comparison window");
@@ -295,17 +285,16 @@ namespace
 			Require(status.at("phase") == "initial_cooldown", "active status must retain phase identity");
 		}
 		auto timing = Timing(7);
-		timing.flatTiming = true;
+		timing.vrTimingEpoch = 23;
 		timing.sampleFrameCount = 5;
-		timing.samplePresentId = 23;
 		RecordFeatureCostTrace(timing, 100.0, 100.0, 100.0, "measuring_current", "Upscaling");
 		RecordFeatureCostTrace(timing, 100.05, 100.0, 100.0, "measuring_current", "Upscaling");
 		Require(g_featureCostTrace.size() == 1, "DevBench trace must retain its bounded sampling interval");
 		timing.hasGameCpuSample = false;
 		RecordFeatureCostTrace(timing, 100.125, 100.0, 100.0, "measuring_current", "Upscaling");
 		const auto& sample = g_featureCostTrace.back();
-		Require(sample.flatTiming && sample.sampleFrameCount == 5 && sample.samplePresentId == 23,
-			"DevBench trace must retain delayed CPU/GPU source identity");
+		Require(sample.sampleFrameCount == 5 && sample.vrTimingEpoch == 23,
+			"DevBench trace must retain compositor frame identity and epoch");
 		Require(sample.hasFrame && sample.hasGameGpu && !sample.hasGameCpu && sample.gameCpuMs == 0.0f,
 			"DevBench trace must retain missing metric semantics");
 		const auto lastSequence = sample.sequence;
@@ -342,7 +331,7 @@ namespace
 		feature.shortName = "TerrainBlending";
 		auto state = Begin(feature);
 		auto timing = Timing(500);
-		timing.vrTiming = true;
+		timing.vrSamples.clear();
 		timing.vrTimingEpoch = 7;
 		timing.vrLatestFrameIndex = 100;
 		UpdateFeatureCostMeasurement(&feature, state, timing, 2.0);
@@ -403,9 +392,11 @@ namespace
 	{
 		FeatureCostSample current;
 		FeatureCostSample comparison;
-		for (std::uint32_t frame = 1; frame <= 30; ++frame) {
+		ResetFeatureCostSampleWindow(current, Timing(1));
+		ResetFeatureCostSampleWindow(comparison, Timing(1));
+		for (std::uint32_t frame = 2; frame <= 31; ++frame) {
 			auto timing = Timing(frame);
-			timing.hasGameCpuSample = frame > 3;
+			timing.vrSamples.back().hasCpu = timing.hasGameCpuSample = frame > 4;
 			AddFeatureCostSample(current, timing);
 			AddFeatureCostSample(comparison, Timing(frame));
 		}
@@ -477,8 +468,7 @@ int main()
 	try {
 		TestProtocol("TerrainBlending", 3.0, 12.0);
 		TestProtocol("Upscaling", 10.0, 19.0);
-		TestBlockBoundaries(false);
-		TestBlockBoundaries(true);
+		TestBlockBoundaries();
 		TestReadinessAndInterruptions("TerrainBlending", 3.0);
 		TestReadinessAndInterruptions("Upscaling", 10.0);
 		TestRestorationAndCancellation();

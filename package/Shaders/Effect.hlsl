@@ -46,9 +46,7 @@ struct VS_INPUT
 	float4 BoneWeights: BLENDWEIGHT0;
 	float4 BoneIndices: BLENDINDICES0;
 #	endif
-#	if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR
 };
 #endif
 
@@ -95,37 +93,23 @@ struct VS_OUTPUT
 	float3 ScreenSpaceNormal: TEXCOORD7;
 #	endif
 #endif
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
 	uint EyeIndex: EYEIDX0;
-#endif  // VR
 };
 
 #ifdef VSHADER
 cbuffer VS_PerFrame : register(b12)
 {
-#	if !defined(VR)
-	row_major float4x4 ScreenProj[1] : packoffset(c0);
-	row_major float4x4 Proj[1] : packoffset(c4);
-	row_major float4x4 ViewProj[1] : packoffset(c8);
-#		if defined(SKINNED)
-	float3 BonesPivot[1] : packoffset(c40);
-#			if defined(MOTIONVECTORS_NORMALS)
-	float3 PreviousBonesPivot[1] : packoffset(c41);
-#			endif  // MOTIONVECTORS_NORMALS
-#		endif      // SKINNED
-#	else
 	row_major float4x4 ScreenProj[2] : packoffset(c0);
 	row_major float4x4 Proj[2] : packoffset(c8);
 	row_major float4x4 ViewProj[2] : packoffset(c16);
-#		if defined(SKINNED)
+#	if defined(SKINNED)
 	float3 BonesPivot[2] : packoffset(c80);
-#			if defined(MOTIONVECTORS_NORMALS)
+#		if defined(MOTIONVECTORS_NORMALS)
 	float3 PreviousBonesPivot[2] : packoffset(c82);
-#			endif  // MOTIONVECTORS_NORMALS
-#		endif      // SKINNED
-#	endif          // VR
+#		endif  // MOTIONVECTORS_NORMALS
+#	endif      // SKINNED
 };
 
 cbuffer PerTechnique : register(b0)
@@ -144,21 +128,12 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	row_major float3x4 World[1] : packoffset(c0);
-	row_major float3x4 PreviousWorld[1] : packoffset(c3);
-	float4 MatProj[3] : packoffset(c6);
-	float4 EyePosition[1] : packoffset(c12);
-	float4 PosAdjust[1] : packoffset(c13);
-	float4 TexcoordOffsetMembrane : packoffset(c14);
-#	else
 	row_major float3x4 World[2] : packoffset(c0);
 	row_major float3x4 PreviousWorld[2] : packoffset(c6);
 	float4 MatProj[3] : packoffset(c12);
 	float4 EyePosition[2] : packoffset(c21);
 	float4 PosAdjust[2] : packoffset(c23);
 	float4 TexcoordOffsetMembrane : packoffset(c25);
-#	endif  // VR
 }
 
 cbuffer IndexedTexcoordBuffer : register(b11)
@@ -210,9 +185,7 @@ VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
 		input.InstanceID
-#	endif  // VR
 	);
 	precise float4 inputPosition = float4(input.Position.xyz, 1.0);
 
@@ -412,13 +385,11 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.PreviousWorldPosition = previousWorldPosition;
 #	endif
 
-#	ifdef VR
 	vsout.EyeIndex = eyeIndex;
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.Position, eyeIndex);
 	vsout.Position = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 	return vsout;
 }
 #endif
@@ -469,13 +440,6 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
-#	if !defined(VR)
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif  // !VR
-
 cbuffer PerTechnique : register(b0)
 {
 	float4 CameraDataEffect : packoffset(c0);
@@ -492,20 +456,6 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	float4 PLightPositionX[1] : packoffset(c0);
-	float4 PLightPositionY[1] : packoffset(c1);
-	float4 PLightPositionZ[1] : packoffset(c2);
-	float4 PLightingRadiusInverseSquared : packoffset(c3);
-	float4 PLightColorR : packoffset(c4);
-	float4 PLightColorG : packoffset(c5);
-	float4 PLightColorB : packoffset(c6);
-	float4 DLightColor : packoffset(c7);
-	float4 PropertyColor : packoffset(c8);
-	float4 AlphaTestRef : packoffset(c9);
-	float4 MembraneRimColor : packoffset(c10);
-	float4 MembraneVars : packoffset(c11);
-#	else
 	float4 PLightPositionX[2] : packoffset(c0);
 	float4 PLightPositionY[2] : packoffset(c2);
 	float4 PLightPositionZ[2] : packoffset(c4);
@@ -518,7 +468,6 @@ cbuffer PerGeometry : register(b2)
 	float4 AlphaTestRef : packoffset(c12);
 	float4 MembraneRimColor : packoffset(c13);
 	float4 MembraneVars : packoffset(c14);
-#	endif
 };
 
 #	if defined(LIGHT_LIMIT_FIX)
@@ -630,11 +579,7 @@ float GetEffectSkylightingDiffuse(float3 worldPosition, uint eyeIndex)
 #	if defined(SKYLIGHTING)
 	[branch] if (!SharedData::InInterior)
 	{
-#		if defined(VR)
 		float3 positionMSSkylight = worldPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#		else
-		float3 positionMSSkylight = worldPosition;
-#		endif
 		sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
 		skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, ShadowSampling::LightingSampleNormal, Skylighting::GetFadeOutFactor(positionMSSkylight));
 	}
@@ -787,11 +732,7 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
 
-#	if !defined(VR)
-	uint eyeIndex = 0;
-#	else
 	uint eyeIndex = input.EyeIndex;
-#	endif  // !VR
 
 	float4 fogMul = 1;
 #	if !defined(MULTBLEND)

@@ -140,43 +140,22 @@ T skyrim_cast(U* value)
 
 namespace
 {
-	enum class Runtime
-	{
-		SE,
-		AE,
-		VR
-	};
-	Runtime runtime = Runtime::SE;
 	bool hooksInstalled = false;
-	RE::Sky* nativeSky = nullptr;
-	std::array<int, 3> releaseCalls{};
-
-	void ReleaseModel(RE::ModelDBHandle::U_Entry* entry)
-	{
-		Check(runtime == Runtime::AE, "AE release used on SE/VR");
-		Check(nativeSky && !nativeSky->auroraModel, "AE release retained the handle");
-		Check(entry && entry->references == 1, "invalid or repeated model release");
-		--entry->references;
-		++releaseCalls[static_cast<int>(runtime)];
-	}
+	int releaseCalls = 0;
 
 	RE::ModelDBHandle* ResetModel(RE::ModelDBHandle* handle, RE::ModelDBHandle::U_Entry* replacement)
 	{
-		Check(runtime != Runtime::AE && replacement == nullptr, "incorrect model reset runtime or replacement");
+		Check(replacement == nullptr, "unexpected model replacement");
 		Check(handle->entry && handle->entry->references == 1, "invalid or repeated model reset");
 		--handle->entry->references;
 		handle->entry = nullptr;
-		++releaseCalls[static_cast<int>(runtime)];
+		++releaseCalls;
 		return handle;
 	}
 }
 
 namespace REL
 {
-	struct Module
-	{
-		static bool IsAE() { return runtime == Runtime::AE; }
-	};
 	struct ID
 	{
 		int value;
@@ -190,13 +169,8 @@ namespace REL
 		Relocation() = default;
 		explicit Relocation(ID id)
 		{
-			if constexpr (std::is_same_v<Pointer, decltype(&ReleaseModel)>) {
-				Check(id.value == 15443, "wrong AE model-release ID");
-				target = &ReleaseModel;
-			} else {
-				Check(id.value == 25746, "wrong SE/VR model-reset ID");
-				target = &ResetModel;
-			}
+			Check(id.value == 25746, "wrong VR model-reset ID");
+			target = &ResetModel;
 		}
 		std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(target); }
 		template <class... Args>
@@ -226,7 +200,6 @@ namespace
 	void NativeForceWeather(RE::Sky* sky, RE::TESWeather* weather, bool isOverride)
 	{
 		Check(sky != nullptr, "null sky reached the engine");
-		nativeSky = sky;
 		++sky->nativeForces;
 		sky->currentWeather = weather;
 		sky->overrideWeather = isOverride ? weather : nullptr;
@@ -257,8 +230,7 @@ namespace
 		SetWeatherHook::func.target = &NativeSetWeather;
 		g_lockedWeather = nullptr;
 		g_weatherLockActive = false;
-		nativeSky = nullptr;
-		releaseCalls = {};
+		releaseCalls = 0;
 	}
 }
 
@@ -329,32 +301,29 @@ namespace
 
 	void DirectAndConsoleCalls()
 	{
-		for (auto selectedRuntime : { Runtime::SE, Runtime::AE, Runtime::VR }) {
-			runtime = selectedRuntime;
-			for (int hookState : { 0, 1, 2 }) {
-				SetHookState(hookState);
-				Fixture f;
-				EditorWindow::ForceWeather(&f.sky, &f.second, false);
-				Check(f.sky.nativeForces == 1 && f.sky.currentWeather == &f.second &&
-						  !f.sky.overrideWeather && f.sky.defaultWeather == &f.second,
-					"preview force semantics changed");
-				Check(f.sky.entryCalls == (hookState == 0 ? 1 : 0), "saved native entry was not used");
-				f.CheckRefreshed();
-				Check(releaseCalls[static_cast<int>(runtime)] == 1, "model release used the wrong runtime");
-
-				EditorWindow::ForceWeather(&f.sky, nullptr, false);
-				Check(!f.sky.currentWeather && !f.sky.overrideWeather, "null weather reset was lost");
-				f.CheckRefreshed(2);
-				Check(releaseCalls[static_cast<int>(runtime)] == 1, "empty model handle was released again");
-			}
-
-			SetHookState(2);
+		for (int hookState : { 0, 1, 2 }) {
+			SetHookState(hookState);
 			Fixture f;
-			f.sky.ForceWeather(&f.second, true);
-			Check(f.sky.entryCalls == 1 && f.sky.nativeForces == 1 && f.sky.overrideWeather == &f.second,
-				"external forced weather recursed or changed its override");
+			EditorWindow::ForceWeather(&f.sky, &f.second, false);
+			Check(f.sky.nativeForces == 1 && f.sky.currentWeather == &f.second &&
+					  !f.sky.overrideWeather && f.sky.defaultWeather == &f.second,
+				"preview force semantics changed");
+			Check(f.sky.entryCalls == (hookState == 0 ? 1 : 0), "saved native entry was not used");
 			f.CheckRefreshed();
+			Check(releaseCalls == 1, "model handle must be released exactly once");
+
+			EditorWindow::ForceWeather(&f.sky, nullptr, false);
+			Check(!f.sky.currentWeather && !f.sky.overrideWeather, "null weather reset was lost");
+			f.CheckRefreshed(2);
+			Check(releaseCalls == 1, "empty model handle was released again");
 		}
+
+		SetHookState(2);
+		Fixture f;
+		f.sky.ForceWeather(&f.second, true);
+		Check(f.sky.entryCalls == 1 && f.sky.nativeForces == 1 && f.sky.overrideWeather == &f.second,
+			"external forced weather recursed or changed its override");
+		f.CheckRefreshed();
 	}
 
 	void LockEnforcement()
@@ -388,28 +357,25 @@ namespace
 
 	void PendingAndAbsentModels()
 	{
-		for (auto selectedRuntime : { Runtime::SE, Runtime::AE, Runtime::VR }) {
-			runtime = selectedRuntime;
-			SetHookState(2);
-			RE::Sky sky;
-			RE::TESWeather weather;
-			RE::ModelDBHandle::U_Entry request;
-			sky.auroraModel.entry = &request;
-			EditorWindow::ForceWeather(&sky, &weather, true);
-			Check(!sky.auroraModel && request.references == 0 && sky.root->detaches == 0,
-				"pending model was not canceled without an attached node");
-			sky.root.reset();
-			sky.auroraRoot = std::make_shared<RE::NiNode>();
-			std::weak_ptr<RE::NiNode> orphan = sky.auroraRoot;
-			EditorWindow::ForceWeather(&sky, &weather, false);
-			Check(orphan.expired() && !sky.auroraRoot, "missing sky root prevented model cleanup");
-			EditorWindow::ForceWeather(nullptr, &weather, false);
-			Util::RefreshForcedWeatherSky(nullptr);
-			ReapplyWeatherLock(nullptr, &weather);
-			ReapplyWeatherLock(&sky, nullptr);
-			Check(sky.nativeForces == 2 && releaseCalls[static_cast<int>(runtime)] == 1,
-				"null inputs or empty handles invoked extra engine work");
-		}
+		SetHookState(2);
+		RE::Sky sky;
+		RE::TESWeather weather;
+		RE::ModelDBHandle::U_Entry request;
+		sky.auroraModel.entry = &request;
+		EditorWindow::ForceWeather(&sky, &weather, true);
+		Check(!sky.auroraModel && request.references == 0 && sky.root->detaches == 0,
+			"pending model was not canceled without an attached node");
+		sky.root.reset();
+		sky.auroraRoot = std::make_shared<RE::NiNode>();
+		std::weak_ptr<RE::NiNode> orphan = sky.auroraRoot;
+		EditorWindow::ForceWeather(&sky, &weather, false);
+		Check(orphan.expired() && !sky.auroraRoot, "missing sky root prevented model cleanup");
+		EditorWindow::ForceWeather(nullptr, &weather, false);
+		Util::RefreshForcedWeatherSky(nullptr);
+		ReapplyWeatherLock(nullptr, &weather);
+		ReapplyWeatherLock(&sky, nullptr);
+		Check(sky.nativeForces == 2 && releaseCalls == 1,
+			"null inputs or empty handles invoked extra engine work");
 	}
 
 	void ClockEdits()

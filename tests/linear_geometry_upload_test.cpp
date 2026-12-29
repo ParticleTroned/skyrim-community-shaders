@@ -99,14 +99,12 @@ namespace globals
 {
 	namespace game
 	{
-		bool isVR = false;
 		struct ShadowState
 		{
 			struct Data
 			{
 				TestView* PSTexture[16]{};
-			} flat, vr;
-			Data& GetRuntimeData() { return flat; }
+			} vr;
 			Data& GetVRRuntimeData() { return vr; }
 		};
 		ShadowState* shadowState = nullptr;
@@ -137,7 +135,7 @@ namespace globals
 	}
 }
 #define GET_INSTANCE_MEMBER(value, source) \
-	auto& value = globals::game::isVR ? source->GetVRRuntimeData().value : source->GetRuntimeData().value;
+	auto& value = source->GetVRRuntimeData().value;
 struct State
 {
 #include "projected_texture_flags.h"
@@ -247,28 +245,23 @@ void CheckProjectedViews()
 	RE::BSRenderPass pass;
 	globals::game::ShadowState shadow;
 	TestView encoded{ DXGI_FORMAT::UNORM }, linear{ DXGI_FORMAT::SRGB };
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		shadow.flat.PSTexture[3] = &encoded;
-		shadow.vr.PSTexture[3] = &linear;
-		for (unsigned condition = 0; condition < 6; ++condition) {
-			globals::game::shadowState = condition == 1 ? nullptr : &shadow;
-			state.currentPixelDescriptor = condition == 2 ? 0 : projected;
-			if (condition == 3)
-				state.currentPixelDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderTechniques::Hair) << 24;
-			state.permutationData.ExtraFeatureDescriptor = unrelated | srgbBit;
-			const auto before = encoded.queries + linear.queries;
-			state.UpdateProjectedTexturePermutation(condition == 0 ? nullptr : &pass);
-			const bool query = condition >= 4;
-			Require(encoded.queries + linear.queries == before + (query ? 1 : 0));
-			Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (query && vr ? srgbBit : 0)));
-		}
-		auto& active = vr ? shadow.vr : shadow.flat;
-		for (auto* view : { &linear, &encoded, static_cast<TestView*>(nullptr), &linear }) {
-			active.PSTexture[3] = view;
-			state.UpdateProjectedTexturePermutation(&pass);
-			Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (view == &linear ? srgbBit : 0)));
-		}
+	shadow.vr.PSTexture[3] = &linear;
+	for (unsigned condition = 0; condition < 6; ++condition) {
+		globals::game::shadowState = condition == 1 ? nullptr : &shadow;
+		state.currentPixelDescriptor = condition == 2 ? 0 : projected;
+		if (condition == 3)
+			state.currentPixelDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderTechniques::Hair) << 24;
+		state.permutationData.ExtraFeatureDescriptor = unrelated | srgbBit;
+		const auto before = encoded.queries + linear.queries;
+		state.UpdateProjectedTexturePermutation(condition == 0 ? nullptr : &pass);
+		const bool query = condition >= 4;
+		Require(encoded.queries + linear.queries == before + (query ? 1 : 0));
+		Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (query ? srgbBit : 0)));
+	}
+	for (auto* view : { &linear, &encoded, static_cast<TestView*>(nullptr), &linear }) {
+		shadow.vr.PSTexture[3] = view;
+		state.UpdateProjectedTexturePermutation(&pass);
+		Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (view == &linear ? srgbBit : 0)));
 	}
 	globals::game::shadowState = nullptr;
 }

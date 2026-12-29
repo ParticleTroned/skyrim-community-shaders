@@ -173,12 +173,12 @@ namespace
 		const std::string water{ std::istreambuf_iterator<char>(waterFile), {} };
 		std::ifstream shadowFile("package/Shaders/Common/ShadowSampling.hlsli");
 		const std::string shadow{ std::istreambuf_iterator<char>(shadowFile), {} };
-		const auto source = std::string("cbuffer TestInputs : register(b0) { float4 Samples[8]; float4 CameraDataWater; };\n") +
+		const auto source = std::string("cbuffer TestInputs : register(b0) { float4 Samples[8]; };\n") +
 		                    (shadowDepth ? std::string("#include \"Common/FrameBuffer.hlsli\"\nnamespace ShadowSampling {\n") +
 											   WaterFunction(shadow, "float GetShadowDepth(") + "\n}\n" :
-										   std::string("#include \"Common/ReverseZ.hlsli\"\n#ifdef VR\n") +
+										   std::string("#include \"Common/ReverseZ.hlsli\"\n") +
 											   WaterFunction(water, "float CalculateDepthMultFromUV(") +
-											   "\n#endif\n" +
+											   "\n" +
 											   WaterFunction(water, "float ResolveScreenDepthWater(")) +
 		                    R"(
 RWBuffer<float> Output : register(u0);
@@ -186,251 +186,232 @@ RWBuffer<float> Output : register(u0);
     float4 sample = Samples[id.x];
 #ifdef TEST_SHADOW_DEPTH
     Output[id.x] = ShadowSampling::GetShadowDepth(sample.xyz, (uint)sample.w);
-#elif defined(VR)
-    Output[id.x] = CalculateDepthMultFromUV(sample.xy, ResolveScreenDepthWater(sample.z), (uint)sample.w);
 #else
-    Output[id.x] = ResolveScreenDepthWater(sample.z);
+    Output[id.x] = CalculateDepthMultFromUV(sample.xy, ResolveScreenDepthWater(sample.z), (uint)sample.w);
 #endif
 })";
 		winrt::com_ptr<ID3D11Device> device;
 		winrt::com_ptr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
-		for (bool vr : { false, true })
-			for (const auto& [reversed, reverseProjection] : { std::pair{ false, false }, std::pair{ true, true }, std::pair{ true, false } }) {
-				D3D_SHADER_MACRO defines[]{ { vr ? "VR" : "FLAT", nullptr }, { reversed ? "REVERSE_Z" : "STANDARD_Z", nullptr },
-					{ shadowDepth ? "TEST_SHADOW_DEPTH" : "TEST_WATER_PROJECTION", nullptr }, { nullptr, nullptr } };
-				PackageIncludes includes{ "package/Shaders" };
-				winrt::com_ptr<ID3DBlob> code, errors;
-				const auto result = D3DCompile(source.data(), source.size(), "WaterProjection", defines, &includes,
-					"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code.put(), errors.put());
-				if (errors)
-					std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-				Check(result);
-				winrt::com_ptr<ID3D11ShaderReflection> reflection;
-				Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
-				std::optional<D3D11ShaderTest::ConstantBuffer> frame;
-				if (vr || shadowDepth)
-					frame.emplace(device.get(), reflection.get(), "FrameBuffer::PerFrame");
-				D3D11ShaderTest::ConstantBuffer inputs(device.get(), reflection.get(), "TestInputs");
-				const auto setCameraMatrix = [&](const char* name, const std::array<Matrix, 2>& matrices) {
-					if (vr)
-						frame->SetVariable(name, matrices);
-					else
-						frame->SetVariable(name, matrices[0]);
-				};
-				std::array<Matrix, 2> projections, inverses;
-				std::array<Matrix, 2> views, viewProjections;
-				std::array<XMFLOAT4, 8> samples;
-				std::array<float, 8> expected;
-				const float nearPlane = shadowDepth ? 5.0f : 1.0f, farPlane = shadowDepth ? 50000.0f : 100000.0f;
-				for (unsigned eye = 0; eye < 2; ++eye) {
-					const auto cameraEye = vr ? eye : 0;
-					const float offset = cameraEye ? 0.03f : -0.03f;
-					const auto standard = XMMatrixPerspectiveOffCenterLH(-0.8f + offset, 1.2f + offset, -0.7f, 0.9f, nearPlane, farPlane);
-					auto native = Store(standard);
-					if (reverseProjection)
-						Depth::SetReverseProjection(native, nearPlane, farPlane);
-					projections[eye] = Store(XMMatrixTranspose(Load(native)));
-					inverses[eye] = Store(XMMatrixTranspose(XMMatrixInverse(nullptr, Load(native))));
-					const float yaw = 0.3f * cameraEye, pitch = 0.4f * cameraEye;
-					const auto cameraView = XMMatrixLookToLH(XMVectorSet(5.0f * cameraEye, -3.0f * cameraEye, 2.0f * cameraEye, 1),
-						XMVectorSet(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch), 0), XMVectorSet(0, 1, 0, 0));
-					views[eye] = Store(XMMatrixTranspose(cameraView));
-					viewProjections[eye] = Store(XMMatrixTranspose(XMMatrixMultiply(cameraView, Load(native))));
-					for (unsigned point = 0; point < 4; ++point) {
-						const float distance = shadowDepth ? std::array{ 0.0f, 10.0f, 10000.0f, 200000.0f }[point] :
-						                                     std::array{ 1.0f, 10.0f, 1000.0f, 10000.0f }[point];
-						if (shadowDepth) {
-							samples[eye * 4 + point] = { 0.3f * distance, 0.2f, distance, float(cameraEye) };
-							expected[eye * 4 + point] = XMVectorGetZ(XMVector3TransformCoord(XMLoadFloat4(&samples[eye * 4 + point]), cameraView));
-							continue;
-						}
-						const auto clip = XMVector4Transform(XMVectorSet(offset, 0.2f, distance, 1), standard);
-						const float standardDepth = XMVectorGetZ(clip) / XMVectorGetW(clip);
-						const float x = 0.25f + 0.1f * point, y = 0.35f + 0.05f * eye;
-						samples[eye * 4 + point] = { x, y, reversed ? 1.0f - standardDepth : standardDepth, float(cameraEye) };
-						if (!vr) {
-							expected[eye * 4 + point] = distance;
-							continue;
-						}
-						const auto adjusted = XMVectorSet(2 * x - 1, 2 * y - 1, standardDepth * 1.01f - 0.01f, 1);
-						const auto view = XMVector4Transform(adjusted, XMMatrixInverse(nullptr, standard));
-						expected[eye * 4 + point] = XMVectorGetX(XMVector3Length(XMVectorScale(view, 1.0f / XMVectorGetW(view))));
+		for (const auto& [reversed, reverseProjection] : { std::pair{ false, false }, std::pair{ true, true }, std::pair{ true, false } }) {
+			D3D_SHADER_MACRO defines[]{ { "VR", nullptr }, { reversed ? "REVERSE_Z" : "STANDARD_Z", nullptr },
+				{ shadowDepth ? "TEST_SHADOW_DEPTH" : "TEST_WATER_PROJECTION", nullptr }, { nullptr, nullptr } };
+			PackageIncludes includes{ "package/Shaders" };
+			winrt::com_ptr<ID3DBlob> code, errors;
+			const auto result = D3DCompile(source.data(), source.size(), "WaterProjection", defines, &includes,
+				"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code.put(), errors.put());
+			if (errors)
+				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+			Check(result);
+			winrt::com_ptr<ID3D11ShaderReflection> reflection;
+			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
+			D3D11ShaderTest::ConstantBuffer frame(device.get(), reflection.get(), "FrameBuffer::PerFrame");
+			D3D11ShaderTest::ConstantBuffer inputs(device.get(), reflection.get(), "TestInputs");
+			const auto setCameraMatrix = [&](const char* name, const std::array<Matrix, 2>& matrices) {
+				frame.SetVariable(name, matrices);
+			};
+			std::array<Matrix, 2> projections, inverses;
+			std::array<Matrix, 2> views, viewProjections;
+			std::array<XMFLOAT4, 8> samples;
+			std::array<float, 8> expected;
+			const float nearPlane = shadowDepth ? 5.0f : 1.0f, farPlane = shadowDepth ? 50000.0f : 100000.0f;
+			for (unsigned eye = 0; eye < 2; ++eye) {
+				const auto cameraEye = eye;
+				const float offset = cameraEye ? 0.03f : -0.03f;
+				const auto standard = XMMatrixPerspectiveOffCenterLH(-0.8f + offset, 1.2f + offset, -0.7f, 0.9f, nearPlane, farPlane);
+				auto native = Store(standard);
+				if (reverseProjection)
+					Depth::SetReverseProjection(native, nearPlane, farPlane);
+				projections[eye] = Store(XMMatrixTranspose(Load(native)));
+				inverses[eye] = Store(XMMatrixTranspose(XMMatrixInverse(nullptr, Load(native))));
+				const float yaw = 0.3f * cameraEye, pitch = 0.4f * cameraEye;
+				const auto cameraView = XMMatrixLookToLH(XMVectorSet(5.0f * cameraEye, -3.0f * cameraEye, 2.0f * cameraEye, 1),
+					XMVectorSet(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch), 0), XMVectorSet(0, 1, 0, 0));
+				views[eye] = Store(XMMatrixTranspose(cameraView));
+				viewProjections[eye] = Store(XMMatrixTranspose(XMMatrixMultiply(cameraView, Load(native))));
+				for (unsigned point = 0; point < 4; ++point) {
+					const float distance = shadowDepth ? std::array{ 0.0f, 10.0f, 10000.0f, 200000.0f }[point] :
+					                                     std::array{ 1.0f, 10.0f, 1000.0f, 10000.0f }[point];
+					if (shadowDepth) {
+						samples[eye * 4 + point] = { 0.3f * distance, 0.2f, distance, float(cameraEye) };
+						expected[eye * 4 + point] = XMVectorGetZ(XMVector3TransformCoord(XMLoadFloat4(&samples[eye * 4 + point]), cameraView));
+						continue;
 					}
+					const auto clip = XMVector4Transform(XMVectorSet(offset, 0.2f, distance, 1), standard);
+					const float standardDepth = XMVectorGetZ(clip) / XMVectorGetW(clip);
+					const float x = 0.25f + 0.1f * point, y = 0.35f + 0.05f * eye;
+					samples[eye * 4 + point] = { x, y, reversed ? 1.0f - standardDepth : standardDepth, float(cameraEye) };
+					const auto adjusted = XMVectorSet(2 * x - 1, 2 * y - 1, standardDepth * 1.01f - 0.01f, 1);
+					const auto view = XMVector4Transform(adjusted, XMMatrixInverse(nullptr, standard));
+					expected[eye * 4 + point] = XMVectorGetX(XMVector3Length(XMVectorScale(view, 1.0f / XMVectorGetW(view))));
 				}
-				if (reversed && frame)
-					setCameraMatrix("FrameBuffer::CameraProj", projections);
-				if (shadowDepth) {
-					setCameraMatrix("FrameBuffer::CameraView", views);
-					setCameraMatrix("FrameBuffer::CameraViewProj", viewProjections);
-				} else if (vr)
-					setCameraMatrix("FrameBuffer::CameraProjInverse", inverses);
-				else
-					inputs.SetVariable("CameraDataWater", XMFLOAT4{ farPlane, nearPlane, farPlane - nearPlane, farPlane * nearPlane });
-				inputs.SetVariable("Samples", samples);
-				if (frame)
-					frame->Bind(context.get());
-				inputs.Bind(context.get());
-				winrt::com_ptr<ID3D11ComputeShader> shader;
-				Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put()));
-				Util::SetResourceName(shader.get(), "ReverseZDepthTest::WaterProjection");
-				D3D11_BUFFER_DESC desc{};
-				desc.ByteWidth = sizeof(expected);
-				desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-				winrt::com_ptr<ID3D11Buffer> output, staging;
-				Check(device->CreateBuffer(&desc, nullptr, output.put()));
-				Util::SetResourceName(output.get(), "ReverseZDepthTest::WaterOutput");
-				D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
-				view.Format = DXGI_FORMAT_R32_FLOAT;
-				view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-				view.Buffer.NumElements = static_cast<UINT>(expected.size());
-				winrt::com_ptr<ID3D11UnorderedAccessView> uav;
-				Check(device->CreateUnorderedAccessView(output.get(), &view, uav.put()));
-				Util::SetResourceName(uav.get(), "ReverseZDepthTest::WaterOutput UAV");
-				desc.BindFlags = 0;
-				desc.Usage = D3D11_USAGE_STAGING;
-				desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-				Check(device->CreateBuffer(&desc, nullptr, staging.put()));
-				Util::SetResourceName(staging.get(), "ReverseZDepthTest::WaterReadback");
-				auto* rawView = uav.get();
-				context->CSSetUnorderedAccessViews(0, 1, &rawView, nullptr);
-				context->CSSetShader(shader.get(), nullptr, 0);
-				context->Dispatch(1, 1, 1);
-				context->ClearState();
-				context->CopyResource(staging.get(), output.get());
-				D3D11_MAPPED_SUBRESOURCE mapped{};
-				Check(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped));
-				std::array<float, 8> actual;
-				std::memcpy(actual.data(), mapped.pData, sizeof(actual));
-				context->Unmap(staging.get(), 0);
-				for (size_t i = 0; i < actual.size(); ++i)
-					Require(std::isfinite(actual[i]) && std::abs(actual[i] - expected[i]) <= std::max(1e-4f, std::abs(expected[i]) * (shadowDepth ? 1e-5f : 0.005f)),
-						shadowDepth ? "Shadow cascade distance does not match the receiver's view-space depth" :
-									  "Water adjusted depth is incompatible with its eye inverse");
 			}
+			if (reversed)
+				setCameraMatrix("FrameBuffer::CameraProj", projections);
+			if (shadowDepth) {
+				setCameraMatrix("FrameBuffer::CameraView", views);
+				setCameraMatrix("FrameBuffer::CameraViewProj", viewProjections);
+			} else {
+				setCameraMatrix("FrameBuffer::CameraProjInverse", inverses);
+			}
+			inputs.SetVariable("Samples", samples);
+			frame.Bind(context.get());
+			inputs.Bind(context.get());
+			winrt::com_ptr<ID3D11ComputeShader> shader;
+			Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put()));
+			Util::SetResourceName(shader.get(), "ReverseZDepthTest::WaterProjection");
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = sizeof(expected);
+			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+			winrt::com_ptr<ID3D11Buffer> output, staging;
+			Check(device->CreateBuffer(&desc, nullptr, output.put()));
+			Util::SetResourceName(output.get(), "ReverseZDepthTest::WaterOutput");
+			D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
+			view.Format = DXGI_FORMAT_R32_FLOAT;
+			view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+			view.Buffer.NumElements = static_cast<UINT>(expected.size());
+			winrt::com_ptr<ID3D11UnorderedAccessView> uav;
+			Check(device->CreateUnorderedAccessView(output.get(), &view, uav.put()));
+			Util::SetResourceName(uav.get(), "ReverseZDepthTest::WaterOutput UAV");
+			desc.BindFlags = 0;
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			Check(device->CreateBuffer(&desc, nullptr, staging.put()));
+			Util::SetResourceName(staging.get(), "ReverseZDepthTest::WaterReadback");
+			auto* rawView = uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &rawView, nullptr);
+			context->CSSetShader(shader.get(), nullptr, 0);
+			context->Dispatch(1, 1, 1);
+			context->ClearState();
+			context->CopyResource(staging.get(), output.get());
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			Check(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped));
+			std::array<float, 8> actual;
+			std::memcpy(actual.data(), mapped.pData, sizeof(actual));
+			context->Unmap(staging.get(), 0);
+			for (size_t i = 0; i < actual.size(); ++i)
+				Require(std::isfinite(actual[i]) && std::abs(actual[i] - expected[i]) <= std::max(1e-4f, std::abs(expected[i]) * (shadowDepth ? 1e-5f : 0.005f)),
+					shadowDepth ? "Shadow cascade distance does not match the receiver's view-space depth" :
+								  "Water adjusted depth is incompatible with its eye inverse");
+		}
 	}
 	void TestWaterShaders()
 	{
 		unsigned count = 0;
-		for (bool vr : { false, true })
-			for (bool reversed : { false, true })
-				for (bool unified : { false, true })
-					for (const auto& [technique, alphaDepth, flowmap] : {
-							 std::tuple{ "SIMPLE", false, false }, std::tuple{ "STENCIL", false, false },
-							 std::tuple{ "LOD", false, false }, std::tuple{ "UNDERWATER", false, false },
-							 std::tuple{ "SPECULAR", false, false }, std::tuple{ "SPECULAR", true, false },
-							 std::tuple{ "SPECULAR", false, true } })
-						for (const char* stage : { "VSHADER", "PSHADER" }) {
-							std::vector<D3D_SHADER_MACRO> defines{ { stage, nullptr }, { "WATER", nullptr }, { "FOG", nullptr },
-								{ technique, nullptr }, { "NUM_SPECULAR_LIGHTS", "0" }, { "VC", nullptr } };
-							if (std::strcmp(technique, "SPECULAR") == 0 || std::strcmp(technique, "UNDERWATER") == 0) {
-								defines.push_back({ "DEPTH", nullptr });
-								defines.push_back({ "REFRACTIONS", nullptr });
-								defines.push_back({ "NORMAL_TEXCOORD", nullptr });
-							}
-							if (alphaDepth)
-								defines.push_back({ "VERTEX_ALPHA_DEPTH", nullptr });
-							if (flowmap)
-								defines.push_back({ "FLOWMAP", nullptr });
-							if (vr)
-								defines.push_back({ "VR", nullptr });
-							if (reversed)
-								defines.push_back({ "REVERSE_Z", nullptr });
-							if (unified)
-								defines.push_back({ "UNIFIED_WATER", nullptr });
-							defines.push_back({ nullptr, nullptr });
-							PackageIncludes includes{ "package/Shaders" };
-							winrt::com_ptr<ID3DBlob> code, errors;
-							const auto result = D3DCompileFromFile(L"package/Shaders/Water.hlsl", defines.data(), &includes, "main",
-								std::strcmp(stage, "VSHADER") == 0 ? "vs_5_0" : "ps_5_0",
-								D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code.put(), errors.put());
-							if (FAILED(result) && errors)
-								std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-							Require(SUCCEEDED(result), "Production Water shader failed to compile");
-							++count;
+		for (bool reversed : { false, true })
+			for (bool unified : { false, true })
+				for (const auto& [technique, alphaDepth, flowmap] : {
+						 std::tuple{ "SIMPLE", false, false }, std::tuple{ "STENCIL", false, false },
+						 std::tuple{ "LOD", false, false }, std::tuple{ "UNDERWATER", false, false },
+						 std::tuple{ "SPECULAR", false, false }, std::tuple{ "SPECULAR", true, false },
+						 std::tuple{ "SPECULAR", false, true } })
+					for (const char* stage : { "VSHADER", "PSHADER" }) {
+						std::vector<D3D_SHADER_MACRO> defines{ { stage, nullptr }, { "WATER", nullptr }, { "FOG", nullptr },
+							{ technique, nullptr }, { "NUM_SPECULAR_LIGHTS", "0" }, { "VC", nullptr } };
+						if (std::strcmp(technique, "SPECULAR") == 0 || std::strcmp(technique, "UNDERWATER") == 0) {
+							defines.push_back({ "DEPTH", nullptr });
+							defines.push_back({ "REFRACTIONS", nullptr });
+							defines.push_back({ "NORMAL_TEXCOORD", nullptr });
 						}
-		std::cout << "Water: " << count << " flat/VR, depth and readiness shader variants compiled\n";
+						if (alphaDepth)
+							defines.push_back({ "VERTEX_ALPHA_DEPTH", nullptr });
+						if (flowmap)
+							defines.push_back({ "FLOWMAP", nullptr });
+						defines.push_back({ "VR", nullptr });
+						if (reversed)
+							defines.push_back({ "REVERSE_Z", nullptr });
+						if (unified)
+							defines.push_back({ "UNIFIED_WATER", nullptr });
+						defines.push_back({ nullptr, nullptr });
+						PackageIncludes includes{ "package/Shaders" };
+						winrt::com_ptr<ID3DBlob> code, errors;
+						const auto result = D3DCompileFromFile(L"package/Shaders/Water.hlsl", defines.data(), &includes, "main",
+							std::strcmp(stage, "VSHADER") == 0 ? "vs_5_0" : "ps_5_0",
+							D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code.put(), errors.put());
+						if (FAILED(result) && errors)
+							std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+						Require(SUCCEEDED(result), "Production Water shader failed to compile");
+						++count;
+					}
+		std::cout << "Water: " << count << " VR, depth and readiness shader variants compiled\n";
 	}
 	void TestWaterSurfaceShaders()
 	{
 		unsigned count = 0;
-		for (bool vr : { false, true })
-			for (bool reversed : { false, true })
-				for (bool unified : { false, true })
-					for (bool vertexColors : { false, true })
-						for (bool alphaDepth : { false, true })
-							for (unsigned lighting = 0; lighting < 5; ++lighting) {
-								auto includes = PackageIncludes::AllFeatures(".");
-								std::vector<D3D_SHADER_MACRO> defines{
-									{ "PSHADER", "1" }, { "SPECULAR", "1" }, { "NUM_SPECULAR_LIGHTS", "0" },
-									{ "DEPTH", "1" }, { "REFRACTIONS", "1" }, { "NORMAL_TEXCOORD", "1" }
-								};
-								if (vr)
-									defines.push_back({ "VR", "1" });
-								if (reversed)
-									defines.push_back({ "REVERSE_Z", "1" });
-								if (unified)
-									defines.push_back({ "UNIFIED_WATER", "1" });
-								if (vertexColors)
-									defines.push_back({ "VC", "1" });
-								if (alphaDepth)
-									defines.push_back({ "VERTEX_ALPHA_DEPTH", "1" });
-								if (lighting > 0)
-									defines.push_back({ "VOLUMETRIC_SHADOWS", "1" });
-								if (lighting == 2 || lighting == 4)
-									defines.push_back({ "SKYLIGHTING", "1" });
-								if (lighting >= 3) {
-									defines.push_back({ "TERRAIN_SHADOWS", "1" });
-									defines.push_back({ "CLOUD_SHADOWS", "1" });
-								}
-								defines.push_back({ nullptr, nullptr });
-								winrt::com_ptr<ID3DBlob> code, errors;
-								const auto result = D3DCompileFromFile(L"package/Shaders/Water.hlsl", defines.data(), &includes,
-									"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_WARNINGS_ARE_ERRORS,
-									0, code.put(), errors.put());
-								if (errors)
-									std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-								Require(SUCCEEDED(result), "Water surface lighting shader failed to compile");
-								winrt::com_ptr<ID3D11ShaderReflection> reflection;
-								D3D11ShaderTest::Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
-								if (lighting == 0) {
-									D3D11_SHADER_INPUT_BIND_DESC binding{};
-									const auto bound = reflection->GetResourceBindingDescByName("DepthTex", &binding);
-									if (alphaDepth) {
-										Require(FAILED(bound), "Vertex-alpha water must not read scene depth");
-									} else {
-										D3D11ShaderTest::Check(bound);
-										winrt::com_ptr<ID3DBlob> assembly;
-										D3D11ShaderTest::Check(D3DDisassemble(code->GetBufferPointer(), code->GetBufferSize(), 0, nullptr, assembly.put()));
-										std::istringstream lines(static_cast<const char*>(assembly->GetBufferPointer()));
-										const auto depthRegister = ", t" + std::to_string(binding.BindPoint) + ".";
-										unsigned reads = 0;
-										unsigned derivatives = 0;
-										for (std::string line; std::getline(lines, line);) {
-											reads += line.find("ld_indexable(texture2d)") != std::string::npos && line.find(depthRegister) != std::string::npos;
-											derivatives += line.find("deriv_rtx") != std::string::npos || line.find("deriv_rty") != std::string::npos;
-										}
-										Require(reads == 2, "Water must only read primary and refraction scene depths");
-										if (!unified)
-											Require(derivatives == 0, "Native water must not evaluate shallow-blend derivatives");
-									}
-								}
-								++count;
+		for (bool reversed : { false, true })
+			for (bool unified : { false, true })
+				for (bool vertexColors : { false, true })
+					for (bool alphaDepth : { false, true })
+						for (unsigned lighting = 0; lighting < 5; ++lighting) {
+							auto includes = PackageIncludes::AllFeatures(".");
+							std::vector<D3D_SHADER_MACRO> defines{
+								{ "PSHADER", "1" }, { "SPECULAR", "1" }, { "NUM_SPECULAR_LIGHTS", "0" },
+								{ "DEPTH", "1" }, { "REFRACTIONS", "1" }, { "NORMAL_TEXCOORD", "1" }
+							};
+							defines.push_back({ "VR", "1" });
+							if (reversed)
+								defines.push_back({ "REVERSE_Z", "1" });
+							if (unified)
+								defines.push_back({ "UNIFIED_WATER", "1" });
+							if (vertexColors)
+								defines.push_back({ "VC", "1" });
+							if (alphaDepth)
+								defines.push_back({ "VERTEX_ALPHA_DEPTH", "1" });
+							if (lighting > 0)
+								defines.push_back({ "VOLUMETRIC_SHADOWS", "1" });
+							if (lighting == 2 || lighting == 4)
+								defines.push_back({ "SKYLIGHTING", "1" });
+							if (lighting >= 3) {
+								defines.push_back({ "TERRAIN_SHADOWS", "1" });
+								defines.push_back({ "CLOUD_SHADOWS", "1" });
 							}
+							defines.push_back({ nullptr, nullptr });
+							winrt::com_ptr<ID3DBlob> code, errors;
+							const auto result = D3DCompileFromFile(L"package/Shaders/Water.hlsl", defines.data(), &includes,
+								"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_WARNINGS_ARE_ERRORS,
+								0, code.put(), errors.put());
+							if (errors)
+								std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+							Require(SUCCEEDED(result), "Water surface lighting shader failed to compile");
+							winrt::com_ptr<ID3D11ShaderReflection> reflection;
+							D3D11ShaderTest::Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
+							if (lighting == 0) {
+								D3D11_SHADER_INPUT_BIND_DESC binding{};
+								const auto bound = reflection->GetResourceBindingDescByName("DepthTex", &binding);
+								if (alphaDepth) {
+									Require(FAILED(bound), "Vertex-alpha water must not read scene depth");
+								} else {
+									D3D11ShaderTest::Check(bound);
+									winrt::com_ptr<ID3DBlob> assembly;
+									D3D11ShaderTest::Check(D3DDisassemble(code->GetBufferPointer(), code->GetBufferSize(), 0, nullptr, assembly.put()));
+									std::istringstream lines(static_cast<const char*>(assembly->GetBufferPointer()));
+									const auto depthRegister = ", t" + std::to_string(binding.BindPoint) + ".";
+									unsigned reads = 0;
+									unsigned derivatives = 0;
+									for (std::string line; std::getline(lines, line);) {
+										reads += line.find("ld_indexable(texture2d)") != std::string::npos && line.find(depthRegister) != std::string::npos;
+										derivatives += line.find("deriv_rtx") != std::string::npos || line.find("deriv_rty") != std::string::npos;
+									}
+									Require(reads == 2, "Water must only read primary and refraction scene depths");
+									if (!unified)
+										Require(derivatives == 0, "Native water must not evaluate shallow-blend derivatives");
+								}
+							}
+							++count;
+						}
 		std::cout << "Water surface: " << count << " lighting/vertex-alpha/VC permutations compiled; depth-read budget verified\n";
 	}
 	void TestSceneVertexShaders()
 	{
 		for (const auto& [path, furVariants] : { std::pair{ L"package/Shaders/Effect.hlsl", 1 }, std::pair{ L"package/Shaders/Lighting.hlsl", 3 } }) {
 			for (int furVariant = 0; furVariant < furVariants; ++furVariant) {
-				for (bool vr : { false, true }) {
+				{
 					for (bool reversed : { true, false }) {
 						for (bool skinned : { false, true }) {
 							for (bool motionVectors : { false, true }) {
 								std::vector<D3D_SHADER_MACRO> defines{ { "VSHADER", nullptr }, { "NORMALS", nullptr } };
-								if (vr)
-									defines.push_back({ "VR", nullptr });
+								defines.push_back({ "VR", nullptr });
 								if (reversed)
 									defines.push_back({ "REVERSE_Z", nullptr });
 								if (skinned)
@@ -465,15 +446,15 @@ RWBuffer<float> Output : register(u0);
 								}
 								Require(frameBindings == 1, "Scene vertex shader must have exactly one active b12 buffer");
 								auto* frame = reflection->GetConstantBufferByName("VS_PerFrame");
-								for (const auto& [name, offset] : { std::pair{ "Proj", vr ? 128u : 64u },
-										 std::pair{ "ViewProj", vr ? 256u : 128u } }) {
+								for (const auto& [name, offset] : { std::pair{ "Proj", 128u },
+										 std::pair{ "ViewProj", 256u } }) {
 									D3D11_SHADER_VARIABLE_DESC variable{};
 									Require(SUCCEEDED(frame->GetVariableByName(name)->GetDesc(&variable)) && variable.StartOffset == offset,
 										"Scene vertex frame constants changed their native offsets");
 								}
 								if (skinned) {
 									D3D11_SHADER_VARIABLE_DESC pivot{};
-									Require(SUCCEEDED(frame->GetVariableByName("BonesPivot")->GetDesc(&pivot)) && pivot.StartOffset == (vr ? 1280u : 640u),
+									Require(SUCCEEDED(frame->GetVariableByName("BonesPivot")->GetDesc(&pivot)) && pivot.StartOffset == 1280u,
 										"Scene vertex skinning pivot changed its native offset");
 								}
 							}
@@ -750,15 +731,12 @@ RWBuffer<float> Output : register(u0);
 			Mode{ "Raw scene depth", 2, 1 }
 		};
 		unsigned checked = 0, compiled = 0;
-		for (bool vr : { false, true }) {
+		{
 			for (const auto& mode : modes) {
-				if (!vr && mode.variant)
-					continue;
 				for (bool reversed : { false, true }) {
 					auto stencil = CreateStencilTexture(device.get(), width, height, reversed, stencilValues, 0.5f);
 					std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-					if (vr)
-						defines.push_back({ "VR", "1" });
+					defines.push_back({ "VR", "1" });
 					if (reversed)
 						defines.push_back({ "REVERSE_Z", "1" });
 					if (mode.variant)
@@ -781,8 +759,6 @@ RWBuffer<float> Output : register(u0);
 					const bool readsPreviousMask = SUCCEEDED(reflection->GetResourceBindingDescByName("UnderwaterMask", &binding));
 					Require(readsPreviousMask == (mode.variant != 2), "Underwater mask shader inputs violate the copy-lifetime contract");
 					++compiled;
-					if (!vr)
-						continue;
 					winrt::com_ptr<ID3D11PixelShader> shader;
 					Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put()));
 					Util::SetResourceName(shader.get(), "UnderwaterMaskTest::Sky");
@@ -859,7 +835,7 @@ RWBuffer<float> Output : register(u0);
 				}
 			}
 		}
-		Require(compiled == 8 && checked == 240, "Underwater sky coverage matrix is incomplete");
+		Require(compiled == 6 && checked == 240, "Underwater sky coverage matrix is incomplete");
 		std::cout << "Underwater sky mask: " << compiled << " shader input contracts and " << checked << " stereo pixel checks across depth conventions, far planes, water heights, fallback and kernels\n";
 	}
 
@@ -918,13 +894,10 @@ RWBuffer<float> Output : register(u0);
 [numthreads(1, 1, 1)] void TestDepthKernel() {
     Output[0] = SampleNearestDepth3x3(float2(0.5, 0.5));
 })";
-		for (bool vr : { false, true }) {
-			if (underwaterMask && !vr)
-				continue;
+		{
 			for (bool reversed : { false, true }) {
 				std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-				if (vr)
-					defines.push_back({ "VR", "1" });
+				defines.push_back({ "VR", "1" });
 				if (reversed)
 					defines.push_back({ "REVERSE_Z", "1" });
 				if (underwaterMask) {
@@ -1018,27 +991,20 @@ RWBuffer<float> Output : register(u0);
 #include "ISReflectionsRayTracing.hlsl"
 RWBuffer<float4> Output : register(u0);
 [numthreads(2, 1, 1)] void TestReflection(uint3 id : SV_DispatchThreadID) {
-    uint eye = 0;
-#ifdef VR
-    eye = id.x;
-#endif
+    uint eye = id.x;
     float3 start = float3(0.5, 0.5, 0.99);
     float3 direction = float3(0, 0.01, 0.02);
-#ifdef VR
     if (DefaultNormal.x > 0) start.x = eye == 0 ? 1.005 : -0.005;
     if (DefaultNormal.x > 1) {
         start.z = 0.99894;
         direction = float3(0, 0, 0.00004);
     }
-#endif
 #ifdef REVERSE_Z
     start.z = 1 - start.z;
     direction.z = -direction.z;
 #endif
     float4 result = GetReflectionColor(direction, start, eye, uint2(8, 8), uint2(8, 8)
-#ifdef VR
         , DefaultNormal.x > 1 ? 2 : 64, DefaultNormal.x > 1 ? 1 : 6, 1
-#endif
     );
     result.x = IsReflectionDepthValid(DepthTex.Load(int3(0, 0, 0)).x);
     Output[id.x] = result;
@@ -1101,11 +1067,11 @@ RWBuffer<float4> Output : register(u0);
 		bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 		Check(device->CreateBuffer(&bufferDesc, nullptr, staging.put()));
 		Util::SetResourceName(staging.get(), "ReverseZDepthTest::ReflectionReadback");
-		for (bool vr : { false, true }) {
+		{
 			for (bool reversed : { false, true }) {
 				for (bool unifiedWater : { false, true }) {
 					D3D_SHADER_MACRO defines[]{ { "PSHADER", "1" }, { "ENABLESSR", "1" }, { unifiedWater ? "UNIFIED_WATER" : "NATIVE_WATER", "1" },
-						{ vr ? "VR" : "FLAT", "1" }, { reversed ? "REVERSE_Z" : "STANDARD_Z", "1" },
+						{ "VR", "1" }, { reversed ? "REVERSE_Z" : "STANDARD_Z", "1" },
 						{ nullptr, nullptr } };
 					PackageIncludes includes{ "package/Shaders" };
 					winrt::com_ptr<ID3DBlob> code, errors;
@@ -1136,10 +1102,7 @@ RWBuffer<float4> Output : register(u0);
 					const auto inverse = Store(XMMatrixTranspose(XMMatrixInverse(nullptr, Load(projection))));
 					const std::array<float, 4> dimensions{ 1, 1, 1, 1 };
 					const auto setMatrices = [&](const char* name, const Matrix& value) {
-						if (vr)
-							frame.SetVariable(name, std::array{ value, value });
-						else
-							frame.SetVariable(name, value);
+						frame.SetVariable(name, std::array{ value, value });
 					};
 					setMatrices("FrameBuffer::CameraProj", uploadedProjection);
 					setMatrices("FrameBuffer::CameraProjInverse", inverse);
@@ -1149,9 +1112,8 @@ RWBuffer<float4> Output : register(u0);
 					setMatrices("FrameBuffer::CameraPreviousViewProjUnjittered", uploadedProjection);
 					frame.SetVariable("FrameBuffer::DynamicResolutionParams1", dimensions);
 					frame.SetVariable("FrameBuffer::DynamicResolutionParams2", dimensions);
-					if (vr)
-						frame.SetVariable("FrameBuffer::CameraPosAdjust", std::array{
-																			  std::array{ -20.0f, 0.0f, 0.0f, 0.0f }, std::array{ 20.0f, 0.0f, 0.0f, 0.0f } });
+					frame.SetVariable("FrameBuffer::CameraPosAdjust", std::array{
+																		  std::array{ -20.0f, 0.0f, 0.0f, 0.0f }, std::array{ 20.0f, 0.0f, 0.0f, 0.0f } });
 					geometry.SetVariable("DefaultNormal", std::array{ 0.0f, 1.0f, 0.0f });
 					const auto order = reversed ? Depth::Convention::Reversed : Depth::Convention::Standard;
 					const float ordinaryDepth = reversed ? 0.001f : 0.999f;
@@ -1198,9 +1160,7 @@ RWBuffer<float4> Output : register(u0);
 						Sample{ reversed ? cloudDepth : 1.0f - cloudDepth, 1, false }
 					};
 					for (const auto& sample : samples) {
-						if (!vr && (sample.sampledCoordinates || sample.negativeHitW))
-							continue;
-						if (vr) {
+						{
 							auto hitInverse = inverse;
 							if (sample.negativeHitW)
 								hitInverse = Store(-Load(inverse));
@@ -1246,8 +1206,7 @@ RWBuffer<float4> Output : register(u0);
 								"Reflection returned a nonfinite colour or invalid confidence");
 							if (sample.hit && !(*sample.hit ? actual.w > 0 : actual.w == 0))
 								throw std::runtime_error("Unexpected reflection confidence " + std::to_string(actual.w) +
-														 " at depth " + std::to_string(sample.depth) + " (VR=" + std::to_string(vr) +
-														 ", reverse=" + std::to_string(reversed) + ", unified=" + std::to_string(unifiedWater) + ")");
+														 " at depth " + std::to_string(sample.depth) + " (reverse=" + std::to_string(reversed) + ", unified=" + std::to_string(unifiedWater) + ")");
 							float expectedGreen = 0.5f;
 							if (sample.sampledCoordinates) {
 								// Two march steps and one bisection resolve this known point on the ray.
@@ -1337,11 +1296,10 @@ RWBuffer<float4> Output : register(u0);
 		const auto position = fixture.find(marker);
 		Require(position != std::string::npos, "Refraction fixture insertion point missing");
 		fixture.replace(position, marker.size(), function.substr(start, end - start));
-		for (const auto* runtime : { "", "#define VR\n" })
-			for (const auto* depth : { "", "#define DEPTH\n", "#define DEPTH\n#define VERTEX_ALPHA_DEPTH\n" })
-				TestDepthHelper(std::string(runtime) + depth + fixture, 0, 0,
-					D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
-		std::cout << "Water refraction: 3840 production-coordinate checks passed across eyes, scales and depth modes\n";
+		for (const auto* depth : { "", "#define DEPTH\n", "#define DEPTH\n#define VERTEX_ALPHA_DEPTH\n" })
+			TestDepthHelper(depth + fixture, 0, 0,
+				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
+		std::cout << "Water refraction: 1920 production-coordinate checks passed across eyes, scales and depth modes\n";
 	}
 	void TestReflectionConfidence()
 	{

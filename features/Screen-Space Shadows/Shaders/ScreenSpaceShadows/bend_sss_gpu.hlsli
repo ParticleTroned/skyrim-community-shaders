@@ -214,7 +214,6 @@ static bool ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	SSS_COORD ma_light_frac = x_axis_major ? light_xy_fraction.x : light_xy_fraction.y;
 	ma_light_frac = major_axis > 0 ? -ma_light_frac : ma_light_frac;
 
-#if defined(VR)
 	// This decision uses only group-uniform geometry, before any shared samples are needed.
 	[branch] if (inParameters.FoveatedEnabled) {
 		if (!FoveatedGroupHasReceivers(inParameters, xy, light_xy_fraction,
@@ -228,7 +227,6 @@ static bool ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 			return false;
 		}
 	}
-#endif
 
 	// back in to screen direction
 	SSS_COORD2 start_xy = xy_f + light_xy;
@@ -267,17 +265,13 @@ static half SampleShadowDepth(DispatchParameters inParameters, SSS_COORD2 texelX
 	if (!all(coord >= 0) || !all(coord < inParameters.DynamicRes))
 		return inParameters.FarDepthValue;
 
-#if defined(VR)
 	coord.x *= 0.5;
-#	if defined(RIGHT)
+#if defined(RIGHT)
 	coord.x += 0.5 * inParameters.DynamicRes.x;
-#	endif
 #endif
 	half depth = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
-#if defined(VR)
 	// Hidden-area mesh depth must not become a shadow caster with either depth convention.
 	depth = depth == inParameters.NearDepthValue ? inParameters.FarDepthValue : depth;
-#endif
 	return depth;
 }
 
@@ -412,11 +406,10 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		return;
 
 	int2 write_xy = owned_texel;
-#if defined(VR) && defined(RIGHT)
+#if defined(RIGHT)
 	write_xy.x += eyeSize.x;
 #endif
 
-#if defined(VR)
 	if (inParameters.FoveatedEnabled) {
 		float2 eyeWriteXY = owned_texel;
 		const float2 eyeUV = saturate((eyeWriteXY + 0.5) * inParameters.InvDepthTextureSize);
@@ -429,7 +422,6 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		if (foveatedShadowWeight <= 0.0)
 			return;
 	}
-#endif
 
 	half start_depth = first_sample_depth;
 	// Reuse only the identical texel; rounding can assign a neighboring receiver.

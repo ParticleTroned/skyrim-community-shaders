@@ -7,8 +7,7 @@ Each DLL build has three related identities:
     submodules, dependencies, toolchain, runtime, configuration, and
     behavior-affecting build options.
 -   **Shader cache ABI ID** identifies the compiled-shader compatibility
-    contract. SE/AE and VR permutations retain separate compile-state
-    identities within the universal build.
+    contract. Each VR permutation retains its compile-state identity.
 
 `refresh_build_provenance` runs before DLL compilation. The generated
 header embeds the Build ID; a post-link step writes `CSX.BuildManifest.json`

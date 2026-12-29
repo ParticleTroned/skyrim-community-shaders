@@ -81,7 +81,7 @@ namespace
 		static constexpr Pixel envValue{ 0.1f, 0.2f, 0.3f, 1 };
 		static constexpr Pixel fullValue{ 0.4f, 0.5f, 0.6f, 1 };
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr) :
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context) :
 			context(context),
 			output(device, "Output", static_cast<UINT>(Pixels{}.size()), D3D11_BIND_UNORDERED_ACCESS), staging(device, "Readback", static_cast<UINT>(Pixels{}.size()), 0),
 			envSH(device, "EnvironmentSH", 3, D3D11_BIND_SHADER_RESOURCE, envCoefficients.data()),
@@ -91,8 +91,7 @@ namespace
 		{
 			Includes includes;
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "LIGHTING", "1" }, { "SKYLIGHTING", "1" }, { "IBL", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> bytecode, errors;
 			const auto compiled = D3DCompileFromFile(L"tests/ambient_balance.hlsl", defines.data(), &includes, "main", "cs_5_0",
@@ -341,8 +340,8 @@ int main()
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()));
 		unsigned cases = 0;
-		for (bool vr : { false, true }) {
-			Fixture fixture(device.Get(), context.Get(), vr);
+		{
+			Fixture fixture(device.Get(), context.Get());
 			cases += VerifyFog(fixture);
 			for (uint32_t ibl : { 0u, 1u }) {
 				fixture.feature->SetMember("SharedData::iblSettings", "EnableIBL", ibl);
@@ -350,7 +349,7 @@ int main()
 				cases += VerifySaturation(fixture);
 			}
 		}
-		std::cout << cases << " D3D11 ambient cases passed (SE/AE and VR).\n";
+		std::cout << cases << " D3D11 ambient cases passed (VR).\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

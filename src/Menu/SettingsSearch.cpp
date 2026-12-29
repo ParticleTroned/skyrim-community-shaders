@@ -81,11 +81,6 @@ namespace MenuUI::SettingsSearch
 		}
 		bool Available(const Indexed& entry)
 		{
-			if (entry.control) {
-				const auto location = SettingsNavigation::Resolve(entry.control->page, entry.control->section);
-				if (!SettingsNavigation::SectionAvailable(location.page, location.section, globals::game::isVR))
-					return false;
-			}
 			const auto& owner = owners[entry.owner];
 			return entry.control ? owner.controlsAvailable : owner.pageAvailable;
 		}

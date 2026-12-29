@@ -8,7 +8,7 @@
  * - Real-time FPS and frame time tracking with configurable update intervals
  * - Interactive draw call analysis with per-shader type performance breakdown
  * - VRAM usage monitoring with visual progress bars
- * - Frame time graphs for pre and post-frame generation analysis
+ * - Frame time graphs
  * - A/B testing support for performance comparison between configurations
  * - Color-coded performance metrics with customizable thresholds
  * - Movable overlay window with persistent positioning
@@ -92,19 +92,17 @@ namespace
 		if (ImGui::Button("Change keyboard shortcut"))
 			openBindings("hotkeys");
 		Util::AddTooltip("Open Bindings to assign, change or clear Overlay Toggle Key. Save settings there to keep the shortcut.");
-		if (REL::Module::IsVR()) {
-			const auto& vrSettings = globals::features::vr.settings;
-			ImGui::Spacing();
-			ImGui::TextUnformatted("Show in headset:");
-			ImGui::SameLine();
-			Util::DrawButtonCombo(vrSettings.VROverlayOpenKeys, true);
-			ImGui::TextUnformatted("Hide in headset:");
-			ImGui::SameLine();
-			Util::DrawButtonCombo(vrSettings.VROverlayCloseKeys, true);
-			if (ImGui::Button("Change controller shortcuts"))
-				openBindings("vr_controls");
-			Util::AddTooltip("Open VR Controls to record or clear Show Performance Overlay and Hide Performance Overlay combinations. Save settings there to keep them.");
-		}
+		const auto& vrSettings = globals::features::vr.settings;
+		ImGui::Spacing();
+		ImGui::TextUnformatted("Show in headset:");
+		ImGui::SameLine();
+		Util::DrawButtonCombo(vrSettings.VROverlayOpenKeys, true);
+		ImGui::TextUnformatted("Hide in headset:");
+		ImGui::SameLine();
+		Util::DrawButtonCombo(vrSettings.VROverlayCloseKeys, true);
+		if (ImGui::Button("Change controller shortcuts"))
+			openBindings("vr_controls");
+		Util::AddTooltip("Open VR Controls to record or clear Show Performance Overlay and Hide Performance Overlay combinations. Save settings there to keep them.");
 	}
 }
 
@@ -169,7 +167,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowVRAM,
 	ShowFPS,
 	ShowPreFGFrameTimeGraph,
-	ShowPostFGFrameTimeGraph,
 	UpdateInterval,
 	FrameHistorySize,
 	TextSize,
@@ -202,7 +199,7 @@ std::pair<std::string, std::vector<std::string>> PerformanceOverlay::GetFeatureS
 		"Real-time FPS and frame time monitoring with configurable update intervals",
 		"Optional draw-call and CSX render-pass counters",
 		"VRAM monitoring and render-target inspection",
-		"Frame time graphs for pre and post-frame generation analysis",
+		"Frame time graph with FPS targets",
 		"Adjustable text size, background opacity and border",
 		"Movable overlay window with persistent positioning"
 	};
@@ -257,18 +254,7 @@ void PerformanceOverlay::DrawSettings()
 			Util::Widgets::Checkbox("Show VRAM Usage", &this->settings.ShowVRAM);
 			Util::AddTooltip("Shows graphics-memory usage so you can see when your settings approach the available capacity.");
 
-			bool isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
-			if (this->settings.ShowFPS && isFrameGenerationActive) {
-				Util::Widgets::Checkbox("Show Pre-FG Frametime Graph", &this->settings.ShowPreFGFrameTimeGraph);
-				Util::AddTooltip("Graphs the time taken to draw real game frames, before extra generated frames. Spikes reveal uneven motion.");
-
-				Util::Widgets::Checkbox("Show Post-FG Frametime Graph", &this->settings.ShowPostFGFrameTimeGraph);
-				if (ImGui::IsItemHovered()) {
-					if (auto _tt = Util::HoverTooltipWrapper()) {
-						ImGui::TextUnformatted("Estimates timing assuming two displayed frames per game frame. This is not a measurement of displayed frame timing.");
-					}
-				}
-			} else if (this->settings.ShowFPS) {
+			if (this->settings.ShowFPS) {
 				Util::Widgets::Checkbox("Show Frametime Graph", &this->settings.ShowPreFGFrameTimeGraph);
 				Util::AddTooltip("Graphs the time taken to draw each frame. Lower, steadier values mean smoother motion; spikes show stutters.");
 			}
@@ -326,7 +312,6 @@ void PerformanceOverlay::LoadSettings(json& j)
 	this->settings.FrameHistorySize = std::clamp(this->settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
 	this->settings.UpdateInterval = Util::ClampFinite(this->settings.UpdateInterval, Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, Settings{}.UpdateInterval);
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 }
 
 void PerformanceOverlay::RestoreDefaultSettings()
@@ -336,11 +321,8 @@ void PerformanceOverlay::RestoreDefaultSettings()
 	settings.ShowInOverlay = visible;
 	// Reset runtime buffers/state to match defaults
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 	this->state.smoothFps = 0.0f;
 	this->state.smoothFrameTimeMs = 0.0f;
-	this->state.postFGSmoothFps = 0.0f;
-	this->state.postFGSmoothFrameTimeMs = 0.0f;
 	this->state.frameSampler.Reset();
 	this->state.graphSampleGate.Reset();
 	this->state.minFrameTime = 1000.0f;
@@ -370,7 +352,6 @@ void PerformanceOverlay::DataLoaded()
 	this->state.frameSampler.Reset();
 	this->state.graphSampleGate.Reset();
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 }
 
 void PerformanceOverlay::DrawOverlay()
@@ -457,10 +438,7 @@ void PerformanceOverlay::DrawOverlay()
 	// Calculate a default/minimum size so the bottom VRAM row is not clipped on first open.
 	float minWidth = 0.0f;
 	if (this->settings.ShowFPS) {
-		std::string fpsText = std::format("{:.1f} ({:.2f} ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
-		if (this->state.isFrameGenerationActive) {
-			fpsText = std::format("Raw FPS: {:.1f} ({:.2f} ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
-		}
+		const std::string fpsText = std::format("{:.1f} ({:.2f} ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
 		const float fpsWidth = ImGui::CalcTextSize(fpsText.c_str()).x;
 		minWidth = std::max(minWidth, fpsWidth + Settings::kLabelPadding * scale);
 	}
@@ -680,7 +658,7 @@ void PerformanceOverlay::DrawFPS()
 		ImGui::TableSetupColumn("##value");
 
 		ImGui::TableNextColumn();
-		ImGui::Text(this->state.isFrameGenerationActive ? "Raw FPS:" : "FPS:");
+		ImGui::TextUnformatted("FPS:");
 		ImGui::TableNextColumn();
 
 		// Check if buffer is full for the avg
@@ -696,23 +674,14 @@ void PerformanceOverlay::DrawFPS()
 			ImGui::Text("%.1f (%.2f ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
 		}
 
-		if (this->state.isFrameGenerationActive) {
-			ImGui::TableNextColumn();
-			ImGui::TextUnformatted("Est. Post-FG FPS:");
-			ImGui::TableNextColumn();
-			ImGui::Text("%.1f (%.2f ms)", this->state.postFGSmoothFps, this->state.postFGSmoothFrameTimeMs);
-		}
-
 		ImGui::EndTable();
 	}
 
-	// Show Pre-FG frametime graph if enabled
 	if (this->settings.ShowPreFGFrameTimeGraph) {
 		// Prepare overlay text
 		char overlay_text[128];
 		snprintf(overlay_text, IM_ARRAYSIZE(overlay_text),
-			"%s%.2f ms (%.1f FPS)",
-			this->state.isFrameGenerationActive ? "Pre-FG: " : "",
+			"%.2f ms (%.1f FPS)",
 			this->state.smoothFrameTimeMs, this->state.smoothFps);
 
 		// Set graph colors
@@ -743,12 +712,6 @@ void PerformanceOverlay::DrawFPS()
 
 			ImGui::EndTable();
 		}
-	}
-
-	// Show Post-FG frametime graph if enabled
-	if (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive) {
-		Util::Text::Warning("Post-FG: Estimated timing (2x Pre-FG)");
-		this->DrawPostFGFrameTimeGraph();
 	}
 }
 
@@ -782,44 +745,6 @@ void PerformanceOverlay::DrawVRAM()
 	} else {
 		// Display a fallback message if we couldn't get the VRAM info
 		ImGui::Text("VRAM Usage: Not available");
-	}
-}
-
-void PerformanceOverlay::DrawPostFGFrameTimeGraph()
-{
-	// Prepare overlay text
-	char overlay_text[128];
-	snprintf(overlay_text, IM_ARRAYSIZE(overlay_text),
-		"Post-FG: %.2f ms (%.1f FPS)",
-		state.postFGSmoothFrameTimeMs, state.postFGSmoothFps);
-
-	// Set graph colors - blue for post-FG
-	ImGui::PushStyleColor(ImGuiCol_PlotLines, ImVec4(0.0f, 0.5f, 1.0f, 1.0f));  // Blue line
-
-	// Draw the graph
-	float graphWidth = ImGui::GetWindowWidth() * 0.9f;
-	ImGui::PlotLines("##postfgframetime",
-		state.postFGFrameTimeHistory.GetData().data(),
-		settings.FrameHistorySize,
-		static_cast<int>(state.postFGFrameTimeHistory.GetHeadIdx()),
-		overlay_text,
-		state.smoothedMinFrameTime, state.smoothedMaxFrameTime,
-		ImVec2(graphWidth, 50.0f * Util::GetUIScale() * settings.TextSize));
-
-	ImGui::PopStyleColor();
-
-	// Draw frametime target reference lines
-	if (ImGui::BeginTable("PostFGFrametimeTargets", 3, ImGuiTableFlags_SizingStretchSame)) {
-		ImGui::TableNextColumn();
-		ImGui::Text("30 FPS: 33.3 ms");
-
-		ImGui::TableNextColumn();
-		ImGui::Text("60 FPS: 16.7 ms");
-
-		ImGui::TableNextColumn();
-		ImGui::Text("120 FPS: 8.3 ms");
-
-		ImGui::EndTable();
 	}
 }
 
@@ -2156,24 +2081,17 @@ void PerformanceOverlay::UpdateGraphValues()
 	if (state.frameSampler.HasFrame(frame))
 		return;
 
-	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
 	settings.FrameHistorySize = std::clamp(settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
 	settings.UpdateInterval = Util::ClampFinite(settings.UpdateInterval, Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, Settings{}.UpdateInterval);
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
-	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
 
 	LARGE_INTEGER counter{};
 	if (!QueryPerformanceCounter(&counter))
 		counter.QuadPart = 0;
 	const bool validSample = state.frameSampler.Update(frame, counter.QuadPart, state.frequency, settings.UpdateInterval);
 	state.frameTimeMs = state.frameSampler.FrameTimeMs();
-	state.fps = Util::CalcFPS(state.frameTimeMs);
 	state.smoothFrameTimeMs = state.frameSampler.SmoothedFrameTimeMs();
 	state.smoothFps = Util::CalcFPS(state.smoothFrameTimeMs);
-	state.postFGFrameTimeMs = state.isFrameGenerationActive ? state.frameTimeMs / Settings::kFrameGenerationMultiplier : 0;
-	state.postFGFps = state.isFrameGenerationActive ? state.fps * Settings::kFrameGenerationMultiplier : 0;
-	state.postFGSmoothFrameTimeMs = state.isFrameGenerationActive ? state.smoothFrameTimeMs / Settings::kFrameGenerationMultiplier : 0;
-	state.postFGSmoothFps = state.isFrameGenerationActive ? state.smoothFps * Settings::kFrameGenerationMultiplier : 0;
 
 	// Warmup excludes reopen/clock gaps from graphs while text resumes on the next valid frame.
 	if (!validSample)
@@ -2223,7 +2141,4 @@ void PerformanceOverlay::UpdateGraphValues()
 	// Exponential smoothing for stable graph scaling
 	state.smoothedMinFrameTime = state.smoothedMinFrameTime + Settings::kSmoothingFactor * (graphMin - state.smoothedMinFrameTime);
 	state.smoothedMaxFrameTime = state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
-
-	if (sampleGraph && state.isFrameGenerationActive)
-		state.postFGFrameTimeHistory.Push(state.postFGFrameTimeMs);
 }

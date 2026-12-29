@@ -7,7 +7,6 @@
 
 namespace globals
 {
-	struct FrameBuffer;
 	struct FrameBufferVR;
 }
 
@@ -18,7 +17,6 @@ struct ReverseZ : Feature
 	std::string_view GetCategory() const override { return FeatureCategories::kDisplay; }
 	bool IsCore() const override { return true; }
 	bool IsInMenu() const override { return false; }
-	bool SupportsVR() override { return true; }
 	std::string_view GetShaderDefineName() override { return "REVERSE_Z"; }
 	bool HasShaderDefine(RE::BSShader::Type) override;
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
@@ -60,8 +58,6 @@ struct ReverseZ : Feature
 	void RegisterSceneDepthView(ID3D11DepthStencilView*);
 	/** Releases a feature-owned view's retained identity before its owner recreates it. */
 	void UnregisterSceneDepthView(ID3D11DepthStencilView*);
-	/** Returns whether reversed camera normalization ran and needs uploading. */
-	bool FixupMappedFrameBuffer(globals::FrameBuffer&);
 	/** Capture a conservative scene depth range including native VR viewport biases. */
 	void PrepareOcclusionDepthRange();
 	/** Invoke the non-null native renderer with matching occlusion depth and scoped restoration. */

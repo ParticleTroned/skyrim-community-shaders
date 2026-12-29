@@ -6,14 +6,10 @@ namespace ScreenSpaceAO
 
 	float CullFade(float depth, float cullDistance)
 	{
-#ifdef VR
 		if (cullDistance <= 0.0)
 			return 1.0;
 		float fadeBand = clamp(cullDistance * 0.2, 200.0, 1200.0);
 		return 1.0 - smoothstep(cullDistance - fadeBand, cullDistance, depth);
-#else
-		return 1.0;
-#endif
 	}
 
 	// History stays linear and unfaded; distance and contrast apply once at consumption.

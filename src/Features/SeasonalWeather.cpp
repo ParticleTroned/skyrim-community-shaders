@@ -107,7 +107,7 @@ void SeasonalWeather::DataLoaded()
 		logger::info("{}: Seasonal Weathers Framework detected; retaining global-controlled regions", GetDisplayName());
 	}
 	try {
-		const auto result = Util::InstallDetour(REL::RelocationID(16203, 16449).address(),
+		const auto result = Util::InstallDetour(REL::ID(16203).address(),
 			reinterpret_cast<void**>(&originalSelect), reinterpret_cast<void*>(&SelectWeather));
 		available.store(result.error == NO_ERROR);
 		if (result.error != NO_ERROR)

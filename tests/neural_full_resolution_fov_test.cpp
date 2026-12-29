@@ -14,10 +14,6 @@ using uint = unsigned;
 #include <optional>
 #include <stdexcept>
 
-namespace globals::game
-{
-	bool isVR = true;
-}
 bool NeuralRendering::Runtime::IsInstalled() noexcept { return true; }
 const NeuralRendering::DriverSupport& NeuralRendering::Runtime::GetDriverSupport() noexcept
 {
@@ -101,7 +97,7 @@ struct Upscaling
 	bool IsPeripheryTAAEnabled(UpscaleMethod) const { return available && settings.periphery_taa_enable; }
 	auto GetResolvedFoveatedMaskCenterOffsets(bool) const { return fovOffsets; }
 	ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const;
-	bool BuildFoveatedDispatchRects(uint32_t, uint32_t, uint32_t, uint32_t, bool,
+	bool BuildFoveatedDispatchRects(uint32_t, uint32_t, uint32_t, uint32_t,
 		float, float, float, UpscaleMethod, bool, const ActiveUpscalingFoveatedProfile* = nullptr);
 };
 
@@ -130,7 +126,7 @@ void CheckSharedPlan(Upscaling& upscaling)
 {
 	const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 	Require(profile.available, "Shared profile must be active");
-	Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+	Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 				0.26f, 0.10f, 1.7f, upscaling.GetRuntimeUpscaleMethod(), true, &profile),
 		"Shared mask planning failed");
 	const auto& cache = upscaling.foveatedRectCache;
@@ -246,8 +242,7 @@ void CheckHeadsetSetupTransaction()
 		"Outer Coverage must work after replacing a stale saved reference");
 	liveHeadset->outlines[0][0].y = 0;
 	candidate = scaled;
-	for (unsigned condition = 0; condition < 10; ++condition) {
-		globals::game::isVR = condition != 0;
+	for (unsigned condition = 1; condition < 10; ++condition) {
 		upscaling.loaded = condition != 1;
 		loadingMenu = condition == 2;
 		globals::storage.pendingPostLoadRuntimeReset = condition == 3;
@@ -270,7 +265,7 @@ void CheckHeadsetSetupTransaction()
 						error.find("Mask setup finished, then Save settings") != std::string::npos,
 				"Missing headset data must explain the failure and direct users to manual FOV setup");
 	}
-	globals::game::isVR = upscaling.loaded = true;
+	upscaling.loaded = true;
 	globals::state = &globals::storage;
 	loadingMenu = mainMenu = menuPresentation = loadingProtection = globals::storage.pendingPostLoadRuntimeReset = false;
 	auto expected = scaled;
@@ -296,29 +291,28 @@ void CheckRegionCacheInputs()
 {
 	FoveatedRegionCache cache;
 	std::array<float2, 2> offsets{};
-	auto resolve = [&](uint32_t width, bool stereo, float feather = 0.05f) {
-		return cache.Resolve(width, 811, 1511, 1217, stereo, 0.6f, feather, 1.0f, 0.0f, offsets);
+	auto resolve = [&](uint32_t width, float feather = 0.05f) {
+		return cache.Resolve(width, 811, 1511, 1217, 0.6f, feather, 1.0f, 0.0f, offsets);
 	};
 	Require(!cache.MatchesExtent(0, 0, 0, 0), "Empty cache must never match");
-	Require(resolve(1007, true) && cache.Rect(1).inputWidth, "Valid stereo input must populate both eyes");
+	Require(resolve(1007) && cache.Rect(1).inputWidth, "Valid stereo input must populate both eyes");
 	offsets[1].x = std::numeric_limits<float>::quiet_NaN();
-	Require(!resolve(1007, true) && !cache.Plan().IsValid() && !cache.Rect(0).inputWidth,
+	Require(!resolve(1007) && !cache.Plan().IsValid() && !cache.Rect(0).inputWidth,
 		"Invalid second eye must invalidate both cached regions");
-	Require(resolve(1007, false) && !cache.Rect(1).inputWidth, "Mono needs only the first eye");
 	offsets[1].x = FoveatedCommon::kMaskOffsetMax;
-	Require(resolve(1007, true), "Calibration boundary must be usable");
+	Require(resolve(1007), "Calibration boundary must be usable");
 	offsets[1].x += 0.0000005f;
-	Require(!resolve(1007, true), "Close out-of-range offsets must not reuse a plan");
+	Require(!resolve(1007), "Close out-of-range offsets must not reuse a plan");
 	offsets = {};
-	Require(!resolve(0, true) && !resolve(16385, true), "Invalid texture extent accepted");
-	Require(!resolve(1007, true, std::numeric_limits<float>::max()), "Unbounded feather accepted");
-	Require(resolve(1007, true) && cache.Plan().IsValid(), "Valid input must recover after rejection");
+	Require(!resolve(0) && !resolve(16385), "Invalid texture extent accepted");
+	Require(!resolve(1007, std::numeric_limits<float>::max()), "Unbounded feather accepted");
+	Require(resolve(1007) && cache.Plan().IsValid(), "Valid input must recover after rejection");
 }
 
 void CheckLegacyTaaDispatch()
 {
 	using namespace FoveatedMaskCalibration;
-	globals::game::isVR = true;
+
 	for (const auto method : { Upscaling::UpscaleMethod::kDLSS, Upscaling::UpscaleMethod::kFSR })
 		for (const float fov : { 0.8f, 1.0f })
 			for (const float center : { 0.25f, 0.3f, 0.65f })
@@ -341,7 +335,7 @@ void CheckLegacyTaaDispatch()
 						"Legacy vendor and shared-effect masks must retain their independent sizes with a hard outer boundary");
 					Require(GetNormalFoveatedBlendFeather(settings, true) == feather,
 						"Legacy centre feather, including zero, must retain its prior support");
-					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true, profile.vendorCenterScale,
+					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, profile.vendorCenterScale,
 								GetNormalFoveatedBlendFeather(settings, true), profile.centerHorizontalScale, method, true),
 						"Legacy vendor dispatch planning failed");
 					for (uint eye = 0; eye < 2; ++eye) {
@@ -399,8 +393,8 @@ void CheckPresentationExteriorEligibility()
 {
 	Upscaling upscaling;
 	upscaling.settings.neuralRenderingEnabled = false;
-	const auto buildPlan = [&](float centerScale, bool useTaa = false, bool stereo = true) {
-		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, stereo,
+	const auto buildPlan = [&](float centerScale, bool useTaa = false) {
+		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 				centerScale, 0.0f, 1.1f, Upscaling::UpscaleMethod::kDLSS, useTaa),
 			"Presentation exterior fixture needs a valid resolved plan");
 	};
@@ -412,13 +406,8 @@ void CheckPresentationExteriorEligibility()
 	upscaling.settings.foveatedPeripheryMaskVisualization = true;
 	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Mask previews must retain their exterior");
 	upscaling.settings.foveatedPeripheryMaskVisualization = false;
-	globals::game::isVR = false;
-	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Flat output must preserve its exterior");
-	globals::game::isVR = true;
 	upscaling.foveatedRectCache.Reset();
 	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Missing resolved geometry cannot prove disposable exterior");
-	buildPlan(.6f, false, false);
-	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Mono geometry cannot prove disposable stereo exterior");
 	buildPlan(1.0f);
 	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Full-eye FOV-only coverage must retain every corner");
 
@@ -432,7 +421,7 @@ void CheckPresentationExteriorEligibility()
 
 	upscaling.settings.neuralRenderingEnabled = true;
 	upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::ReducedResolution);
-	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 	Require(upscaling.settings.foveatedVendorDispatch && !upscaling.settings.neuralRenderingRenderscaleFov,
 		"Full-image reduced NR must be exercised with the raw FOV flag still enabled");
 	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Unmasked NR must reject a retained fitted plan");
@@ -441,7 +430,7 @@ void CheckPresentationExteriorEligibility()
 			!upscaling.CanDiscardFoveatedPresentationExterior(),
 		"Full-image reduced NR must preserve every corner after plan resolution");
 	upscaling.settings.foveatedCenterArea = .6f;
-	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 	buildPlan(.6f);
 	Require(upscaling.CanDiscardFoveatedPresentationExterior(), "Reduced NR with a fitted visible mask may discard exterior");
 	upscaling.latchedInsertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi;
@@ -550,7 +539,7 @@ int main()
 		Require(fullSharedProfile.available && fullSharedProfile.vendorCenterScale < 0.999f &&
 					fullSharedProfile.sharedVisibleScale == 1.0f,
 			"Full shared coverage can retain an active vendor center");
-		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 					0.35f, 0.10f, 1.1f, Upscaling::UpscaleMethod::kDLSS, true, &fullSharedProfile),
 			"Full shared coverage must be supported");
 		for (uint32_t eye = 0; eye < 2; ++eye) {
@@ -561,12 +550,12 @@ int main()
 		}
 		upscaling.available = false;
 		const auto unavailable = upscaling.GetActiveUpscalingFoveatedProfile();
-		Require(!upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+		Require(!upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 					0.5f, 0.1f, 1.0f, Upscaling::UpscaleMethod::kDLSS, false, &unavailable),
 			"Unavailable shared mask must fail closed");
 		Require(!upscaling.foveatedRectCache.Plan().IsValid(), "Unavailable mask retained a dispatch plan");
 		upscaling.settings.neuralRenderingFovOnly = false;
-		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 					0.3f, 0.1f, 1.4f, Upscaling::UpscaleMethod::kDLSS, true),
 			"Unrestricted full NR must remain available without FOV");
 		Require(upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217) &&
@@ -574,7 +563,7 @@ int main()
 			"Full NR must cover both complete eyes");
 		upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
 		upscaling.settings.neuralRenderingBlendFeather = 0.08f;
-		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 					0.5f, GetNormalFoveatedBlendFeather(upscaling.settings, false), 1.0f, Upscaling::UpscaleMethod::kDLSS, false),
 			"Existing vendor planning must remain available");
 		Require(upscaling.foveatedRectCache.Feather() == 0.0f,
@@ -588,7 +577,7 @@ int main()
 			for (const float offset : { -0.25f, 0.0f, 0.25f }) {
 				upscaling.fovOffsets = { float2{ offset, -offset }, float2{ -offset, offset } };
 				upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
-				Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+				Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 							scale, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false),
 					"Foveated reference plan failed");
 				const auto referencePlan = upscaling.foveatedRectCache;
@@ -596,7 +585,7 @@ int main()
 				for (const bool savedRestriction : { false, true }) {
 					upscaling.settings.neuralRenderingFovOnly = savedRestriction;
 					upscaling.settings.neuralRenderingRenderscaleFov = true;
-					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 								scale, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false),
 						"Renderscale FOV plan failed");
 					const auto& actual = upscaling.foveatedRectCache;
@@ -611,7 +600,7 @@ int main()
 							"Renderscale must retain independent eye offsets");
 					}
 					upscaling.settings.neuralRenderingRenderscaleFov = false;
-					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
+					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217,
 								scale, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false),
 						"Disabling renderscale FOV must restore full-eye planning");
 					for (const auto& eye : upscaling.foveatedRectCache.Plan().eyes) {
@@ -622,15 +611,7 @@ int main()
 				}
 			}
 		}
-		globals::game::isVR = false;
-		upscaling.settings.neuralRenderingFovOnly = true;
-		upscaling.settings.neuralRenderingRenderscaleFov = true;
-		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, false,
-					0.6f, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false) &&
-					upscaling.foveatedRectCache.Plan().eyes[0].input.CoversExtent(1007, 811) &&
-					upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217),
-			"Flat renderscale NR must retain complete mono coverage");
-		std::cout << "Shared FOV geometry and presentation exterior eligibility passed, including 18 VR renderscale on/off comparisons and flat coverage\n";
+		std::cout << "Shared FOV geometry and presentation exterior eligibility passed, including 18 VR renderscale on/off comparisons\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

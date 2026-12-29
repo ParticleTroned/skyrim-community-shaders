@@ -1,7 +1,6 @@
 set(_hang_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/hang-guards")
 set(_hang_test_headers
     "${_hang_test_dir}/angle_wrap_under_test.h"
-    "${_hang_test_dir}/frame_limiter_under_test.h"
 )
 add_custom_command(
     OUTPUT ${_hang_test_headers}

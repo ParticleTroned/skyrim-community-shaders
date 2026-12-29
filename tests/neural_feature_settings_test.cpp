@@ -441,8 +441,8 @@ int main()
 	}
 	require(rejected && backend.rendering["neuralRenderingIntensity"] == 1.f);
 
-	for (const bool vr : { false, true }) {
-		REL::Module::vr = vr;
+	{
+
 		TestSettingsEnvelopes(require);
 	}
 }

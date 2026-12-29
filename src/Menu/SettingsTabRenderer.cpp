@@ -10,7 +10,6 @@
 #include <string>
 #include <windows.h>
 
-#include "BackgroundBlur.h"
 #include "Features/ReverseZ.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/VR.h"
@@ -227,9 +226,9 @@ void SettingsTabRenderer::RenderGeneralSettings(SettingsState& state, const std:
 {
 	MenuUI::SettingsPage page("Settings", {
 											  { "startup", "Startup", "Choose which features load when the game starts.", "Features loaded at startup" },
-											  { "vr_menu", "VR Menu", "Choose headset menu placement and size.", "Headset placement and presentation", globals::game::isVR },
-											  { "vr_controls", "VR Controls", "Choose controller navigation and shortcuts.", "Controller bindings and pointer response", globals::game::isVR },
-											  { "desktop", "Desktop Mirror", "Choose VR desktop presentation and focus.", "Desktop mirror and window behaviour", globals::game::isVR },
+											  { "vr_menu", "VR Menu", "Choose headset menu placement and size.", "Headset placement and presentation", true },
+											  { "vr_controls", "VR Controls", "Choose controller navigation and shortcuts.", "Controller bindings and pointer response", true },
+											  { "desktop", "Desktop Mirror", "Choose VR desktop presentation and focus.", "Desktop mirror and window behaviour", true },
 											  { "hotkeys", "Bindings", "Choose keyboard shortcuts.", "Keyboard shortcuts", true, true, nullptr },
 											  { "behaviour", "Interface", "Choose menu behaviour, spacing, shape and opacity.", "Behaviour and layout", true, true, "Choose interaction and appearance" },
 											  { "themes", "Theme", "Choose a theme, then refine its colours.", "Theme presets and palette", true, true, nullptr },
@@ -413,8 +412,6 @@ void SettingsTabRenderer::RenderShadersTab()
 				(int)Util::GetPerformanceCoreCount());
 		}
 	}
-	if (!globals::game::isVR)
-		globals::features::reverseZ.DrawSettings();
 }
 
 void SettingsTabRenderer::RenderKeybindingsTab(
@@ -438,9 +435,7 @@ void SettingsTabRenderer::RenderKeybindingsTab(
 		"Neural Rendering Toggle Key:", settings.NeuralRenderingToggleKey,
 		state.settingNeuralRenderingToggleKey, "Change##NeuralRenderingToggle");
 	if (auto tooltip = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted(globals::game::isVR ?
-								   "Toggle NR without losing settings. Off removes NR rendering cost. Requires the NR DLL; unbound by default. Controller bindings: Settings > VR Controls > Controller shortcuts." :
-								   "Toggle NR without losing settings. Off removes NR rendering cost. Requires the NR DLL; unbound by default.");
+		ImGui::TextUnformatted("Toggle NR without losing settings. Off removes NR rendering cost. Requires the NR DLL; unbound by default. Controller bindings: Settings > VR Controls > Controller shortcuts.");
 
 	Util::InputComboWidget(
 		"Overlay Toggle Key:",
@@ -513,13 +508,6 @@ void SettingsTabRenderer::RenderBehaviorTab()
 		ImGui::TextUnformatted("Hover delay in seconds before a tooltip appears.");
 	}
 
-	if (!globals::game::isVR) {
-		MenuUI::SectionPanelScope nestedSectionPanels;
-		MenuUI::SectionHeading("Visual Effects");
-		if (Util::Widgets::Checkbox("Background Blur", &themeSettings.BackgroundBlurEnabled))
-			BackgroundBlur::SetEnabled(themeSettings.BackgroundBlurEnabled);
-		Util::AddTooltip("Applies a blur effect to the background behind the menu window.");
-	}
 }
 
 void SettingsTabRenderer::RenderThemesTab()
@@ -1254,7 +1242,7 @@ void SettingsTabRenderer::RenderColorsTab()
 	// Color filter at the top with search icon
 	static ImGuiTextFilter colorFilter;
 
-	const float scale = Util::GetSearchUIScale();
+	const float scale = Util::GetUIScale();
 	const float iconSize = ThemeManager::Constants::SEARCH_ICON_SIZE * scale;
 	const float iconSpace = iconSize + ThemeManager::Constants::SEARCH_INPUT_PADDING_EXTRA * scale;
 	float availableWidth = ImGui::GetFontSize() * 16;

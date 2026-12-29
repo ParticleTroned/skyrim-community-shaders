@@ -34,11 +34,6 @@ namespace FSRTemporalTuningPolicy
 	OP(renderScaleMode)                             \
 	OP(renderScaleLinkedToUpscaling)                \
 	OP(perfMode)                                    \
-	OP(frameLimitMode)                              \
-	OP(frameGenerationMode)                         \
-	OP(frameGenerationForceEnable)                  \
-	OP(frameGenerationAllowInMenus)                 \
-	OP(antiLag2Enabled)                             \
 	OP(streamlineLogLevel)                          \
 	OP(sharpnessFSR)                                \
 	OP(sharpnessDLSS)                               \
@@ -158,7 +153,7 @@ void from_json(const json& a_json, Upscaling::Settings& a_settings)
 	// Validate their frozen geometry under that convention before updating its policy.
 	if (!a_json.contains("foveatedDisableOuterFeather"))
 		parsed.foveatedDisableOuterFeather = false;
-	FoveatedMaskCalibration::ReadLegacyTaaProfile(a_json, parsed, REL::Module::IsVR());
+	FoveatedMaskCalibration::ReadLegacyTaaProfile(a_json, parsed);
 	FoveatedMaskCalibration::EnforceHardOuterBoundary(parsed);
 	a_settings = parsed;
 }

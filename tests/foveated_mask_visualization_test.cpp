@@ -141,7 +141,7 @@ namespace globals
 	State* state = nullptr;
 	namespace game
 	{
-		bool isVR = true;
+
 		PreviewRenderer* renderer = nullptr;
 	}
 	namespace d3d
@@ -279,7 +279,7 @@ struct Upscaling
 
 bool IsFoveatedVendorDispatchRequested(const Upscaling::Settings& a_settings, Upscaling::UpscaleMethod a_method)
 {
-	return globals::game::isVR && a_settings.foveatedVendorDispatch &&
+	return a_settings.foveatedVendorDispatch &&
 	       (a_method == Upscaling::UpscaleMethod::DLSS || a_method == Upscaling::UpscaleMethod::FSR);
 }
 bool IsVRLoadingSubmitProtectionContextActive(const Upscaling& a_upscaling, State*)
@@ -348,9 +348,6 @@ int main()
 		*gate = false;
 	}
 	Check(!upscaling.IsFoveatedMaskVisualizationEnabled(Method::None) && !upscaling.IsFoveatedMaskVisualizationEnabled(Method::TAA), "Unsupported methods must remain inactive");
-	globals::game::isVR = false;
-	Check(!upscaling.IsFoveatedMaskVisualizationEnabled(Method::FSR) && !upscaling.DispatchFoveatedMaskVisualization(0), "SE/AE must remain inactive");
-	globals::game::isVR = true;
 	upscaling.settings.foveatedVendorDispatch = false;
 	Check(!upscaling.IsFoveatedMaskVisualizationEnabled(Method::FSR), "Master switch must remain authoritative");
 	upscaling.settings.foveatedVendorDispatch = true;

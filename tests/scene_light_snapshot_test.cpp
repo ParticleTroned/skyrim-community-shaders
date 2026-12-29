@@ -162,11 +162,6 @@ struct LightLimitFix
 	static void RenderVRShadowLightsSnapshotBaseline(RE::ShadowSceneNode* a_node, std::uint32_t& a_index);
 };
 
-namespace globals::game
-{
-	bool isVR = false;
-}
-
 #define CS_PROFILE_CPU_SCOPE(...) static_cast<void>(0)
 #include "fixtures/vr_shadow_dispatch_snapshot.h"
 #include "scene_light_snapshot_under_test.h"
@@ -309,24 +304,21 @@ void TestAllocationFailures()
 
 void TestEnumerationOwnership()
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		std::atomic<unsigned> destroyed{ 0 };
-		RE::ShadowSceneNode node;
-		node.activeShadowLights.push_back(RE::make_nismart<ShadowLight>(destroyed));
-		LightLimitFix fix;
-		const auto* snapshot = vr ? Capture(fix, &node) : nullptr;
-		unsigned visits = 0;
-		EnumerateSceneLights(&node, snapshot, [&](Light* light) {
-			++visits;
-			node.activeShadowLights.front().reset();
-			Require(destroyed == 0);
-			Require(light->IsShadowLight());
-		});
-		Require(visits == 1 && destroyed == (vr ? 0u : 1u));
-		fix.sceneLightSnapshots.clear();
-		Require(destroyed == 1);
-	}
+	std::atomic<unsigned> destroyed{ 0 };
+	RE::ShadowSceneNode node;
+	node.activeShadowLights.push_back(RE::make_nismart<ShadowLight>(destroyed));
+	LightLimitFix fix;
+	const auto* snapshot = Capture(fix, &node);
+	unsigned visits = 0;
+	EnumerateSceneLights(&node, snapshot, [&](Light* light) {
+		++visits;
+		node.activeShadowLights.front().reset();
+		Require(destroyed == 0);
+		Require(light->IsShadowLight());
+	});
+	Require(visits == 1 && destroyed == 0u);
+	fix.sceneLightSnapshots.clear();
+	Require(destroyed == 1);
 }
 
 void TestNativeWorkInvalidation()

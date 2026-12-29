@@ -92,7 +92,7 @@ namespace PerformanceProfiles
 	}
 
 	/** Performance tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
-	inline nlohmann::json BuiltIn(std::string_view a_name, bool isVR, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
+	inline nlohmann::json BuiltIn(std::string_view a_name, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
 	{
 		const bool automatic = a_name == "Automatic";
 		if (automatic)
@@ -108,7 +108,7 @@ namespace PerformanceProfiles
 			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", false } } },
 			{ "presets", { { "Skylighting", automatic ? "Automatic" : a_name }, { "Wetterness", automatic ? "Automatic" : a_name },
 							 { "TextureStreaming", automatic ? "Automatic" : a_name },
-							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name, isVR) } } }
+							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name) } } }
 		};
 	}
 
@@ -119,9 +119,9 @@ namespace PerformanceProfiles
 		nlohmann::json settings = nlohmann::json::object();
 
 		/** Resolve the base afresh, then replace only explicitly saved selections. */
-		nlohmann::json Resolve(bool isVR) const
+		nlohmann::json Resolve() const
 		{
-			auto result = BuiltIn(base, isVR);
+			auto result = BuiltIn(base);
 			for (const auto& [category, values] : choices.items())
 				for (const auto& [key, value] : values.items())
 					result[category][key] = value;

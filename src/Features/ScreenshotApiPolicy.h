@@ -20,37 +20,6 @@ namespace CSX::ScreenshotPolicy
 		Sequence
 	};
 
-	struct SourceResolution
-	{
-		std::string_view resolved;
-		bool fallbackUsed = false;
-
-		explicit operator bool() const noexcept { return !resolved.empty(); }
-	};
-
-	inline std::string SelectSettingsCaptureSource(
-		std::string_view a_configuredSource,
-		bool a_vrRuntime)
-	{
-		return a_vrRuntime ? std::string(a_configuredSource) : "desktop_mirror";
-	}
-
-	inline SourceResolution ResolveCaptureSource(
-		std::string_view a_requested,
-		std::string_view a_fallback,
-		bool a_vrRuntime)
-	{
-		if (a_requested == "desktop_mirror")
-			return { "desktop_mirror", false };
-		if (a_requested != "hmd_submission")
-			return {};
-		if (a_vrRuntime)
-			return { "hmd_submission", false };
-		if (a_fallback == "desktop_mirror")
-			return { "desktop_mirror", true };
-		return {};
-	}
-
 	inline const std::filesystem::path& SelectConfiguredCaptureDirectory(
 		const std::filesystem::path& a_stillDirectory,
 		const std::filesystem::path& a_sequenceDirectory,

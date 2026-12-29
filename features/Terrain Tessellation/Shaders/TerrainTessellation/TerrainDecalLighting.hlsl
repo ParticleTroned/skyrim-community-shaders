@@ -23,9 +23,7 @@
 #ifdef VC
 	input.Color = projected.Color;
 #endif
-#ifdef VR
 	input.InstanceID = patch[0].InstanceID;
-#endif
 	VS_OUTPUT result = TerrainNativeVertex(input);
 	const uint eyeIndex = Stereo::GetEyeIndexVS(patch[0].InstanceID);
 	const float3 previousDelta = mul((float3x3)TerrainToDecal, float3(0.0, 0.0, previousDeltaZ));

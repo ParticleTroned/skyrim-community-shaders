@@ -129,7 +129,7 @@ namespace UpscalingDetail
 
 	bool IsRenderScaleMethodEligible(Upscaling::UpscaleMethod a_upscaleMethod)
 	{
-		return REL::Module::IsVR() && IsVendorUpscalingMethod(a_upscaleMethod);
+		return IsVendorUpscalingMethod(a_upscaleMethod);
 	}
 
 	bool IsVRRenderScaleSubmitPathEligible(Upscaling::UpscaleMethod a_upscaleMethod)
@@ -167,8 +167,6 @@ namespace UpscalingDetail
 
 	bool ShouldDelayVRRenderScaleForPendingDLSS(const Upscaling& a_upscaling)
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		if (a_upscaling.IsOpenCompositeUpscalingBlocked())
 			return false;
@@ -401,8 +399,6 @@ Upscaling::UpscaleMethod Upscaling::GetLegacyDLSSPreferredUpscaleMethodForAPI() 
 
 std::optional<Upscaling::VRRenderScaleProfileSnapshot> Upscaling::GetStableVRRenderScaleRuntimeProfile() const
 {
-	if (!REL::Module::IsVR())
-		return std::nullopt;
 	if (!vrRenderScaleStableRuntimeProfileAuthoritative.load(std::memory_order_acquire))
 		return std::nullopt;
 	// The stable contract owns presentation while a replacement is only queued
@@ -423,8 +419,7 @@ std::optional<Upscaling::VRRenderScaleProfileSnapshot> Upscaling::GetStableVRRen
 
 std::optional<Upscaling::VRRenderScaleProfileSnapshot> Upscaling::GetGuardedNativeStabilizationProfile() const
 {
-	if (!globals::game::isVR ||
-		vrNativeRestorePresentationGuardEpoch.load(std::memory_order_acquire) == 0 ||
+	if (vrNativeRestorePresentationGuardEpoch.load(std::memory_order_acquire) == 0 ||
 		perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire))
 		return std::nullopt;
 
@@ -446,8 +441,7 @@ std::optional<Upscaling::VRRenderScaleProfileSnapshot> Upscaling::GetGuardedNati
 
 std::optional<Upscaling::VRRenderScaleRuntimeOptionsSnapshot> Upscaling::GetVRRenderScaleRuntimeOptions() const
 {
-	if (!REL::Module::IsVR() ||
-		!vrRenderScaleStableRuntimeProfileAuthoritative.load(
+	if (!vrRenderScaleStableRuntimeProfileAuthoritative.load(
 			std::memory_order_acquire) ||
 		perfModeRenderTargetRecreateInProgress.load(
 			std::memory_order_acquire)) {
@@ -600,8 +594,7 @@ float Upscaling::ResolveRuntimeMipBias(bool a_temporal)
 		return 0.0f;
 
 	Util::OCUExternalUpscalerState externalState{};
-	if (globals::game::isVR &&
-		Util::TryReadOCUExternalUpscalerState(externalState) &&
+	if (Util::TryReadOCUExternalUpscalerState(externalState) &&
 		IsOpenCompositeExternalUpscalerActive(externalState)) {
 		TraceOCUExternalMipBiasState(externalState);
 		return externalState.mipBias;
@@ -677,7 +670,7 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 	plan.qualityMode = GetRuntimeQualityMode();
 	plan.vendorMethod = IsVendorUpscalingMethod(plan.upscaleMethod);
 	plan.knownMenuContextActive = IsKnownGameMenuContextActive();
-	plan.menuContextActive = globals::game::isVR ? IsKnownGameMenuContextActive() : IsGameMenuContextActive();
+	plan.menuContextActive = IsKnownGameMenuContextActive();
 	plan.loadingMenuActive = IsLoadingMenuContextActive();
 	plan.perfModeRestartRequired = perfMode.HasRestartRequiredChange();
 
@@ -738,8 +731,7 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 	} else if (plan.vendorMethod &&
 			   GetQualityModeResolutionScale(plan.qualityMode) <
 				   kDynamicResolutionUpscalingScaleThreshold) {
-		if (globals::game::isVR)
-			plan.engineRenderSize = resolveVendorDynamicRenderSize(plan.trueHMDDisplaySize);
+		plan.engineRenderSize = resolveVendorDynamicRenderSize(plan.trueHMDDisplaySize);
 		plan.owner = ResolutionOwner::VendorDynamicResolution;
 		const bool dlssUsesSharpenerOutput =
 			plan.upscaleMethod == UpscaleMethod::kDLSS &&
@@ -758,10 +750,8 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 		const float centerFeather = GetNormalFoveatedBlendFeather(
 			settings, usePeripheryTAAPath);
 		auto centerOffsets = GetResolvedFoveatedMaskCenterOffsets(usePeripheryTAAProfile);
-		if (!globals::game::isVR)
-			centerOffsets[1] = { 0.0f, 0.0f };
 
-		const uint32_t eyeDivisor = globals::game::isVR ? 2u : 1u;
+		const uint32_t eyeDivisor = 2u;
 		const uint32_t inputWidthPerEye = std::max<uint32_t>(1u, ClampPositiveDimension(plan.engineRenderSize.x) / eyeDivisor);
 		const uint32_t inputHeight = ClampPositiveDimension(plan.engineRenderSize.y);
 		const uint32_t outputWidthPerEye = std::max<uint32_t>(1u, ClampPositiveDimension(plan.finalOutputSize.x) / eyeDivisor);
@@ -776,7 +766,6 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 			inputHeight,
 			outputWidthPerEye,
 			outputHeight,
-			globals::game::isVR,
 			profile.centerScale,
 			centerFeather,
 			profile.centerHorizontalScale,
@@ -791,8 +780,6 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 
 bool Upscaling::IsRenderScaleModeRequested() const
 {
-	if (!REL::Module::IsVR())
-		return true;
 
 	if (!IsRenderScaleMethodEligible(GetConfiguredUpscaleMethodForTransition()))
 		return false;
@@ -802,8 +789,7 @@ bool Upscaling::IsRenderScaleModeRequested() const
 
 bool Upscaling::GetVRRenderScaleModePreference() const
 {
-	return REL::Module::IsVR() &&
-	       GetPendingVRRenderScaleDesiredProfile().renderScaleModePreference;
+	return GetPendingVRRenderScaleDesiredProfile().renderScaleModePreference;
 }
 
 bool Upscaling::GetVRRenderScalePreferenceForSelection(UpscaleMethod a_targetMethod) const
@@ -816,8 +802,6 @@ bool Upscaling::GetVRRenderScalePreferenceForSelection(UpscaleMethod a_targetMet
 
 bool Upscaling::GetVRRenderScaleModeRequested() const
 {
-	if (!REL::Module::IsVR())
-		return false;
 	// The master shader switch cannot strand VR on a reduced physical target.
 	// While it is off (or waiting to turn off), preserve the configured setting
 	// but make native resolution the runtime request.
@@ -837,8 +821,6 @@ bool Upscaling::GetVRRenderScaleModeRequested() const
 
 bool Upscaling::CanUseVRRenderScaleMode() const
 {
-	if (!REL::Module::IsVR())
-		return false;
 
 	if (IsOpenCompositeUpscalingBlocked())
 		return false;
@@ -853,8 +835,6 @@ bool Upscaling::CanUseVRRenderScaleMode() const
 
 bool Upscaling::IsVRRenderScaleModeLatched() const
 {
-	if (!REL::Module::IsVR())
-		return false;
 	if (g_vrNativeRenderTargetRecreateOverrideActive)
 		return false;
 
@@ -883,8 +863,6 @@ bool Upscaling::IsVRRenderScaleModeActive() const
 
 Upscaling::VRRenderScaleStatus Upscaling::GetVRRenderScaleModeStatus() const
 {
-	if (!REL::Module::IsVR())
-		return VRRenderScaleStatus::Disabled;
 
 	const bool renderScaleToggleRequested = GetVRRenderScaleModePreference();
 	const bool active = IsVRRenderScaleModeLatched();
@@ -956,8 +934,7 @@ const char* Upscaling::GetVRRenderScaleModeStatusName(VRRenderScaleStatus a_stat
 
 bool Upscaling::IsVRStartupNativeFallbackSavedIntentActive() const
 {
-	if (!REL::Module::IsVR() ||
-		!IsVRStartupNativeFallbackRestartRequired()) {
+	if (!IsVRStartupNativeFallbackRestartRequired()) {
 		return false;
 	}
 
@@ -969,8 +946,7 @@ bool Upscaling::IsVRStartupNativeFallbackSavedIntentActive() const
 bool Upscaling::CanRetryVRStartupNativeFallbackFromCSMenu(
 	bool a_forceMemorySample)
 {
-	if (!REL::Module::IsVR() ||
-		!IsVRStartupNativeFallbackRestartRequired()) {
+	if (!IsVRStartupNativeFallbackRestartRequired()) {
 		return false;
 	}
 
@@ -995,8 +971,7 @@ bool Upscaling::CanRetryVRStartupNativeFallbackFromSnapshot(
 	const VRRenderScaleTransitionSnapshot& a_controller,
 	bool a_transitionReady) const
 {
-	if (!REL::Module::IsVR() ||
-		!IsVRStartupNativeFallbackRestartRequired()) {
+	if (!IsVRStartupNativeFallbackRestartRequired()) {
 		return false;
 	}
 
@@ -1097,27 +1072,11 @@ bool Upscaling::IsPerfModeActive() const
 
 bool Upscaling::GetPerfModeRequested() const
 {
-	if (REL::Module::IsVR()) {
-		const auto desiredProfile = GetPendingVRRenderScaleDesiredProfile();
-		if (desiredProfile.HasPendingSettings())
-			return desiredProfile.perfModeEnabled && desiredProfile.renderScaleModeEnabled;
-	}
+	const auto desiredProfile = GetPendingVRRenderScaleDesiredProfile();
+	if (desiredProfile.HasPendingSettings())
+		return desiredProfile.perfModeEnabled && desiredProfile.renderScaleModeEnabled;
 
 	return GetVRRenderScaleModeRequested() && ClampToggleUInt(settings.perfMode) != 0;
-}
-
-void Upscaling::SetVRRenderScaleModeRequested(bool a_enabled, const char* a_reason, bool a_allowDefer, VRUpscalingTransitionOrigin a_origin)
-{
-	if (!REL::Module::IsVR()) {
-		SetPerfModeRequested(a_enabled, a_reason, a_allowDefer, a_origin);
-		return;
-	}
-	uint32_t qualityMode = GetEffectiveUpscalingQualityMode();
-	if (a_enabled && !IsRenderScaleQualityMode(qualityMode))
-		qualityMode = kDefaultRenderScaleQualityMode;
-	ApplyCSMenuUpscalingTransition(
-		GetConfiguredUpscaleMethodForTransition(), a_enabled, qualityMode,
-		GetEffectiveDLSSPreset(), a_reason, a_origin);
 }
 
 void Upscaling::SetPerfModeRequested(bool a_enabled, const char* a_reason, bool a_allowDefer, VRUpscalingTransitionOrigin a_origin)
@@ -1127,7 +1086,6 @@ void Upscaling::SetPerfModeRequested(bool a_enabled, const char* a_reason, bool 
 
 	const auto configuredMethod = GetConfiguredUpscaleMethodForTransition();
 	if (a_allowDefer &&
-		globals::game::isVR &&
 		IsRenderScaleMethodEligible(configuredMethod)) {
 		const uint32_t effectiveQualityMode = GetEffectiveUpscalingQualityMode();
 		const uint32_t qualityMode = a_enabled && !IsRenderScaleQualityMode(effectiveQualityMode) ? kDefaultRenderScaleQualityMode : effectiveQualityMode;
@@ -1136,7 +1094,7 @@ void Upscaling::SetPerfModeRequested(bool a_enabled, const char* a_reason, bool 
 	}
 
 	bool renderScaleSettingsChanged = false;
-	if (a_enabled && REL::Module::IsVR()) {
+	if (a_enabled) {
 		if (!IsRenderScaleMethodEligible(configuredMethod)) {
 			a_enabled = false;
 			if (settings.renderScaleMode != 0) {
@@ -1146,7 +1104,7 @@ void Upscaling::SetPerfModeRequested(bool a_enabled, const char* a_reason, bool 
 		}
 	}
 
-	if (a_enabled && REL::Module::IsVR()) {
+	if (a_enabled) {
 		if (settings.renderScaleMode != 1) {
 			settings.renderScaleMode = 1;
 			renderScaleSettingsChanged = true;
@@ -1188,7 +1146,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 			.rejection = UpscalingTransitionApplyRejection::OpenComposite,
 		};
 
-	const bool isVR = globals::game::isVR;
 	const bool directMenuEdit =
 		a_directMenuEdit &&
 		a_origin == VRUpscalingTransitionOrigin::CSMenu;
@@ -1210,15 +1167,13 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 			currentDesiredProfile.fsr4RuntimeEnabled);
 	const bool renderScaleQuality = IsRenderScaleQualityMode(qualityMode);
 	const bool previousRenderScaleRelevant =
-		isVR &&
 		IsVRRenderScaleTransitionSafetyRelevant(*this, previousMethod);
 	const bool targetMethodRenderScaleEligible = IsRenderScaleMethodEligible(targetMethod);
 	const auto targetRenderScale = VRRenderScaleModePolicy::Resolve(
 		targetMethodRenderScaleEligible, renderScaleQuality, a_renderScaleModeEnabled);
 	const bool targetRenderScalePreference = targetRenderScale.preference;
 	const bool targetRenderScaleMode = targetRenderScale.enabled;
-	const bool renderScalePreferenceTargetChanged = isVR &&
-	                                                currentDesiredProfile.renderScaleModePreference != targetRenderScalePreference;
+	const bool renderScalePreferenceTargetChanged = currentDesiredProfile.renderScaleModePreference != targetRenderScalePreference;
 	// Recovery must be able to restore native targets while NR remains inactive.
 	if (a_origin != VRUpscalingTransitionOrigin::RecoveryRelatch &&
 		!IsNeuralRenderingUpscalingProfileAllowed(targetMethod, qualityMode, targetRenderScaleMode)) {
@@ -1248,7 +1203,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 	const bool methodChanged = previousMethod != targetMethod;
 	const bool vendorEvaluationRelatchRequired =
 		VRVendorRelatchPolicy::NeedsVendorEvaluationRelatch({
-			.isVR = isVR,
 			.methodChanged = methodChanged,
 			.previousMethodUsesVendor =
 				IsVendorUpscalingMethod(previousMethod),
@@ -1263,12 +1217,11 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 					targetFSR4RuntimeEnable,
 		});
 	const bool methodRelatchRequired =
-		isVR &&
 		methodChanged &&
 		(previousRenderScaleRelevant || targetRenderScaleMode ||
 			vendorEvaluationRelatchRequired);
 	const bool qualityTargetChanged = GetEffectiveUpscalingQualityMode() != qualityMode;
-	const bool renderScaleTargetChanged = isVR && IsRenderScaleModeRequested() != targetRenderScaleMode;
+	const bool renderScaleTargetChanged = IsRenderScaleModeRequested() != targetRenderScaleMode;
 	const bool hasPendingRequest = HasPendingVRUpscalingTransition();
 	const bool dlssPresetTargetChanged =
 		currentDesiredProfile.dlssPreset != dlssPreset;
@@ -1282,7 +1235,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 		targetMethod == UpscaleMethod::kFSR &&
 		fsr4RuntimeTargetChanged;
 	const bool fsr4RuntimeRelatchRequired =
-		isVR &&
 		fsr4RuntimeSelectionChanged &&
 		(targetMethod == UpscaleMethod::kFSR ||
 			targetRenderScaleMode ||
@@ -1290,7 +1242,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 				currentDesiredProfile.renderScaleModeEnabled) ||
 			IsVRRenderScaleModeLatched());
 	const bool bufferedStabilizerDoorHandoff =
-		isVR &&
 		a_origin == VRUpscalingTransitionOrigin::VRAPI &&
 		a_bufferedStabilizerDoorHandoffSerial != 0;
 	const bool duplicatePendingTarget =
@@ -1320,36 +1271,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 		renderScaleTargetChanged ||
 		dlssPresetChanged ||
 		fsr4RuntimeSelectionChanged;
-
-	if (!isVR) {
-		uint32_t* currentUpscaleMode = (streamline.featureDLSS || targetMethod == UpscaleMethod::kDLSS) ? &settings.upscaleMethod : &settings.upscaleMethodNoDLSS;
-		*currentUpscaleMode = static_cast<uint32_t>(targetMethod);
-		if (methodChanged)
-			InvalidateFrameScopedUpscalingState();
-		bool settingsChanged = false;
-		if (settings.qualityMode != qualityMode) {
-			settingsChanged = true;
-			settings.qualityMode = qualityMode;
-		}
-		if (dlssPresetTargetChanged) {
-			settings.dlssPreset = dlssPreset;
-			settingsChanged = true;
-		}
-		if (fsr4RuntimeTargetChanged) {
-			settings.fsr4RuntimeEnable = targetFSR4RuntimeEnable;
-			settingsChanged = true;
-		}
-		ClearPendingVRUpscalingTransition();
-		if (settingsChanged) {
-			InvalidateFrameScopedUpscalingState();
-			RequestHistoryReset();
-		}
-		return {
-			.disposition = bufferedProfileChanged || dlssPresetTargetChanged || fsr4RuntimeTargetChanged ?
-			                   UpscalingTransitionApplyDisposition::AppliedSynchronously :
-			                   UpscalingTransitionApplyDisposition::NoChange,
-		};
-	}
 
 	const bool physicalRelatchInFlight =
 		pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
@@ -1608,7 +1529,7 @@ bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(uint32_t& a_width, uint32_t
 
 bool Upscaling::AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const
 {
-	if (!a_properties || !globals::game::isVR)
+	if (!a_properties)
 		return false;
 	if (g_vrNativeRenderTargetRecreateOverrideActive)
 		return false;
@@ -1653,8 +1574,7 @@ bool Upscaling::IsVRRenderScalePhysicalContractConverged(
 	uint32_t a_qualityMode,
 	std::optional<bool> a_fsr4RuntimeEnable) const
 {
-	if (!globals::game::isVR ||
-		!IsRenderScaleMethodEligible(a_upscaleMethod) ||
+	if (!IsRenderScaleMethodEligible(a_upscaleMethod) ||
 		!IsRenderScaleQualityMode(a_qualityMode) ||
 		!IsVRRenderScaleModeLatched()) {
 		return false;
@@ -1759,7 +1679,7 @@ Upscaling::VRRenderScaleResourceKey Upscaling::BuildVRRenderScaleResourceKey(con
 	key.displayEyeHeight = a_profile.displayEyeHeight;
 	key.renderEyeWidth = a_profile.renderEyeWidth;
 	key.renderEyeHeight = a_profile.renderEyeHeight;
-	key.contextCount = globals::game::isVR ? 2u : 1u;
+	key.contextCount = 2u;
 	// Resource planning can hold the request lock and precede physical latching.
 	// Derive layout from this profile without querying live request/execution state.
 	key.foveatedVendorDispatch = a_profile.active && ResolveFoveatedVendorDispatch(

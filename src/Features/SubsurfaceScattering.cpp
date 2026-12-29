@@ -444,7 +444,7 @@ SSS::DispatchPlan SubsurfaceScattering::GetDispatchPlan() const
 	}
 
 	SSS::DispatchPlan plan{};
-	const uint32_t eyeCount = globals::game::isVR ? 2 : 1;
+	const uint32_t eyeCount = 2;
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 		const uint32_t offset = eye ? width / 2 : 0;
 		const uint32_t eyeWidth = eyeCount == 1 ? width : eye ? width - offset :
@@ -567,7 +567,7 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 		// Clamp the active viewport to the allocation before packing either eye.
 		blurCBData.ActiveDim[0] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.x, 1.0f, static_cast<float>(blurCBData.BufferDim[0]), 1.0f)));
 		blurCBData.ActiveDim[1] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.y, 1.0f, static_cast<float>(blurCBData.BufferDim[1]), 1.0f)));
-		if (globals::game::isVR && blurCBData.ActiveDim[0] < 2)
+		if (blurCBData.ActiveDim[0] < 2)
 			return {};
 
 		blurCBData.MeanFreePathBase = settings.MeanFreePathBase;

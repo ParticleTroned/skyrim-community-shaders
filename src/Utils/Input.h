@@ -19,7 +19,7 @@ enum class InputDeviceType
 	Both = 2,       ///< VR: Both controllers simultaneously
 	Keyboard = 3,   ///< Keyboard input
 	Mouse = 4,      ///< Mouse input
-	Gamepad = 5     ///< Gamepad/Controller input (non-VR)
+	Gamepad = 5     ///< Gamepad input
 };
 
 /**

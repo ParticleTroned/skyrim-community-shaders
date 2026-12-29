@@ -6,7 +6,7 @@ Texture2D<float> DepthTexture : register(t0);
 // b1: the slot Util::FullscreenPassScope saves and restores.
 cbuffer CameraMotionVectorsCB : register(b1)
 {
-	// Byte layout and mul() convention match FrameBuffer's cb12 matrices; index 1 unused in flat.
+	// Byte layout and mul() convention match FrameBuffer's cb12 matrices.
 	row_major float4x4 CurViewProjUnjitteredInverse[2];
 	row_major float4x4 PrevViewProjUnjittered[2];
 };

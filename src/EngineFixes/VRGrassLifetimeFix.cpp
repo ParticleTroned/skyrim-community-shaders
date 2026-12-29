@@ -122,8 +122,6 @@ bool VRGrassLifetimeFix::TryInstall()
 	using namespace VRGrassLifetime;
 	static_assert(offsetof(RE::BGSGrassManager, grassShapeLock) == 0x40);
 	static_assert(offsetof(RE::BGSGrassManager, grassNode) == 0x68);
-	if (!REL::Module::IsVR())
-		return false;
 	if (installed)
 		return true;
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15 ||

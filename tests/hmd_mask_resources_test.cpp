@@ -129,7 +129,6 @@ namespace globals
 {
 	namespace game
 	{
-		bool isVR = true;
 	}
 	namespace d3d
 	{
@@ -192,7 +191,7 @@ struct Upscaling
 	UnrelatedShader underwaterMaskUpscaleDynamicDepthNoStencilPS, underwaterMaskUpscaleRawDepthNoStencilPS;
 	UnrelatedShader cameraMotionVectorsPS, upscaleVS, foveatedPeripheryCS;
 	UnrelatedShader foveatedCenterBlendCS, foveatedCenterBlendUnormCS, foveatedSpatialCompositeCS, peripheryTAACS;
-	UnrelatedShader submitStageStretchCS, vrDesktopMirrorBlitPS, vrMenuLayerCompositePS, copyDepthToSharedBufferPS;
+	UnrelatedShader submitStageStretchCS, vrDesktopMirrorBlitPS, vrMenuLayerCompositePS;
 	winrt::com_ptr<ID3D11RenderTargetView> vrDesktopMirrorBlitRTV;
 	winrt::com_ptr<ID3D11Texture2D> vrDesktopMirrorBlitTarget;
 	winrt::com_ptr<ID3D11ComputeShader> copyRawDepthRegionCS;
@@ -240,10 +239,6 @@ int main()
 	try {
 		{
 			Upscaling upscaling;
-			globals::game::isVR = false;
-			Require(!upscaling.EnsureHMDMaskClearResources() && !compileCalls && !bufferCalls,
-				"SE/AE must bypass HMD resource creation");
-			globals::game::isVR = true;
 			globals::d3d::device = nullptr;
 			Require(!upscaling.EnsureHMDMaskClearResources() && !compileCalls && !bufferCalls,
 				"A missing device must bypass compilation and allocation");

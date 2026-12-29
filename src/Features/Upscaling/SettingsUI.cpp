@@ -67,37 +67,10 @@ namespace UpscalingDetail
 
 namespace
 {
-	void DrawFrameGenerationEnabledToggle(Upscaling::Settings& a_settings)
-	{
-		bool enabled = a_settings.frameGenerationMode != 0;
-		if (Util::Widgets::Checkbox("Frame Generation", &enabled)) {
-			a_settings.frameGenerationMode = enabled ? 1u : 0u;
-		}
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Enables generated intermediate frames for higher apparent framerate.");
-			ImGui::TextUnformatted("Toggling this setting requires a restart to work correctly.");
-		}
-	}
-
-	void DrawFrameGenerationForceEnableToggle(Upscaling& a_upscaling)
-	{
-		bool forceEnabled = a_upscaling.settings.frameGenerationForceEnable != 0;
-		if (Util::Widgets::Checkbox("Force Enable Frame Generation", &forceEnabled)) {
-			a_upscaling.settings.frameGenerationForceEnable = forceEnabled ? 1u : 0u;
-		}
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Forces Frame Generation on unsupported/low-refresh setups.");
-			ImGui::Text("Detected refresh rate: %.2f Hz", a_upscaling.refreshRate);
-		}
-	}
-}
-
-namespace
-{
 	void DrawVRRenderScaleModeTooltip()
 	{
 		ImGui::TextUnformatted("Can provide a strong performance boost, but it is not fully tested in all situations.");
-		ImGui::TextUnformatted("DLSS/FSR VR only. Required while NR Before DLSS is enabled.");
+		ImGui::TextUnformatted("Requires DLSS or FSR. Required while NR Before DLSS is enabled.");
 		ImGui::TextUnformatted("CSX applies changes while render targets rebuild.");
 		ImGui::TextUnformatted("Restart Skyrim VR if the change stays pending.");
 	}
@@ -246,7 +219,7 @@ namespace
 	{
 		ImGui::TextWrapped("%s keeps the FSR version fixed.", FidelityFX::GetFsrSelectionLabel(false).c_str());
 		ImGui::TextWrapped("%s chooses a supported version: FSR 4 on supported AMD GPUs, or %s on NVIDIA GPUs.", FidelityFX::GetFsrSelectionLabel(true).c_str(), FidelityFX::GetFsrSelectionLabel(false).c_str());
-		ImGui::TextUnformatted("Quality and Render Scale control rendering resolution. Frame generation is separate.");
+		ImGui::TextUnformatted("Quality and Render Scale control rendering resolution.");
 	}
 
 	bool DrawUpscalingMethodSelection(const char* label, int& selectedIndex, const auto& choices, const Upscaling& upscaling)
@@ -278,9 +251,7 @@ void Upscaling::DrawSettingsHeaderControls()
 		return;
 
 	const auto upscaleMethod = GetUpscaleMethod();
-	const bool showFovStatus = globals::game::isVR;
-	if (!showFovStatus)
-		return;
+
 
 	{
 		MenuFonts::FontRoleGuard infoFont(Menu::FontRole::Subtext);
@@ -303,7 +274,7 @@ void Upscaling::DrawSettingsHeaderControls()
 				ImGui::TableNextColumn();
 			};
 
-			if (showFovStatus) {
+			{
 				const char* fovNotice = nullptr;
 				if (SupportsFoveatedVendorDispatch(upscaleMethod)) {
 					const auto foveatedProfile = GetActiveUpscalingFoveatedProfile();
@@ -341,7 +312,7 @@ void Upscaling::DrawSettings()
 											   { "mode", "Mode", "Choose your upscaler, quality and render scale.", "Upscaler and image quality", true, true, "Choose the rendering foundation" },
 											   { "tuning", "Tuning", "Refine FSR stability and detail.", "FSR stability and detail", GetUpscaleMethod() == UpscaleMethod::kFSR, true, "Refine image quality" },
 											   { "look", "Sharpening", "Refine sharpening after choosing the rendering mode.", "Sharpening and clarity", true, true, nullptr },
-											   { "motion", "Reflex", "Choose extra frames and latency controls.", "Frame generation and latency", !globals::game::isVR || streamline.reflexSupportedOnCurrentAdapter, true, "Refine motion" },
+											   { "motion", "Reflex", "Choose latency controls.", "Input latency", streamline.reflexSupportedOnCurrentAdapter, true, "Refine motion" },
 											   { "diagnostics", "Diagnostics", "Inspect upscaler status and diagnostic views.", "Backend status and views", true, false, nullptr },
 										   });
 
@@ -381,7 +352,7 @@ void Upscaling::DrawSettings()
 
 	const auto pendingMethodSelection = GetPendingVRRenderScaleDesiredProfile();
 	const bool usePendingMethodSelection =
-		globals::game::isVR && pendingMethodSelection.HasPendingSettings();
+		pendingMethodSelection.HasPendingSettings();
 	auto matchesCurrentChoice = [&](const UpscaleUiChoice& choice) {
 		const auto effectiveMethod = usePendingMethodSelection ?
 		                                 pendingMethodSelection.method :
@@ -502,20 +473,9 @@ void Upscaling::DrawSettings()
 			MenuUI::AvailabilityNotice(std::format("{} is unavailable: install the bundled FidelityFX upscaler runtime and restart.", FidelityFX::GetFsrSelectionLabel(true)).c_str());
 	}
 
-	// Display warning for DLSS resolution limits (non-VR only; VR handles this automatically)
-	if (!globals::game::isVR && upscaleMethod == UpscaleMethod::kDLSS) {
-		auto screenSize = globals::state->screenSize;
-		if (screenSize.x > streamline.MAX_RESOLUTION || screenSize.y > streamline.MAX_RESOLUTION) {
-			Util::Text::Warning("Requested %.0f x %.0f exceeds DLSS's maximum %d x %d resolution.",
-				screenSize.x, screenSize.y, streamline.MAX_RESOLUTION, streamline.MAX_RESOLUTION);
-			Util::Text::Warning("DLSS cannot run. Lower resolution or choose another upscaling method.");
-		}
-	}
 
 	auto drawRenderScaleSettings = [&]() {
 		if (!page.Is("mode"))
-			return;
-		if (!globals::game::isVR)
 			return;
 
 		const auto renderScaleProfile = GetPendingVRRenderScaleDesiredProfile();
@@ -532,7 +492,7 @@ void Upscaling::DrawSettings()
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
 		DrawVRRenderScaleLinkSetting();
 		if (IsNeuralRenderingRenderScaleRequired())
-			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and, in VR, Render Scale. Turn NR off or select After upscaling to use other settings.");
+			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and Render Scale. Turn NR off or select After upscaling to use other settings.");
 		if (openCompositeBlocksUpscaling) {
 			Util::Text::WrappedWarning("%s", kOpenCompositeRenderScaleBlockWarning);
 		}
@@ -560,7 +520,7 @@ void Upscaling::DrawSettings()
 		}
 
 		if (!openCompositeBlocksUpscaling && !renderScaleMethodEligible)
-			ImGui::TextDisabled("VR Render Scale Mode is available only with DLSS/FSR in VR.");
+			ImGui::TextDisabled("VR Render Scale Mode is available only with DLSS or FSR.");
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (globals::state && globals::state->IsDeveloperMode()) {
@@ -594,7 +554,7 @@ void Upscaling::DrawSettings()
 	// Display upscaling settings if applicable
 	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA) {
 		settings.qualityMode = ClampQualityModeUInt(settings.qualityMode);
-		const bool usePendingVRUpscalingQuality = globals::game::isVR && IsRenderScaleMethodEligible(upscaleMethod);
+		const bool usePendingVRUpscalingQuality = IsRenderScaleMethodEligible(upscaleMethod);
 		const uint32_t effectiveQualityMode = usePendingVRUpscalingQuality ? GetEffectiveUpscalingQualityMode() : settings.qualityMode;
 
 		int qualityMode = static_cast<int>(effectiveQualityMode);
@@ -635,7 +595,7 @@ void Upscaling::DrawSettings()
 					ImGui::TextUnformatted("Adjusts post-upscale sharpness for FSR.");
 					ImGui::TextUnformatted("Range: low 0.0 (softest) to high 1.0 (sharpest).");
 				}
-				if (globals::game::isVR) {
+				{
 					const bool canChangeSharedGuides = CanChangeFSRSharedGuideInputs();
 					bool sharedGuides = fidelityFX.AreRuntimeSharedGuideInputsEnabled();
 					{
@@ -766,101 +726,22 @@ void Upscaling::DrawSettings()
 				}
 			}
 		}
-		if (upscaleMethod == UpscaleMethod::kDLSS && globals::game::isVR)
+		if (upscaleMethod == UpscaleMethod::kDLSS)
 			SanitizeFoveatedSettings(settings);
 	} else {
 		drawRenderScaleSettings();
 	}
 
-	const bool frameGenerationDx12PathActive = IsFrameGenerationDx12PathActive();
 
-	if (!globals::game::isVR) {
-		if (page.Is("motion")) {
-			MenuUI::SectionPanelScope sectionPanels;
-			MenuUI::SectionHeading("Frame generation", "AMD FSR Frame Generation interpolates real frames with generated ones for smoother motion. Requires a D3D11 to D3D12 proxy, which can create compatibility issues. Toggling requires a restart.");
-			if (HasFrameGenModule())
-				ImGui::Text("AMD FSR Frame Generation is available.");
-
-			bool onlyRequiresRestart = true;
-
-			if (!isWindowed) {
-				Util::Text::Warning("Warning: Requires windowed mode");
-
-				onlyRequiresRestart = false;
-			}
-
-			if (lowRefreshRate && !settings.frameGenerationForceEnable) {
-				Util::Text::Warning("Warning: Requires a high refresh rate monitor or Force Enable Frame Generation");
-
-				onlyRequiresRestart = false;
-			}
-
-			if (settings.frameGenerationMode && !HasFrameGenModule()) {
-				Util::Text::Warning("Warning: FidelityFX DLLs are not loaded");
-
-				onlyRequiresRestart = false;
-			}
-
-			if (onlyRequiresRestart && settings.frameGenerationMode && !frameGenerationDx12PathActive)
-				Util::Text::Warning("Warning: Requires restart");
-
-			if (!settings.frameGenerationMode && frameGenerationDx12PathActive)
-				Util::Text::Warning("Warning: Requires restart");
-
-			DrawFrameGenerationEnabledToggle(settings);
-
-			if (!frameGenerationDx12PathActive)
-				ImGui::BeginDisabled();
-
-			Util::UIntCheckbox("Frame Limit (Variable Refresh Rate)", settings.frameLimitMode);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::TextUnformatted("Applies VRR-aware frame limiting for smoother pacing with Frame Generation.");
-				ImGui::TextUnformatted("Range: 0 Disabled, 1 Enabled.");
-			}
-
-			if (!frameGenerationDx12PathActive)
-				ImGui::EndDisabled();
-
-			DrawFrameGenerationForceEnableToggle(*this);
-
-			const auto antiLagStatus = dx12SwapChain.GetAntiLag2Status();
-			{
-				const auto disabled = Util::DisableGuard(!settings.antiLag2Enabled && (!antiLagStatus.available || antiLagStatus.faulted || antiLagStatus.suspended));
-				if (Util::Widgets::Checkbox("AMD Anti-Lag 2", &settings.antiLag2Enabled))
-					dx12SwapChain.RequestAntiLag2(settings.antiLag2Enabled);
-				if (auto tooltip = Util::HoverTooltipWrapper())
-					ImGui::TextWrapped("Aims to make controls respond sooner with FSR Frame Generation on supported AMD hardware. Off uses normal timing. May affect FPS; benefits in CSX are not yet measured.");
-			}
-			ImGui::Text("Anti-Lag 2: %s", antiLagStatus.faulted    ? "Failed - restart required" :
-										  antiLagStatus.suspended  ? "Suspended" :
-										  !antiLagStatus.available ? "Unavailable" :
-										  antiLagStatus.active     ? "Active" :
-										  settings.antiLag2Enabled ? "Pending" :
-																	 "Off");
-			if (!antiLagStatus.available || antiLagStatus.faulted)
-				ImGui::TextWrapped("%s (0x%08X)", antiLagStatus.operation, static_cast<unsigned>(antiLagStatus.result));
-
-			Util::Widgets::Checkbox("Frame Generation in Menus", &settings.frameGenerationAllowInMenus);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::TextUnformatted("Keeps frame generation active while game menus are open.");
-				ImGui::TextUnformatted("May feel smoother, but increases menu input latency.");
-			}
-		}
-	}
 
 	if (streamline.reflexSupportedOnCurrentAdapter && page.Is("motion")) {
 		const bool reflexAvailable = streamline.initialized && streamline.featureReflex;
-		const bool reflexBlockedByFrameGeneration = IsFrameGenerationDx12PathActive();
 
 		if (!reflexAvailable) {
 			MenuUI::AvailabilityNotice("Reflex is not available. Ensure sl.reflex.dll is present and restart.");
 		}
 
-		if (reflexBlockedByFrameGeneration) {
-			MenuUI::AvailabilityNotice("Reflex is disabled while Frame Generation is active on the DX12 swap chain.");
-		}
-
-		if (!reflexAvailable || reflexBlockedByFrameGeneration)
+		if (!reflexAvailable)
 			ImGui::BeginDisabled();
 
 		Util::Widgets::Checkbox("Low Latency Mode", &settings.reflexLowLatencyMode);
@@ -903,7 +784,7 @@ void Upscaling::DrawSettings()
 		if (!settings.reflexUseFPSLimit)
 			ImGui::EndDisabled();
 
-		if (!reflexAvailable || reflexBlockedByFrameGeneration)
+		if (!reflexAvailable)
 			ImGui::EndDisabled();
 	}
 
@@ -916,8 +797,7 @@ void Upscaling::DrawSettings()
 				reflexAvailable,
 				streamline.featurePCL,
 				settings.reflexUseMarkersToOptimize);
-			const bool reflexBlockedByFrameGeneration = IsFrameGenerationDx12PathActive();
-			const bool markersAvailable = markerOptimization.available && !reflexBlockedByFrameGeneration;
+			const bool markersAvailable = markerOptimization.available;
 			{
 				ImGui::BeginDisabled(!markersAvailable);
 				auto restoreDisabled = ScopeExit([]() { ImGui::EndDisabled(); });
@@ -929,8 +809,6 @@ void Upscaling::DrawSettings()
 					ImGui::TextUnformatted("Requires authoritative full-frame marker coverage.");
 				}
 			}
-			if (reflexBlockedByFrameGeneration)
-				MenuUI::AvailabilityNotice("Reflex is disabled while Frame Generation is active on the DX12 swap chain.");
 			if (!markerOptimization.available)
 				ImGui::TextDisabled(
 					reflexAvailable && streamline.featurePCL ?
@@ -940,7 +818,7 @@ void Upscaling::DrawSettings()
 		}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		if (IsVRRuntimeActive()) {
+		{
 			if (Util::Widgets::Checkbox("Pipeline Diagnostics", &settings.pipelineDiagnostics) &&
 				!settings.pipelineDiagnostics) {
 				settings.pipelineDiagnosticsStructured = false;
@@ -1017,7 +895,7 @@ void Upscaling::DrawSettings()
 		}
 
 		// VR Debug visualization -- per-eye buffers and native inputs
-		if (globals::game::isVR) {
+		{
 			ImGui::Separator();
 			static float debugRescale = 0.15f;
 			Util::Widgets::SliderFloat("View Resize", &debugRescale, 0.05f, 1.f);
@@ -1114,8 +992,6 @@ namespace UpscalingDetail
 		const Upscaling& a_upscaling)
 	{
 		Upscaling::Settings capturedSettings = a_upscaling.settings;
-		if (!globals::game::isVR)
-			return capturedSettings;
 
 		const auto desiredProfile =
 			a_upscaling.GetPendingVRRenderScaleDesiredProfile();
@@ -1168,7 +1044,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 
 	const auto pendingMethodSelection = GetPendingVRRenderScaleDesiredProfile();
 	const bool usePendingMethodSelection =
-		globals::game::isVR && pendingMethodSelection.HasPendingSettings();
+		pendingMethodSelection.HasPendingSettings();
 	auto matchesCurrentChoice = [&](const UpscaleUiChoice& choice) {
 		const auto effectiveMethod = usePendingMethodSelection ?
 		                                 pendingMethodSelection.method :
@@ -1250,7 +1126,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 		ImGui::TextDisabled("Active: %s", fidelityFX.GetActiveFsrLabel(GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR).c_str());
 	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA) {
 		settings.qualityMode = ClampQualityModeUInt(settings.qualityMode);
-		const bool usePendingVRUpscalingQuality = globals::game::isVR && IsRenderScaleMethodEligible(upscaleMethod);
+		const bool usePendingVRUpscalingQuality = IsRenderScaleMethodEligible(upscaleMethod);
 		const uint32_t effectiveQualityMode = usePendingVRUpscalingQuality ? GetEffectiveUpscalingQualityMode() : settings.qualityMode;
 
 		int qualityMode = static_cast<int>(effectiveQualityMode);
@@ -1317,19 +1193,11 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 		}
 	}
 
-	if (!globals::game::isVR) {
-		MenuUI::SectionPanelScope sectionPanels;
-		MenuUI::SectionHeading("Frame Generation");
-		DrawFrameGenerationEnabledToggle(settings);
-		if (!a_advanced && (settings.frameGenerationMode != 0) != IsFrameGenerationDx12PathActive())
-			Util::Text::Warning("Warning: Requires restart");
-		DrawFrameGenerationForceEnableToggle(*this);
-	}
 
-	if (globals::game::isVR) {
+	{
 		DrawVRRenderScaleLinkSetting();
 		if (IsNeuralRenderingRenderScaleRequired())
-			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and, in VR, Render Scale. Turn NR off or select After upscaling to use other settings.");
+			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and Render Scale. Turn NR off or select After upscaling to use other settings.");
 		const auto renderScaleProfile = GetPendingVRRenderScaleDesiredProfile();
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
 		if (openCompositeBlocksUpscaling) {
@@ -1364,11 +1232,10 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 
 	if (a_advanced && streamline.reflexSupportedOnCurrentAdapter) {
 		const bool reflexAvailable = streamline.initialized && streamline.featureReflex;
-		const bool reflexBlockedByFrameGeneration = IsFrameGenerationDx12PathActive();
-		if (!reflexAvailable || reflexBlockedByFrameGeneration)
+		if (!reflexAvailable)
 			ImGui::BeginDisabled();
 		Util::Widgets::Checkbox("Low Latency Mode", &settings.reflexLowLatencyMode);
-		if (!reflexAvailable || reflexBlockedByFrameGeneration)
+		if (!reflexAvailable)
 			ImGui::EndDisabled();
 	}
 

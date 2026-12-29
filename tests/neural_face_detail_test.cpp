@@ -20,7 +20,7 @@ namespace Util::Units
 }
 namespace globals::game
 {
-	bool isVR = false;
+
 	struct Matrix
 	{
 		Matrix Transpose() const { return {}; }
@@ -53,7 +53,7 @@ namespace NeuralRendering
 			CharacterProjectionResult ProjectGeometry(const Observation&, const RE::NiPoint3&,
 				const globals::game::Matrix&, const globals::game::Matrix&, unsigned, unsigned, CharacterRect& rect)
 			{
-				const auto result = results[projections++ % (globals::game::isVR ? 2u : 1u)];
+				const auto result = results[projections++ % (2u)];
 				rect = { 4096, 4096, 8192, 8192 };
 				return result;
 			}
@@ -86,8 +86,8 @@ int main()
 		const auto crop = UpscalingDLSS::ViewportCrop::Identity(1920, 1080, 1920, 1080);
 		Require(kFaceDetailMaximumDistanceMeters == 1.0f && kFaceDetailDistanceFadeMeters == 0.25f,
 			"Face protection must use the documented one-metre cutoff and quarter-metre fade");
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
+
 			globals::game::frameBufferCached.positions = { RE::NiPoint3{ -2, 0, 0 }, RE::NiPoint3{ 2, 0, 0 } };
 			CharacterRendering rendering;
 			std::uint32_t frame = 0;
@@ -100,24 +100,24 @@ int main()
 				const auto before = rendering.state_->projections;
 				rendering.ObserveFaceDetail(++frame, 1, Head(distance));
 				const auto left = rendering.GetFaceDetailRegions(frame, 0, crop);
-				Require(left.current && left.count == 1 && rendering.state_->projections == before + (vr ? 2u : 1u),
+				Require(left.current && left.count == 1 && rendering.state_->projections == before + (2u),
 					"Nearby heads must project once per eye");
 				const float expected = distance <= 0.75f ? 1.0f : (1.0f - distance) * 4.0f;
 				Require(std::abs(left.proximityWeights[0] - expected) < 1e-5f, "Incorrect proximity fade");
-				if (vr) {
+				{
 					const auto right = rendering.GetFaceDetailRegions(frame, 1, crop);
 					Require(right.current && right.proximityWeights[0] == left.proximityWeights[0],
 						"Both eyes must share the same proximity weight");
 				}
 				rendering.ObserveFaceDetail(frame, 1, Head(distance));
-				Require(rendering.state_->projections == before + (vr ? 2u : 1u), "Duplicate face draw repeated projection");
+				Require(rendering.state_->projections == before + (2u), "Duplicate face draw repeated projection");
 			}
 			for (unsigned crossing = 0; crossing < 8; ++crossing) {
 				const bool inside = crossing % 2 == 0;
 				const auto before = rendering.state_->projections;
 				rendering.ObserveFaceDetail(++frame, 1, Head(inside ? 0.99f : 1.01f));
 				Require(rendering.GetFaceDetailRegions(frame, 0, crop).current == inside &&
-							rendering.state_->projections == before + (inside ? (vr ? 2u : 1u) : 0u),
+							rendering.state_->projections == before + (inside ? (2u) : 0u),
 					"Crossing the distance boundary retained stale protection or projected a distant head");
 			}
 			const auto projected = rendering.state_->projections;
@@ -134,7 +134,7 @@ int main()
 			rendering.state_->results = { CharacterProjectionResult::Uncertain, CharacterProjectionResult::Visible };
 			rendering.ObserveFaceDetail(++frame, 1, Head(0.5f));
 			Require(!rendering.GetFaceDetailRegions(frame, 0, crop).current, "Uncertain heads enabled protection");
-			if (vr) {
+			{
 				rendering.state_->results = { CharacterProjectionResult::Visible, CharacterProjectionResult::Uncertain };
 				rendering.ObserveFaceDetail(++frame, 1, Head(0.5f));
 				Require(!rendering.GetFaceDetailRegions(frame, 0, crop).current &&

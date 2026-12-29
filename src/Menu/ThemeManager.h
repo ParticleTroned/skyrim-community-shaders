@@ -106,12 +106,6 @@ using json = nlohmann::json;
  * Each role can have different font family, style, and size scale.
  * Fonts must exist in Data\SKSE\Plugins\CommunityShaders\Fonts\
  *
- * BLUR SHADER SYSTEM:
- * ===================
- * Separable Gaussian blur (horizontal + vertical passes) rendered at eighth resolution.
- * Hardcoded intensity (0.04) for consistent appearance. Toggle via BackgroundBlurEnabled.
- * Based on Unrimp rendering engine: https://github.com/cofenberg/unrimp
- *
  * MIGRATION FROM OLD CONFIGS:
  * ===========================
  * Legacy "FontName" field still supported for backward compatibility.
@@ -204,7 +198,6 @@ public:
 		static constexpr float SCENE_VALUE_LABEL_OFFSET_RATIO = 0.5f;  // Value label right-alignment ratio
 
 		// Search input constants
-		static constexpr float FLAT_SEARCH_BASELINE_SCREEN_HEIGHT = 1440.0f;
 		static constexpr float SEARCH_ICON_SIZE = 20.0f;             // Default search icon size
 		static constexpr float SEARCH_ICON_ALPHA = 0.7f;             // Default search icon opacity
 		static constexpr float SEARCH_ICON_OFFSET_X = 8.0f;          // Search icon offset from input edge

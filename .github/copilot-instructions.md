@@ -25,13 +25,13 @@ override or weaken `AGENTS.md`.
 
 ## Project Overview
 
-SKSE64 plugin providing modular DirectX 11 graphics enhancements for Skyrim SE/AE/VR. Features runtime shader compilation, 25+ graphics features, and cross-platform Skyrim variant support.
+SKSEVR plugin providing modular DirectX 11 graphics enhancements for Skyrim VR.
 
 ## Environment and Build Essentials
 
 ### Windows-Only Requirements
 
--   Visual Studio Community 2026 with "Desktop development with C++" workload (VS 2022 via the `ALL-VS2022` preset)
+-   Visual Studio Community 2026 with "Desktop development with C++" workload (VS 2022 via the `VR-VS2022` preset)
 -   CMake 4.2+, Git, vcpkg (the launcher discovers Visual Studio installations or honors `VCPKG_ROOT`), Windows SDK
 -   **NEVER CANCEL BUILDS**: 45-60 minutes build time, 15-30 minutes shader validation
 
@@ -43,15 +43,14 @@ SKSE64 plugin providing modular DirectX 11 graphics enhancements for Skyrim SE/A
 ### Primary Build Command (Windows)
 
 ```powershell
-# ALL preset is primary - other presets (SE, AE, VR) are legacy
-./BuildRelease.bat ALL    # Universal binary (recommended)
-./BuildRelease.bat        # Same as ALL (default)
+./BuildRelease.bat VR     # Skyrim VR plugin and AIO
+./BuildRelease.bat        # Same as VR (default)
 ```
 
 Run `pwsh ./tools/setup-dev.ps1` once after cloning. For direct CMake and pre-commit commands, use the repository-owned launchers so Windows sandbox temp paths and shared hook caches are configured correctly:
 
 ```powershell
-pwsh ./tools/cmake.ps1 --build build/ALL --target prepare_shaders
+pwsh ./tools/cmake.ps1 --build build/VR --target prepare_shaders
 pwsh ./tools/pre-commit.ps1 run --from-ref origin/main-VR --to-ref HEAD
 pwsh ./tools/dev-doctor.ps1 -Network
 ```
@@ -80,7 +79,7 @@ git submodule update --init --recursive  # If not cloned with --recursive
 **Flag potential problems before they occur:**
 
 -   **Performance Impact**: Graphics features affect rendering performance - suggest user toggles
--   **Runtime Compatibility**: Warn about SE/AE/VR compatibility issues, suggest `REL::RelocateMember()` patterns
+-   **Runtime compatibility**: Check the pinned CommonLib VR ABI and verified VR offsets.
 -   **Buffer Conflicts**: Highlight GPU register conflicts, recommend hlslkit buffer scanning
 -   **Security Risks**: Validate user input, prevent DirectX crashes from malformed configurations
 
@@ -88,7 +87,6 @@ git submodule update --init --recursive  # If not cloned with --recursive
 
 -   **Complete Solutions**: No TODO/FIXME placeholders - provide fully functional code
 -   **Performance Conscious**: Always consider GPU workload and user experience
--   **Cross-Platform**: Ensure changes work across SE/AE/VR variants using runtime detection
 -   **Error Handling**: Include proper resource management and graceful degradation
 
 ## Architecture Quick Reference
@@ -121,11 +119,11 @@ globals::d3d::*       // DirectX 11 device/context access
 ```bash
 # Fast shader deployment (dev iteration - no DLL build)
 # See docs/development/shader-workflow.md and docs/development/vscode-setup.md
-pwsh ./tools/cmake.ps1 --build ./build/ALL-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
+pwsh ./tools/cmake.ps1 --build ./build/VR-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
 
 # Shader validation (targeted testing recommended during development)
-pwsh ./tools/cmake.ps1 --build ./build/ALL --target prepare_shaders
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/[specific-feature] --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+pwsh ./tools/cmake.ps1 --build ./build/VR --target prepare_shaders
+hlslkit-compile --shader-dir build/VR/aio/Shaders/[specific-feature] --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml
 
 # Pre-commit validation
 pwsh ./tools/pre-commit.ps1 run --from-ref origin/main-VR --to-ref HEAD

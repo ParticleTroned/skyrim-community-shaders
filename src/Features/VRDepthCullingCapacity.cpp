@@ -14,7 +14,7 @@ namespace VRDepthCullingCapacity
 	std::uint32_t GetEffectiveCapacity() noexcept { return effectiveCapacity.load(std::memory_order_acquire); }
 	bool TryInstall()
 	{
-		if (!REL::Module::IsVR() || REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 			return false;
 		static bool installed = false;
 		if (installed)

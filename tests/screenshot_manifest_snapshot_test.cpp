@@ -12,11 +12,10 @@ int main()
 	using json = nlohmann::json;
 	const auto referencePath = std::filesystem::current_path() / std::filesystem::path(L"golden-\u00e4\u773c.png");
 	const json reference = { { "outputPath", Util::PathToUtf8(referencePath) }, { "requestId", "checkpoint-1" } };
-	const auto vrReference = CSX::Screenshot::ReferenceCommand(reference, true);
-	const auto flatReference = CSX::Screenshot::ReferenceCommand(reference, false);
+	const auto vrReference = CSX::Screenshot::ReferenceCommand(reference);
 	const auto encodedPath = vrReference.at("referenceOutputPath").get<std::string>();
 	if (vrReference.at("capture").at("outputs").at(0).at("view") != "side_by_side" ||
-		flatReference.at("capture").at("source").at("kind") != "desktop_mirror" ||
+		vrReference.at("capture").at("source").at("kind") != "hmd_submission" ||
 		vrReference.at("capture").at("source").at("fallback") != "reject" ||
 		vrReference.at("capture").at("clipboard") != "none" ||
 		std::filesystem::path(std::u8string(encodedPath.begin(), encodedPath.end())) != referencePath)
@@ -29,7 +28,7 @@ int main()
 			 json({ { "outputPath", reference.at("outputPath").get<std::string>() + std::string(1, '\0') }, { "requestId", "checkpoint" } }) }) {
 		bool rejected = false;
 		try {
-			CSX::Screenshot::ReferenceCommand(invalid, true);
+			CSX::Screenshot::ReferenceCommand(invalid);
 		} catch (const std::invalid_argument&) {
 			rejected = true;
 		}

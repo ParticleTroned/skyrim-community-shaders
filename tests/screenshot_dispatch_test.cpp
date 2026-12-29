@@ -141,7 +141,6 @@ namespace globals
 	auto* state = &testState;
 	namespace game
 	{
-		inline bool isVR = true;
 		struct UI
 		{
 			bool paused = false;
@@ -606,50 +605,46 @@ void TestProductionWorkerIsolation()
 void TestBurstPreparationSnapshot()
 {
 	using json = ScreenshotApi::json;
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		ScreenshotApi api;
-		PrepareParent(api);
-		auto& sequence = api.sequences.at("parent");
-		const json descriptor = {
-			{ "source", { { "kind", vr ? "hmd_submission" : "desktop_mirror" }, { "fallback", "reject" } } },
-			{ "outputs", json::array({ { { "view", vr ? "side_by_side" : "source_native" } } }) },
-			{ "destination", { { "policy", "settings_default" }, { "overwrite", "never" } } },
-			{ "clipboard", "first_output" },
-		};
-		const json requestedSequence = {
-			{ "frameCount", 3 },
-			{ "schedule", { { "intervalFrames", 1 }, { "pausePolicy", "hold" } } },
-			{ "burst", { { "regions", json::array({
-										  { { "x", 8 }, { "y", 12 }, { "width", 24 }, { "height", 16 } },
-										  { { "x", 4 }, { "y", 40 }, { "width", 24 }, { "height", 8 } },
-									  }) },
-						   { "maximumBytes", 65536 } } },
-		};
-		sequence.capture = descriptor;
-		auto preparation = ScreenshotApi::SnapshotBurstPreparation(sequence, requestedSequence, descriptor, ScreenshotFeature{});
-		if (!sequence.burst || sequence.capture.at("clipboard") != "none")
-			throw std::runtime_error("sequence_start did not apply native burst validation and clipboard suppression");
-		{
-			std::lock_guard lock(api.preparationWorkerState->mutex);
-			api.preparationWorkerState->preparationJobs.push_back(std::move(preparation));
-			++api.preparationWorkerState->outstanding;
-		}
-		api.preparationWorkerState->condition.notify_one();
-		AwaitResults(api.preparationWorkerState, 1, 0);
-		api.DrainWorkerResultsLocked();
-		for (const auto* capture : { &sequence.capture, &sequence.effective.at("capture"), &api.requests.at("parent").effective.at("capture") }) {
-			if (!capture->contains("burst") || capture->at("burst") != requestedSequence.at("burst") || capture->at("clipboard") != "none")
-				throw std::runtime_error("destination preparation discarded the admitted burst regions or restored clipboard output");
-			const auto plan = ScreenshotBurst::Parse(capture->at("burst"), 1, vr ? 2u : 1u);
-			if (plan.regions.size() != 2 || plan.width != 24 || plan.height != 24 || plan.maximumBytes != 65536)
-				throw std::runtime_error("prepared capture no longer selects the requested native region atlas");
-		}
-		if (sequence.preparationPending || api.requests.at("parent").state != "running" ||
-			sequence.capture.at("destination").at("resolvedDirectory") != "prepared")
-			throw std::runtime_error("burst preparation failed to adopt destination custody");
+	ScreenshotApi api;
+	PrepareParent(api);
+	auto& sequence = api.sequences.at("parent");
+	const json descriptor = {
+		{ "source", { { "kind", "hmd_submission" }, { "fallback", "reject" } } },
+		{ "outputs", json::array({ { { "view", "side_by_side" } } }) },
+		{ "destination", { { "policy", "settings_default" }, { "overwrite", "never" } } },
+		{ "clipboard", "first_output" },
+	};
+	const json requestedSequence = {
+		{ "frameCount", 3 },
+		{ "schedule", { { "intervalFrames", 1 }, { "pausePolicy", "hold" } } },
+		{ "burst", { { "regions", json::array({
+									  { { "x", 8 }, { "y", 12 }, { "width", 24 }, { "height", 16 } },
+									  { { "x", 4 }, { "y", 40 }, { "width", 24 }, { "height", 8 } },
+								  }) },
+					   { "maximumBytes", 65536 } } },
+	};
+	sequence.capture = descriptor;
+	auto preparation = ScreenshotApi::SnapshotBurstPreparation(sequence, requestedSequence, descriptor, ScreenshotFeature{});
+	if (!sequence.burst || sequence.capture.at("clipboard") != "none")
+		throw std::runtime_error("sequence_start did not apply native burst validation and clipboard suppression");
+	{
+		std::lock_guard lock(api.preparationWorkerState->mutex);
+		api.preparationWorkerState->preparationJobs.push_back(std::move(preparation));
+		++api.preparationWorkerState->outstanding;
 	}
-	globals::game::isVR = true;
+	api.preparationWorkerState->condition.notify_one();
+	AwaitResults(api.preparationWorkerState, 1, 0);
+	api.DrainWorkerResultsLocked();
+	for (const auto* capture : { &sequence.capture, &sequence.effective.at("capture"), &api.requests.at("parent").effective.at("capture") }) {
+		if (!capture->contains("burst") || capture->at("burst") != requestedSequence.at("burst") || capture->at("clipboard") != "none")
+			throw std::runtime_error("destination preparation discarded the admitted burst regions or restored clipboard output");
+		const auto plan = ScreenshotBurst::Parse(capture->at("burst"), 1, 2u);
+		if (plan.regions.size() != 2 || plan.width != 24 || plan.height != 24 || plan.maximumBytes != 65536)
+			throw std::runtime_error("prepared capture no longer selects the requested native region atlas");
+	}
+	if (sequence.preparationPending || api.requests.at("parent").state != "running" ||
+		sequence.capture.at("destination").at("resolvedDirectory") != "prepared")
+		throw std::runtime_error("burst preparation failed to adopt destination custody");
 }
 
 void TestFailedSequenceRetainsActiveStorage()

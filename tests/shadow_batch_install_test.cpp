@@ -11,12 +11,6 @@
 
 namespace Test
 {
-	enum class Runtime
-	{
-		SE,
-		AE,
-		VR
-	};
 	struct Attachment
 	{
 		void** original;
@@ -25,7 +19,6 @@ namespace Test
 	};
 	struct State
 	{
-		Runtime runtime{ Runtime::VR };
 		std::uint32_t version{ 0x010400F0 };
 		std::size_t versionReads{};
 		std::vector<std::uintptr_t> addresses;
@@ -81,7 +74,6 @@ namespace REL
 {
 	struct Module
 	{
-		static bool IsVR() { return Test::state.runtime == Test::Runtime::VR; }
 		static Module& get()
 		{
 			static Module instance;
@@ -254,15 +246,6 @@ namespace Test
 	}
 	void RuntimeAndByteAdmission()
 	{
-		for (const auto runtime : { Runtime::SE, Runtime::AE }) {
-			ResetFixture();
-			state.runtime = runtime;
-			VRShadowBatch::Install();
-			Check(state.addresses.empty() && state.calls.empty() && state.versionReads == 0);
-			Check(!state.published && state.successMessages == 0);
-			for (auto slot : OriginalSlots())
-				Check(*slot == nullptr);
-		}
 		ResetFixture();
 		state.version = 0;
 		ExpectFailure();

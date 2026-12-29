@@ -32,6 +32,8 @@ namespace Util
 	std::string GetNameFromRTV(ID3D11RenderTargetView* a_rtv);
 
 	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context);
+	// The deferred pass also binds a null frame buffer to clear slot 12.
+	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context, ID3D11Buffer* a_perFrame);
 	void BindSharedDataConstantBuffersForPS(ID3D11DeviceContext* a_context);
 	void BindSharedDataConstantBuffersForCS(ID3D11DeviceContext* a_context);
 	void BindGlobalConstantBuffersForCS(ID3D11DeviceContext* a_context);
@@ -43,12 +45,12 @@ namespace Util
 	// VR-aware counts for render targets
 	inline int GetRenderTargetCount()
 	{
-		return REL::Module::IsVR() ? RE::RENDER_TARGETS::kVRTOTAL : RE::RENDER_TARGETS::kTOTAL;
+		return RE::RENDER_TARGETS::kVRTOTAL;
 	}
 
 	inline int GetDepthStencilCount()
 	{
-		return REL::Module::IsVR() ? RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL : RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL;
+		return RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL;
 	}
 
 	/** @brief Checks a texture-backed render-target index; the material sentinel -1 is not a target. */

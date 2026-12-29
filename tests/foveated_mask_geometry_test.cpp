@@ -13,11 +13,6 @@ struct float2
 	float x, y;
 };
 
-namespace globals::game
-{
-	bool isVR = true;
-}
-
 struct Upscaling
 {
 	struct Settings
@@ -81,8 +76,8 @@ namespace
 int main()
 {
 	Upscaling upscaling;
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (const auto mode : { NeuralRendering::RenderingMode::FullResolution,
 				 NeuralRendering::RenderingMode::Foveated, NeuralRendering::RenderingMode::ReducedResolution }) {
 			upscaling.mode = mode;
@@ -141,10 +136,6 @@ int main()
 	const auto shared = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
 	Require(Near(shared[0].x, offsets[0].x) && Near(shared[1].x, offsets[1].x));
 	upscaling.settings.foveatedMaskSetup = {};
-	globals::game::isVR = false;
-	const auto flat = upscaling.GetResolvedFoveatedMaskCenterOffsets();
-	Require(Near(flat[0].x, before[0].x) && Near(flat[1].x, before[1].x));
-	globals::game::isVR = true;
 	upscaling.settings.foveatedCenterHorizontalScale = 2.0f;
 	upscaling.settings.foveatedLeftEyeMaskOffsetX = -0.3f;
 	upscaling.settings.foveatedRightEyeMaskOffsetX = 0.3f;

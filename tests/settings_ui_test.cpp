@@ -122,10 +122,6 @@ struct Profiler
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = true;
-	}
 	struct FakeProfiler
 	{
 		bool enabled = true, initialized = true;
@@ -338,13 +334,12 @@ struct ProfilingRenderer
 	{
 		float frameMs = 15.84f, gameGpuMs = 12.32f, gameCpuMs = 5.87f, fps = 63;
 		bool hasGameGpu = true, hasGameCpu = true;
-		bool vrTiming = false;
 		bool openCompositeTiming = false;
 		Util::VRFrameTiming::Statistics vrDisplay;
 		float frameSampleMs = 0.0f, gameGpuSampleMs = 0.0f, gameCpuSampleMs = 0.0f;
 		bool hasFrameSample = false, hasGameGpuSample = false, hasGameCpuSample = false;
 		std::uint32_t frameCount = 0, sampleFrameCount = 0;
-		std::uint64_t samplePresentId = 0, vrTimingEpoch = 0, flatTimingEpoch = 0;
+		std::uint64_t vrTimingEpoch = 0;
 	};
 	static inline bool eligible = true;
 	static inline bool summaryRequestedCapture = false;
@@ -813,10 +808,6 @@ struct float3
 	float x, y, z;
 };
 using float4 = ImVec4;
-namespace REL::Module
-{
-	bool IsVR() { return globals::features::vr.headset; }
-}
 bool pbrAvailable = true;
 bool IsTruePBRActive() { return pbrAvailable; }
 void DrawTruePBRDependentTooltip(bool, const char*) {}
@@ -2110,21 +2101,14 @@ int main()
 			globals::menu->settings.HideOverviewTabs = previousHideOverview;
 			frame(tools);
 			MenuUI::SettingsPage::Select("DevTools", "logging");
-			for (const bool vr : { false, true }) {
-				globals::game::isVR = vr;
-				const auto runtimePage = [&] {
-					MenuUI::SettingsPage page("Settings", { { "vr_menu", "VR Menu", "VR placement" }, { "behaviour", "Interface", "Menu settings" } });
-				};
-				MenuUI::SettingsPage::Select("Settings", "overview");
-				frame(runtimePage);
-				MenuUI::SettingsPage::Select("Settings", "overview");
-				frame(runtimePage);
-				require(MenuUI::SettingsPage::Selected("Settings") == (vr ? "vr_menu" : "behaviour"), "default navigation respects SE/AE and VR availability");
-			}
-			globals::game::isVR = false;
-			require(MenuUI::SettingsPage::Select("Settings", "overview") && MenuUI::SettingsPage::Selected("Settings") == "behaviour",
-				"redirected Overview routes recheck the runtime before using retained section metadata");
-			globals::game::isVR = true;
+			const auto runtimePage = [&] {
+				MenuUI::SettingsPage page("Settings", { { "vr_menu", "VR Menu", "VR placement" }, { "behaviour", "Interface", "Menu settings" } });
+			};
+			MenuUI::SettingsPage::Select("Settings", "overview");
+			frame(runtimePage);
+			MenuUI::SettingsPage::Select("Settings", "overview");
+			frame(runtimePage);
+			require(MenuUI::SettingsPage::Selected("Settings") == "vr_menu", "default navigation opens the VR menu");
 
 			bool showSettings = false, settingsTab = true;
 			ImRect explanationNoticeBounds;
@@ -2166,7 +2150,6 @@ int main()
 								"Overview remains accessible when it is the only route to settings cards");
 					}
 			globals::menu->settings.HideOverviewTabs = false;
-			globals::game::isVR = true;
 			MenuUI::SettingsPage::Select("Settings", "overview");
 		}
 
@@ -2341,8 +2324,7 @@ int main()
 		require(openedFeature == 1 && !independentSelections[1], "double-click opens the feature and undoes the first click's tile toggle");
 		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 		frame([] {});
-		for (const bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
 			const auto drawRuntimeSettings = [] {
 				MenuUI::SettingsPage page("Settings", { { "hotkeys", "Bindings", "Keyboard settings" },
 														  { "vr_menu", "VR Menu", "Headset settings" },
@@ -2351,10 +2333,10 @@ int main()
 			};
 			frame(drawRuntimeSettings);
 			for (const char* section : { "vr_menu", "vr_controls", "desktop" })
-				require(MenuUI::SettingsPage::Navigate("Settings", section) == vr, "VR settings routes must be unavailable on SE/AE");
+				require(MenuUI::SettingsPage::Navigate("Settings", section), "VR settings routes must be available");
 			for (const auto& page : MenuUI::SettingsPage::Describe())
 				if (page["page"] == "Settings")
-					require(page["tabs"].size() == (vr ? 5 : 2), "unsupported VR sections must not appear as tabs or overview cards");
+					require(page["tabs"].size() == 5, "VR sections must appear as tabs and overview cards");
 			MenuUI::SettingsPage::Select("Settings", "overview");
 		}
 		{
@@ -2552,29 +2534,24 @@ int main()
 																	 { "coverage", "Coverage", "Terrain coverage" },
 																	 { "material", "Materials", "Terrain materials" } });
 			};
-			const bool wasVR = globals::game::isVR;
-			for (const bool vr : { false, true }) {
-				globals::game::isVR = vr;
-				Util::controls.clear();
-				for (int i = 0; i < 3; ++i) frame(drawTerrain);
-				const auto& sections = MenuUI::navigation.at("TerrainTessellation").sections;
-				const auto tool = std::ranges::find_if(sections, [](const auto& section) { return std::string_view(section.id) == "profiling"; });
-				require(tool != sections.end() && tool->visible && tool->active && !tool->showTab,
-					"terrain must expose its trailing profiler icon before timing samples exist");
-				const auto icon = Util::controls.at("Profile this feature: open its live CPU and GPU timings.");
-				require(icon.Max.y < Util::controls.at("Terrain quality").Min.y, "terrain profiler icon must appear in the tab bar");
-				click(icon.GetCenter(), drawTerrain);
-				frame(drawTerrain);
-				require(MenuUI::SettingsPage::Selected("TerrainTessellation") == "profiling" && ProfilingRenderer::feature == "TerrainTessellation",
-					"terrain profiler icon must open terrain timings");
-				globals::profilerStorage.enabled = false;
-				Util::controls.clear();
-				frame(drawTerrain);
-				require(Util::controls.contains(disabledProfilingHelp) && !MenuUI::SettingsPage::Navigate("TerrainTessellation", "profiling"),
-					"disabled terrain profiling must retain its visible icon without starting capture");
-				globals::profilerStorage.enabled = true;
-			}
-			globals::game::isVR = wasVR;
+			Util::controls.clear();
+			for (int i = 0; i < 3; ++i) frame(drawTerrain);
+			const auto& sections = MenuUI::navigation.at("TerrainTessellation").sections;
+			const auto tool = std::ranges::find_if(sections, [](const auto& section) { return std::string_view(section.id) == "profiling"; });
+			require(tool != sections.end() && tool->visible && tool->active && !tool->showTab,
+				"terrain must expose its trailing profiler icon before timing samples exist");
+			const auto icon = Util::controls.at("Profile this feature: open its live CPU and GPU timings.");
+			require(icon.Max.y < Util::controls.at("Terrain quality").Min.y, "terrain profiler icon must appear in the tab bar");
+			click(icon.GetCenter(), drawTerrain);
+			frame(drawTerrain);
+			require(MenuUI::SettingsPage::Selected("TerrainTessellation") == "profiling" && ProfilingRenderer::feature == "TerrainTessellation",
+				"terrain profiler icon must open terrain timings");
+			globals::profilerStorage.enabled = false;
+			Util::controls.clear();
+			frame(drawTerrain);
+			require(Util::controls.contains(disabledProfilingHelp) && !MenuUI::SettingsPage::Navigate("TerrainTessellation", "profiling"),
+				"disabled terrain profiling must retain its visible icon without starting capture");
+			globals::profilerStorage.enabled = true;
 		}
 		MenuUI::SettingsPage::Select("TestPage", "performance");
 		for (int i = 0; i < 3; ++i) frame(drawPage);
@@ -4878,7 +4855,6 @@ int main()
 			Feature feedbackFeature{ page }, editedFeature{ edited }, otherFeedbackFeature{ "Skylighting" };
 			g_featureTimingFeedback = {};
 			ProfilingRenderer::PerformanceTimingSummary summary;
-			summary.vrTiming = true;
 			summary.hasFrameSample = summary.hasGameGpuSample = summary.hasGameCpuSample = true;
 			summary.frameSampleMs = 10.0f;
 			summary.gameGpuSampleMs = 6.0f;
@@ -4886,7 +4862,7 @@ int main()
 			std::array<int, 4> directions{};
 			const auto observe = [&] {
 				++summary.frameCount;
-				summary.samplePresentId = summary.sampleFrameCount = summary.frameCount;
+				summary.sampleFrameCount = summary.frameCount;
 				directions = FeatureCounterDirections(&feedbackFeature, summary);
 			};
 			for (int i = 0; i < 90; ++i)

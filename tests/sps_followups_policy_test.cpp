@@ -36,10 +36,6 @@ namespace ShadowStartupFixture
 	void Collect() {}
 	void Original() {}
 	std::array<std::uintptr_t, 0x19> vtable;
-	namespace globals::game
-	{
-		bool isVR = false;
-	}
 	namespace SKSE
 	{
 		constexpr unsigned RUNTIME_VR_1_4_15 = 1415;
@@ -88,26 +84,23 @@ namespace ShadowStartupFixture
 		Install();
 		Require(conflict && !available && writes == 0, "SPS detection still replaced native shadow hooks");
 		conflict = spsLoaded = false;
-		for (const bool vr : { false, true }) {
-			for (const unsigned mismatch : { 0u, 1u, 2u }) {
-				globals::game::isVR = vr;
-				REL::Module::get().runtimeVersion = SKSE::RUNTIME_VR_1_4_15 + (mismatch == 1);
-				vtable.fill(reinterpret_cast<std::uintptr_t>(&Original));
-				if (vr && mismatch == 2)
-					vtable[0x17] = 0;
-				const auto expectedCollection = vtable[0x17];
-				appendOriginal = collectionOriginal = nullptr;
-				available = false;
-				writes = 0;
-				Install();
-				const bool collectionAllowed = !vr || mismatch == 0;
-				const unsigned expectedWrites = collectionAllowed ? 2 : 1;
-				Require(available && appendOriginal == &Original && writes == expectedWrites, "Per-caster fallback or collection installation failed");
-				Require(collectionAllowed ? reinterpret_cast<std::uintptr_t>(collectionOriginal) == expectedCollection : collectionOriginal == nullptr,
-					"Unknown VR collection entry was hooked or its original was lost");
-				Install();
-				Require(writes == expectedWrites, "Repeated initialization chained the hook to itself");
-			}
+		for (const unsigned mismatch : { 0u, 1u, 2u }) {
+			REL::Module::get().runtimeVersion = SKSE::RUNTIME_VR_1_4_15 + (mismatch == 1);
+			vtable.fill(reinterpret_cast<std::uintptr_t>(&Original));
+			if (mismatch == 2)
+				vtable[0x17] = 0;
+			const auto expectedCollection = vtable[0x17];
+			appendOriginal = collectionOriginal = nullptr;
+			available = false;
+			writes = 0;
+			Install();
+			const bool collectionAllowed = mismatch == 0;
+			const unsigned expectedWrites = collectionAllowed ? 2 : 1;
+			Require(available && appendOriginal == &Original && writes == expectedWrites, "Per-caster fallback or collection installation failed");
+			Require(collectionAllowed ? reinterpret_cast<std::uintptr_t>(collectionOriginal) == expectedCollection : collectionOriginal == nullptr,
+				"Unknown VR collection entry was hooked or its original was lost");
+			Install();
+			Require(writes == expectedWrites, "Repeated initialization chained the hook to itself");
 		}
 	}
 }

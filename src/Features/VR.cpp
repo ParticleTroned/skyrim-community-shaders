@@ -88,7 +88,7 @@ namespace
 		try {
 			const auto& openVRInfo = a_vr.openVRInfo;
 			nlohmann::json fields;
-			fields["mode"] = REL::Module::IsVR() ? "vr" : "flat";
+			fields["mode"] = "vr";
 			fields["runtime"] = VRDetection::RuntimeTypeToString(openVRInfo.runtimeType);
 			fields["openVR"] = {
 				{ "available", openVRInfo.isAvailable },
@@ -108,7 +108,7 @@ namespace
 				structuredRequested && !structuredCaptured,
 				std::format(
 					"reason=startup mode={} runtime={} openvrAvailable={} compatible={} dll=\"{}\" version={} size={} modified=\"{}\" overlay={} system={} compositor={}",
-					REL::Module::IsVR() ? "vr" : "flat",
+					"vr",
 					VRDetection::RuntimeTypeToString(openVRInfo.runtimeType),
 					openVRInfo.isAvailable,
 					openVRInfo.isCompatible,
@@ -149,7 +149,7 @@ namespace
 
 	bool IsRenderScaleDesktopMirrorQualityAvailable()
 	{
-		return globals::game::isVR && globals::features::upscaling.IsVRRenderScaleModeActive();
+		return globals::features::upscaling.IsVRRenderScaleModeActive();
 	}
 
 	bool IsClosedMenuStatusOverlayActive()
@@ -605,7 +605,7 @@ void VR::RestoreDefaultSettings()
 
 bool VR::SupportsPerformanceCostMeasurement() const
 {
-	return REL::Module::IsVR();
+	return true;
 }
 
 bool VR::IsPerformanceToggleEnabled() const
@@ -888,7 +888,7 @@ void VR::DrawStereoBlend()
 	if (!loaded)
 		return;
 
-	if (!REL::Module::IsVR() || !settings.EnableStereoBlend)
+	if (!settings.EnableStereoBlend)
 		return;
 
 	if (settings.StereoBlendMaxFactor <= Config::kMinStereoBlendMaxFactor)
@@ -977,9 +977,9 @@ void VR::PostPostLoad()
 	}
 
 	// Patches BSGeometry::CopyTransformAndBounds to copy the model-bound translation across correctly instead of overwriting it with the bounding sphere centre
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xD9) + 0x2, 0x148);
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xE5) + 0x2, 0x14C);
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xF1) + 0x2, 0x150);
+	REL::safe_write(REL::ID(69528).address() + 0xD9 + 0x2, 0x148);
+	REL::safe_write(REL::ID(69528).address() + 0xE5 + 0x2, 0x14C);
+	REL::safe_write(REL::ID(69528).address() + 0xF1 + 0x2, 0x150);
 
 	ApplyDepthCullingMode();
 	VRDepthCullingCapacity::TryInstall();
@@ -1166,7 +1166,7 @@ namespace
 {
 	bool CanDrawInterfaceSettings()
 	{
-		return globals::game::isVR && globals::menu && globals::state;
+		return globals::menu && globals::state;
 	}
 
 	MenuUI::ActionFeedback controllerBindingFeedback;
@@ -1250,7 +1250,7 @@ void VR::DrawInterfaceDiagnostics()
 
 bool VR::OpenFovSettings()
 {
-	if (!globals::game::isVR || !globals::menu || !globals::state || !loaded ||
+	if (!globals::menu || !globals::state || !loaded ||
 		globals::state->IsFeatureDisabled(GetShortName()))
 		return false;
 
@@ -1494,11 +1494,6 @@ namespace
 
 void VR::DrawPerformanceSettings(bool a_advanced)
 {
-	if (!REL::Module::IsVR()) {
-		MenuUI::AvailabilityNotice("VR performance settings are available only in VR.");
-		return;
-	}
-
 	DrawDepthCullingSettings(*this, "PerformanceSettings");
 
 	if (!a_advanced)
@@ -1588,11 +1583,6 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 
 namespace
 {
-	bool CanConfigureMenuLayout()
-	{
-		return REL::Module::IsVR();
-	}
-
 	void DrawKeepDesktopWindowFocusedForVRMenuSetting();
 	void DrawStabilizeRenderScaleDesktopMirrorSetting();
 	void DrawCSMenuNavigationSettings();
@@ -1956,8 +1946,6 @@ namespace
 
 	void DrawMenuSettings()
 	{
-		if (!CanConfigureMenuLayout())
-			return;
 		if (ImGui::Button("Reset Menu"))
 			globals::menu->RequestLayoutReset();
 		Util::AddTooltip("Restore menu size, sidebar, zoom, fonts and headset placement. Emergency shortcut: Ctrl+Shift+End.");
@@ -1997,11 +1985,10 @@ namespace
 
 	void DrawStereoSyncSettings()
 	{
-		const bool isVR = REL::Module::IsVR();
 		auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 		auto& screenSpaceGI = globals::features::screenSpaceGI;
-		const bool screenSpaceShadowsEnabled = isVR && screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
-		const bool screenSpaceGIEnabled = isVR && screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
+		const bool screenSpaceShadowsEnabled = screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
+		const bool screenSpaceGIEnabled = screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
 
 		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Screen-space synchronization");
@@ -2073,8 +2060,6 @@ namespace
 				ImGui::Unindent();
 			}
 
-			if (!isVR)
-				ImGui::TextDisabled("VR-only.");
 		}
 	}
 
@@ -2145,11 +2130,6 @@ namespace
 		auto& waterEffects = globals::features::waterEffects;
 		auto& wetnessEffects = globals::features::wetnessEffects;
 		auto& wetterness = globals::features::wetterness;
-		const bool isVR = REL::Module::IsVR();
-		if (!isVR) {
-			MenuUI::AvailabilityNotice("VR foveation controls are available only in VR.");
-			return;
-		}
 		DisableDynamicCubemapVisibilityThrottleForWetterness(settings);
 
 		MenuUI::SectionPanelScope sectionPanels;
@@ -3377,7 +3357,7 @@ bool VR::GetMenuCanvasSize(uint32_t& a_width, uint32_t& a_height) const
 {
 	a_width = 0;
 	a_height = 0;
-	if (!globals::game::isVR || !IsOpenVRCompatible())
+	if (!IsOpenVRCompatible())
 		return false;
 	const auto attachMode = GetEffectiveMenuAttachMode();
 	if (attachMode == Settings::OverlayAttachMode::None)

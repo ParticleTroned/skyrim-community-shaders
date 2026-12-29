@@ -36,7 +36,7 @@ namespace
 	using D3D11ShaderTest::Check;
 	using D3D11ShaderTest::ConstantBuffer;
 
-	void CheckReceiverShaders(bool vr)
+	void CheckReceiverShaders()
 	{
 		for (uint32_t variant = 0; variant < 8; ++variant) {
 			const bool composite = variant == 1 || variant == 4 || variant == 7;
@@ -64,7 +64,7 @@ namespace
 				defines.push_back({ "SPECULAR", "" });
 				defines.push_back({ "NUM_SPECULAR_LIGHTS", "0" });
 			}
-			if (vr) {
+			{
 				defines.push_back({ "VR", "" });
 				if (composite)
 					defines.push_back({ "FRAMEBUFFER", "" });
@@ -80,7 +80,7 @@ namespace
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
 			Check(compiled);
 		}
-		std::cout << (vr ? "VR" : "SE/AE") << " skylighting receiver shaders compiled without warnings\n";
+		std::cout << "VR skylighting receiver shaders compiled without warnings\n";
 	}
 
 	struct ShaderIncludes : PackageIncludes
@@ -304,8 +304,8 @@ namespace
 		ShadowFixture shadow;
 		std::unique_ptr<ConstantBuffer> feature, shared, frame;
 
-		ProbeFixture(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path, bool vr) :
-			context(context), runtime(vr ? "VR " : "SE/AE "),
+		ProbeFixture(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path) :
+			context(context), runtime("VR "),
 			probes(device, DXGI_FORMAT_R32G32B32A32_FLOAT, "Probes"),
 			accumulation(device, DXGI_FORMAT_R16_UINT, "Accumulation"),
 			history(device, DXGI_FORMAT_R32_UINT, "ShadowHistory"),
@@ -313,8 +313,7 @@ namespace
 		{
 			ShaderIncludes includes;
 			std::vector<D3D_SHADER_MACRO> defines{ { "COMPUTESHADER", "" }, { "WINPC", "" }, { "DX11", "" } };
-			if (vr)
-				defines.push_back({ "VR", "" });
+			defines.push_back({ "VR", "" });
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> bytecode, errors;
 			const auto compiled = D3DCompileFromFile(path.c_str(), defines.data(), &includes, "main", "cs_5_0",
@@ -324,7 +323,7 @@ namespace
 			Check(compiled);
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader.GetAddressOf()));
-			Util::SetResourceName(shader.Get(), "SkylightingTest::UpdateProbesCS %s", vr ? "VR" : "Flat");
+			Util::SetResourceName(shader.Get(), "SkylightingTest::UpdateProbesCS %s", "VR");
 			feature = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::FeatureData");
 			shared = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::SharedData");
 			frame = std::make_unique<ConstantBuffer>(device, reflection.Get(), "FrameBuffer::PerFrame");
@@ -655,10 +654,10 @@ namespace
 		std::cout << fixture.runtime << "12 movement borders initialized in one dispatch with overlapping history retained\n";
 	}
 
-	void CheckReceiverSampling(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckReceiverSampling(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		ShaderIncludes includes;
-		const D3D_SHADER_MACRO defines[]{ { "COMPUTESHADER", "" }, { vr ? "VR" : "WINPC", "" }, { nullptr, nullptr } };
+		const D3D_SHADER_MACRO defines[]{ { "COMPUTESHADER", "" }, { "VR", "" }, { nullptr, nullptr } };
 		ComPtr<ID3DBlob> bytecode, errors;
 		const auto compiled = D3DCompileFromFile(L"tests/skylighting_receiver.hlsl", defines, &includes, "main", "cs_5_0",
 			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
@@ -741,12 +740,12 @@ namespace
 												 ", sample " + std::to_string(sample) + ", component " + std::to_string(component));
 			}
 		}
-		std::cout << (vr ? "VR" : "SE/AE") << " skylighting receiver boundary and fallback cases passed\n";
+		std::cout << "VR skylighting receiver boundary and fallback cases passed\n";
 	}
 
-	void RunPermutation(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path, bool vr)
+	void RunPermutation(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path)
 	{
-		ProbeFixture fixture(device, context, path, vr);
+		ProbeFixture fixture(device, context, path);
 		CheckSlices(fixture);
 		CheckShadowOutageRecovery(fixture);
 		CheckTemporalConvergence(fixture);
@@ -760,17 +759,14 @@ namespace
 int main(int argc, char** argv)
 {
 	try {
-		CheckReceiverShaders(false);
-		CheckReceiverShaders(true);
+		CheckReceiverShaders();
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()));
-		CheckReceiverSampling(device.Get(), context.Get(), false);
-		CheckReceiverSampling(device.Get(), context.Get(), true);
+		CheckReceiverSampling(device.Get(), context.Get());
 		const std::filesystem::path path = argc > 1 ? argv[1] : "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl";
-		RunPermutation(device.Get(), context.Get(), path, false);
-		RunPermutation(device.Get(), context.Get(), path, true);
+		RunPermutation(device.Get(), context.Get(), path);
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

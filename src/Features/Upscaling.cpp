@@ -116,7 +116,6 @@ namespace UpscalingDetail
 		const float renderScale = Upscaling::GetQualityModeResolutionScale(
 			std::min(a_request.qualityMode, Upscaling::kQualityModeMaxIndex));
 		return {
-			.vrRuntime = globals::game::isVR,
 			.requestID = a_request.requestID,
 			.transitionEpoch = a_request.transitionEpoch,
 			.optionsGeneration = a_request.preparationOptionsGeneration,
@@ -567,8 +566,6 @@ namespace UpscalingDetail
 
 	std::optional<bool> DetectOpenCompositeRuntime()
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		const auto& cachedInfo = globals::features::vr.openVRInfo;
 		if (cachedInfo.isAvailable)
@@ -663,10 +660,6 @@ namespace UpscalingDetail
 	DetectedOpenCompositeUpscalingBlocker FindOpenCompositeUpscalingBlocker()
 	{
 		DetectedOpenCompositeUpscalingBlocker blocker;
-		if (!globals::game::isVR) {
-			blocker.sessionResolved = true;
-			return blocker;
-		}
 
 		Util::OCUExternalUpscalerState externalState{};
 		if (Util::TryReadOCUExternalUpscalerState(externalState) &&
@@ -747,14 +740,6 @@ namespace UpscalingDetail
 		return std::forward<TAccessor>(a_accessor)(cache.blocker);
 	}
 
-	void SanitizeFrameGenerationSettings(Upscaling::Settings& settings)
-	{
-		// VR has no frame-generation path; saved requests must not gate other features.
-		const bool isVR = REL::Module::IsVR();
-		settings.frameGenerationMode = isVR ? 0u : ClampToggleUInt(settings.frameGenerationMode);
-		settings.frameGenerationForceEnable = isVR ? 0u : ClampToggleUInt(settings.frameGenerationForceEnable);
-	}
-
 	void SanitizeUpscalingSettings(Upscaling::Settings& settings)
 	{
 		const Upscaling::Settings defaults{};
@@ -763,16 +748,7 @@ namespace UpscalingDetail
 		settings.qualityMode = ClampQualityModeUInt(settings.qualityMode);
 		settings.dlssPreset = Upscaling::ClampDLSSPresetUInt(settings.dlssPreset);
 		settings.renderScaleMode = ClampToggleUInt(settings.renderScaleMode);
-		settings.perfMode = ClampToggleUInt(settings.perfMode);
-		if (REL::Module::IsVR() && !IsRenderScaleQualityMode(settings.qualityMode)) {
-			settings.perfMode = 0;
-		} else if (REL::Module::IsVR() && settings.renderScaleMode) {
-			settings.perfMode = 1;
-		} else if (REL::Module::IsVR()) {
-			settings.perfMode = 0;
-		}
-		settings.frameLimitMode = ClampToggleUInt(settings.frameLimitMode);
-		SanitizeFrameGenerationSettings(settings);
+		settings.perfMode = IsRenderScaleQualityMode(settings.qualityMode) ? settings.renderScaleMode : 0u;
 		settings.streamlineLogLevel = ClampStreamlineLogLevelUInt(settings.streamlineLogLevel);
 		settings.sharpnessFSR = ClampFiniteUnitRange(settings.sharpnessFSR, defaults.sharpnessFSR);
 		if (!FSRTemporalTuningPolicy::IsValid(settings.fsrTemporalTuning)) {
@@ -804,187 +780,6 @@ namespace UpscalingDetail
 			settings.fsr4RuntimeSelectionSchemaVersion, Upscaling::kFsr4RuntimeSelectionSchemaVersion);
 	}
 
-	void ResetVRSpecificUpscalingSettings(Upscaling::Settings& settings)
-	{
-		settings.fsrSharedGuideInputs = true;
-		settings.renderScaleMode = 0;
-		settings.renderScaleLinkedToUpscaling = false;
-		settings.perfMode = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		settings.pipelineDiagnostics = false;
-		settings.pipelineDiagnosticsStructured = false;
-#endif
-		settings.foveatedVendorDispatch = false;
-		settings.neuralRenderingEnabled = false;
-		settings.neuralRenderingInsertionPoint = static_cast<uint>(NeuralRendering::ResolveInsertionPoint(
-			NeuralRendering::ClampRenderingMode(settings.neuralRenderingMode)));
-		settings.neuralRenderingBatchedStereo = true;
-		settings.neuralRenderingDirectCommit = true;
-		const Upscaling::Settings defaults;
-		settings.neuralRenderingPreset = defaults.neuralRenderingPreset;
-		settings.neuralRenderingIntensity = defaults.neuralRenderingIntensity;
-		settings.neuralRenderingLocalTone = defaults.neuralRenderingLocalTone;
-		settings.neuralRenderingLocalStructure = defaults.neuralRenderingLocalStructure;
-		settings.neuralRenderingSkinStructure = defaults.neuralRenderingSkinStructure;
-		settings.neuralRenderingStyle = NeuralRendering::kDefaultStyle;
-		settings.neuralRenderingNetwork = NeuralRendering::kNetworkDefault;
-		settings.neuralRenderingAutoMask = true;
-		settings.neuralRenderingUICorrection = false;
-		settings.neuralRenderingCentralAreaPercent = NeuralRendering::kMaximumCentralAreaPercent;
-		settings.neuralRenderingCentralFeatherPixels = NeuralRendering::kDefaultCentralFeatherPixels;
-		settings.neuralRenderingSingleSubrectScale = 1.0f;
-		settings.neuralRenderingBlendFeather = FoveatedCommon::kCenterFeather;
-		settings.neuralCharacterSceneStrengthsEnabled = false;
-		settings.neuralCharacterRenderingEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultEnabled;
-		settings.neuralCharacterVisualIsolationEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultVisualIsolation;
-		settings.neuralCharacterFacesEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultFaces;
-		settings.neuralCharacterSkinEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultSkin;
-		settings.neuralCharacterHairEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultHair;
-		settings.neuralCharacterHumansEnabled = true;
-		settings.neuralCharacterOtherHumanoidsEnabled = true;
-		settings.neuralCharacterCreaturesEnabled = NeuralRendering::CharacterPolicy::kDefaultCreatures;
-		settings.neuralCharacterAnimalsEnabled = NeuralRendering::CharacterPolicy::kDefaultAnimals;
-		settings.neuralCharacterOtherActorsEnabled = NeuralRendering::CharacterPolicy::kDefaultOtherActors;
-		settings.neuralCharacterProviderBlending = false;
-		settings.neuralCharacterArmorEnabled = NeuralRendering::CharacterPolicy::kDefaultArmor;
-		settings.neuralCharacterWeaponsEnabled = NeuralRendering::CharacterPolicy::kDefaultWeapons;
-		settings.neuralCharacterFaceStrength =
-			NeuralRendering::CharacterPolicy::kDefaultFaceStrength;
-		settings.neuralCharacterSkinStrength =
-			NeuralRendering::CharacterPolicy::kDefaultSkinStrength;
-		settings.neuralCharacterHairStrength =
-			NeuralRendering::CharacterPolicy::kDefaultHairStrength;
-		settings.neuralCharacterArmorStrength =
-			NeuralRendering::CharacterPolicy::kDefaultArmorStrength;
-		settings.neuralCharacterWeaponsStrength =
-			NeuralRendering::CharacterPolicy::kDefaultWeaponsStrength;
-		settings.neuralCharacterMaximumDistanceMeters =
-			NeuralRendering::CharacterPolicy::kDefaultMaximumDistanceMeters;
-		settings.neuralCharacterFocusScale = NeuralRendering::CharacterPolicy::kDefaultFocusScale;
-		settings.neuralCharacterAdaptiveRoiSelectionEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultAdaptiveRoiSelection;
-		settings.neuralCharacterMinimumFacePixelSize =
-			NeuralRendering::CharacterPolicy::kDefaultMinimumFacePixelSize;
-		settings.neuralCharacterCropMode = NeuralRendering::CharacterPolicy::kDefaultCropMode;
-		settings.neuralCharacterRoiMargin =
-			NeuralRendering::CharacterPolicy::kDefaultRoiMargin;
-		settings.neuralCharacterRoiHoldFrames =
-			NeuralRendering::CharacterPolicy::kDefaultRoiHoldFrames;
-		settings.neuralCharacterDepthAwareFeatherEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultDepthAwareFeather;
-		settings.neuralCharacterVisibilityDepthTestEnabled =
-			NeuralRendering::CharacterPolicy::kDefaultVisibilityDepthTest;
-		settings.neuralCharacterFeatherRadius =
-			NeuralRendering::CharacterPolicy::kDefaultFeatherRadius;
-		settings.neuralCharacterDepthThreshold =
-			NeuralRendering::CharacterPolicy::kDefaultFeatherDepthThreshold;
-		settings.neuralCharacterDebugView = static_cast<uint>(
-			NeuralRendering::CharacterDebugView::Off);
-		settings.neuralCharacterMaskTestMode = static_cast<uint>(
-			NeuralRendering::CharacterMaskTestMode::Authored);
-		settings.foveatedCenterArea = 0.3f;
-		settings.foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
-		settings.foveatedDisableOuterFeather = true;
-		settings.foveatedCenterHorizontalScale = 1.0f;
-		settings.foveatedBlendCurveEnabled = false;
-		settings.foveatedBlendFalloff = FoveatedBlendPolicy::NeutralFalloff;
-		settings.foveatedLeftEyeMaskOffsetX = 0.0f;
-		settings.foveatedLeftEyeMaskOffsetY = 0.0f;
-		settings.foveatedRightEyeMaskOffsetX = 0.0f;
-		settings.foveatedRightEyeMaskOffsetY = 0.0f;
-		settings.periphery_taa_center_area = 0.3f;
-		settings.foveatedPeripheryMaskVisualization = false;
-		settings.foveatedCalibrationReference = {};
-		settings.foveatedMaskSetup = {};
-		settings.foveatedAutomaticMaskScaling = 100.0f;
-		settings.periphery_taa_enable = false;
-		settings.periphery_taa_outer_scale = 0.80f;
-		settings.periphery_taa_center_blend_feather = FoveatedCommon::kCenterFeather;
-	}
-
-	void StripVRSpecificUpscalingSettings(json& o_json)
-	{
-		o_json.erase("fsrSharedGuideInputs");
-		o_json.erase("renderScaleMode");
-		o_json.erase("renderScaleLinkedToUpscaling");
-		o_json.erase("perfMode");
-		o_json.erase("vrMenuBridgeDebugMode");
-		o_json.erase("pipelineDiagnostics");
-		o_json.erase("pipelineDiagnosticsStructured");
-		o_json.erase("foveatedVendorDispatch");
-		o_json.erase("neuralRenderingEnabled");
-		o_json.erase("neuralRenderingInsertionPoint");
-		o_json.erase("neuralRenderingOptimizedStereoPath");
-		o_json.erase("neuralRenderingBatchedStereo");
-		o_json.erase("neuralRenderingDirectCommit");
-		o_json.erase("neuralRenderingPreset");
-		o_json.erase("neuralRenderingIntensity");
-		o_json.erase("neuralRenderingLocalTone");
-		o_json.erase("neuralRenderingLocalStructure");
-		o_json.erase("neuralRenderingSkinStructure");
-		o_json.erase("neuralRenderingStyle");
-		o_json.erase("neuralRenderingNetwork");
-		o_json.erase("neuralRenderingAutoMask");
-		o_json.erase("neuralRenderingUICorrection");
-		o_json.erase("neuralRenderingSingleSubrectScale");
-		o_json.erase("neuralRenderingBlendFeather");
-		o_json.erase("neuralCharacterRenderingEnabled");
-		o_json.erase("neuralCharacterSceneStrengthsEnabled");
-		o_json.erase("neuralCharacterVisualIsolationEnabled");
-		o_json.erase("neuralCharacterFacesEnabled");
-		o_json.erase("neuralCharacterSkinEnabled");
-		o_json.erase("neuralCharacterHairEnabled");
-		o_json.erase("neuralCharacterHumansEnabled");
-		o_json.erase("neuralCharacterOtherHumanoidsEnabled");
-		o_json.erase("neuralCharacterCreaturesEnabled");
-		o_json.erase("neuralCharacterAnimalsEnabled");
-		o_json.erase("neuralCharacterOtherActorsEnabled");
-		o_json.erase("neuralCharacterProviderBlending");
-		o_json.erase("neuralCharacterArmorEnabled");
-		o_json.erase("neuralCharacterWeaponsEnabled");
-		o_json.erase("neuralCharacterFaceStrength");
-		o_json.erase("neuralCharacterSkinStrength");
-		o_json.erase("neuralCharacterHairStrength");
-		o_json.erase("neuralCharacterArmorStrength");
-		o_json.erase("neuralCharacterWeaponsStrength");
-		o_json.erase("neuralCharacterMaximumDistanceMeters");
-		o_json.erase("neuralCharacterAdaptiveRoiSelectionEnabled");
-		o_json.erase("neuralCharacterFocusScale");
-		o_json.erase("neuralCharacterMinimumFacePixelSize");
-		o_json.erase("neuralCharacterCropMode");
-		o_json.erase("neuralCharacterRoiMargin");
-		o_json.erase("neuralCharacterRoiHoldFrames");
-		o_json.erase("neuralCharacterDepthAwareFeatherEnabled");
-		o_json.erase("neuralCharacterVisibilityDepthTestEnabled");
-		o_json.erase("neuralCharacterFeatherRadius");
-		o_json.erase("neuralCharacterDepthThreshold");
-		o_json.erase("neuralCharacterDebugView");
-		o_json.erase("neuralCharacterMaskTestMode");
-		o_json.erase("foveatedCenterArea");
-		o_json.erase("foveatedOuterBlendFeather");
-		o_json.erase("foveatedDisableOuterFeather");
-		o_json.erase("foveatedCenterHorizontalScale");
-		o_json.erase("foveatedBlendCurveEnabled");
-		o_json.erase("foveatedBlendFalloff");
-		o_json.erase("foveatedLeftEyeMaskOffsetX");
-		o_json.erase("foveatedLeftEyeMaskOffsetY");
-		o_json.erase("foveatedRightEyeMaskOffsetX");
-		o_json.erase("foveatedRightEyeMaskOffsetY");
-		o_json.erase("periphery_taa_center_area");
-		o_json.erase("foveatedPeripheryMaskVisualization");
-		o_json.erase("foveatedCalibrationReference");
-		o_json.erase("foveatedMaskSetup");
-		o_json.erase("foveatedAutomaticMaskScaling");
-		o_json.erase("periphery_taa_enable");
-		o_json.erase("periphery_taa_outer_scale");
-		o_json.erase("periphery_taa_center_blend_feather");
-	}
-
 	bool ShouldUseReducedResolutionForUpscaling(Upscaling::UpscaleMethod a_upscaleMethod, const float2& a_resolutionScale)
 	{
 		return IsVendorUpscalingMethod(a_upscaleMethod) &&
@@ -1003,13 +798,11 @@ namespace UpscalingDetail
 	// writes a process-startup value that has since gone stale.
 	bool SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride a_override)
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		static bool originalEnabled = false;
 		static bool overrideActive = false;
 
-		const static auto address = REL::RelocationID{ 508794, 380760 }.address();
+		const static auto address = REL::ID{508794}.address();
 		auto* enabled = reinterpret_cast<bool*>(address);
 		const bool targetOverrideActive = a_override != DynamicResolutionOverride::RestoreOriginal;
 		if (targetOverrideActive && !overrideActive)
@@ -1215,7 +1008,6 @@ namespace UpscalingDetail
 	bool ShouldUseVRDynamicDepthNoStencilUnderwaterMask(const Upscaling& a_upscaling, bool a_depthUpscaleActive)
 	{
 		return a_depthUpscaleActive &&
-		       globals::game::isVR &&
 		       IsVRHAMDynamicPathActive(a_upscaling);
 	}
 
@@ -1304,10 +1096,10 @@ namespace UpscalingDetail
 decltype(&D3D11CreateDeviceAndSwapChain) ptrD3D11CreateDeviceAndSwapChainUpscaling;
 
 /**
- * @brief Creates a Direct3D 11 device and swap chain, with support for advanced upscaling and frame generation features.
+ * @brief Creates a Direct3D 11 device and swap chain, with support for upscaling.
  *
  * This function preserves the caller's D3D11 contract while activating optional
- * Streamline integration or an isolated FidelityFX D3D12 proxy. Backend failure
+ * Streamline integration. Backend failure
  * always falls back to the original D3D11 creation path.
  *
  * @return HRESULT indicating the success or failure of device and swap chain creation.
@@ -1330,26 +1122,11 @@ namespace
 		return adapter;
 	}
 
-	bool IsFrameGenerationProxyContractSupported(const DXGI_SWAP_CHAIN_DESC& a_desc) noexcept
-	{
-		return CSX::NvidiaPipelinePolicy::IsPublicSwapChainContractSupported({
-			.bufferCount = a_desc.BufferCount,
-			.sampleCount = a_desc.SampleDesc.Count,
-			.sampleQuality = a_desc.SampleDesc.Quality,
-			.format = static_cast<std::uint32_t>(a_desc.BufferDesc.Format),
-			.windowed = a_desc.Windowed != FALSE,
-			.hasOutputWindow = a_desc.OutputWindow != nullptr,
-			.usage = a_desc.BufferUsage,
-		});
-	}
-
 	bool ActivateStreamlineBackend(
 		Upscaling& a_upscaling,
 		IDXGIAdapter* a_adapter,
 		ID3D11Device** a_device,
-		IDXGISwapChain** a_swapChain,
-		bool a_upgradeSwapChain,
-		bool a_requireSameDeviceIdentity)
+		IDXGISwapChain** a_swapChain)
 	{
 		if (!a_adapter || !a_device || !*a_device) {
 			a_upscaling.streamline.MarkAdapterUnavailable("created device adapter could not be resolved");
@@ -1383,17 +1160,8 @@ namespace
 			a_upscaling.streamline.MarkAdapterUnavailable("D3D device interface upgrade failed");
 			return false;
 		}
-		if (a_requireSameDeviceIdentity &&
-			!CSX::NvidiaComIdentity::IsSame(
-				static_cast<IUnknown*>(originalDevice), static_cast<IUnknown*>(upgradedDevice))) {
-			releaseReplacement(upgradedDevice, originalDevice);
-			a_upscaling.streamline.MarkAdapterUnavailable(
-				"D3D device interface upgrade changed caller-visible COM identity");
-			return false;
-		}
 		void* upgradedSwapChain = a_swapChain ? *a_swapChain : nullptr;
-		if (a_upgradeSwapChain &&
-			(!upgradedSwapChain || !a_upscaling.UpgradeBackendInterface(&upgradedSwapChain))) {
+		if (!upgradedSwapChain || !a_upscaling.UpgradeBackendInterface(&upgradedSwapChain)) {
 			releaseReplacement(upgradedDevice, originalDevice);
 			a_upscaling.streamline.MarkAdapterUnavailable("DXGI swap-chain interface upgrade failed");
 			return false;
@@ -1409,11 +1177,10 @@ namespace
 		}
 
 		*a_device = static_cast<ID3D11Device*>(upgradedDevice);
-		if (a_upgradeSwapChain)
-			*a_swapChain = static_cast<IDXGISwapChain*>(upgradedSwapChain);
+		*a_swapChain = static_cast<IDXGISwapChain*>(upgradedSwapChain);
 		if (upgradedDevice != originalDevice)
 			static_cast<IUnknown*>(originalDevice)->Release();
-		if (a_upgradeSwapChain && upgradedSwapChain != originalSwapChain)
+		if (upgradedSwapChain != originalSwapChain)
 			static_cast<IUnknown*>(originalSwapChain)->Release();
 		return true;
 	}
@@ -1466,124 +1233,6 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 		upscaling.streamline.MarkAdapterUnavailable("backend initialization threw an unknown exception");
 	}
 
-	const bool isVR = REL::Module::IsVR();
-	bool shouldProxy = !isVR && pSwapChainDesc && ppSwapChain && ppDevice && ppImmediateContext;
-	if (shouldProxy)
-		if (!pSwapChainDesc->Windowed)
-			shouldProxy = false;
-
-	auto refreshRate = pSwapChainDesc ? Upscaling::GetRefreshRate(pSwapChainDesc->OutputWindow) : 60.0;
-	upscaling.refreshRate = refreshRate;
-
-	if (shouldProxy) {
-		if (upscaling.settings.frameGenerationMode)
-			if (refreshRate >= 120)
-				shouldProxy = true;
-			else if (upscaling.settings.frameGenerationForceEnable)
-				shouldProxy = true;
-			else
-				shouldProxy = false;
-		else
-			shouldProxy = false;
-	}
-
-	upscaling.lowRefreshRate = refreshRate < 120;
-	upscaling.isWindowed = pSwapChainDesc && pSwapChainDesc->Windowed;
-
-	if (shouldProxy) {
-		logger::info("[Frame Generation] Frame Generation enabled, using D3D12 proxy");
-
-		const bool hasFrameGenModule = upscaling.HasFrameGenModule();
-		if (hasFrameGenModule) {
-			if (!IsFrameGenerationProxyContractSupported(*pSwapChainDesc)) {
-				logger::warn(
-					"[Frame Generation] Caller-visible swap-chain contract cannot be represented coherently; using the original D3D path");
-				shouldProxy = false;
-			}
-		}
-		if (hasFrameGenModule && shouldProxy && !upscaling.TryBeginProxyCreation()) {
-			logger::warn("[Frame Generation] Proxy owner is not available; using the original D3D path");
-			shouldProxy = false;
-		}
-		if (hasFrameGenModule && shouldProxy) {
-			winrt::com_ptr<ID3D11Device> candidateDevice;
-			winrt::com_ptr<ID3D11DeviceContext> candidateContext;
-			D3D_FEATURE_LEVEL candidateFeatureLevel{};
-			const HRESULT proxyDeviceResult = D3D11CreateDevice(
-				pAdapter,
-				DriverType,
-				Software,
-				Flags,
-				pFeatureLevels,
-				FeatureLevels,
-				SDKVersion,
-				candidateDevice.put(),
-				&candidateFeatureLevel,
-				candidateContext.put());
-
-			if (SUCCEEDED(proxyDeviceResult) && candidateDevice && candidateContext) {
-				try {
-					if (FAILED(Util::ValidateImmediateContext(candidateContext.get())))
-						throw std::runtime_error("proxy immediate-context validation failed");
-					DXGI_SWAP_CHAIN_DESC proxyDesc = *pSwapChainDesc;
-					proxyDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-					proxyDesc.BufferCount = std::max(proxyDesc.BufferCount, 2u);
-					if (proxyDesc.BufferDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
-						proxyDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-					else if (proxyDesc.BufferDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
-						proxyDesc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-
-					auto resolvedAdapter = ResolveCreatedAdapter(candidateDevice.get(), pAdapter);
-					if (!resolvedAdapter)
-						throw std::runtime_error("proxy device adapter resolution failed");
-					upscaling.SetProxyD3D11Device(candidateDevice.get());
-					upscaling.SetProxyD3D11DeviceContext(candidateContext.get());
-					upscaling.CreateProxySwapChain(
-						resolvedAdapter.get(), proxyDesc, *pSwapChainDesc);
-					upscaling.CreateProxyInterop();
-
-					auto* activatedDevice = candidateDevice.detach();
-					try {
-						(void)ActivateStreamlineBackend(
-							upscaling,
-							resolvedAdapter.get(),
-							&activatedDevice,
-							nullptr,
-							false,
-							true);
-					} catch (...) {
-						if (activatedDevice)
-							activatedDevice->Release();
-						throw;
-					}
-					auto* proxySwapChain = upscaling.GetProxySwapChain();
-					if (!proxySwapChain)
-						throw std::runtime_error("proxy swap chain was not published");
-
-					*ppDevice = activatedDevice;
-					*ppImmediateContext = candidateContext.detach();
-					*ppSwapChain = proxySwapChain;
-					if (pFeatureLevel)
-						*pFeatureLevel = candidateFeatureLevel;
-					return S_OK;
-				} catch (const std::exception& error) {
-					logger::error("[Frame Generation] Proxy creation failed; using the original D3D path: {}", error.what());
-					upscaling.ResetProxyCreationState();
-				} catch (...) {
-					logger::error("[Frame Generation] Proxy creation failed; using the original D3D path");
-					upscaling.ResetProxyCreationState();
-				}
-			} else {
-				logger::warn(
-					"[Frame Generation] Proxy D3D11 device creation failed with 0x{:08X}; using the original D3D path",
-					static_cast<uint32_t>(proxyDeviceResult));
-				upscaling.ResetProxyCreationState();
-			}
-		} else if (!hasFrameGenModule) {
-			logger::warn("[Frame Generation] FidelityFX DLLs are not loaded, skipping proxy");
-		}
-	}
-
 	auto ret = ptrD3D11CreateDeviceAndSwapChainUpscaling(pAdapter,
 		DriverType,
 		Software,
@@ -1608,7 +1257,7 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 
 	try {
 		auto resolvedAdapter = ResolveCreatedAdapter(*ppDevice, pAdapter);
-		ActivateStreamlineBackend(upscaling, resolvedAdapter.get(), ppDevice, ppSwapChain, true, false);
+		ActivateStreamlineBackend(upscaling, resolvedAdapter.get(), ppDevice, ppSwapChain);
 	} catch (const std::exception& error) {
 		logger::error("[Streamline] Device activation failed without affecting D3D creation: {}", error.what());
 		upscaling.streamline.MarkAdapterUnavailable("device activation threw an exception");
@@ -1622,8 +1271,6 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 
 bool Upscaling::SetRenderScaleLinkedToUpscaling(bool a_enabled)
 {
-	if (!globals::game::isVR)
-		return false;
 	if (a_enabled) {
 		if (IsOpenCompositeUpscalingBlocked() || IsRenderDocUpscalingBlocked() ||
 			IsSubmitStageDeviceLost() || IsVRStartupNativeFallbackRestartRequired())
@@ -1811,7 +1458,7 @@ bool Upscaling::ApplyOpenCompositeUpscalingBlocker(bool a_forceRefresh)
 void Upscaling::SaveSettings(json& o_json)
 {
 	ApplyOpenCompositeUpscalingBlocker(true);
-	if (globals::game::isVR && HasPendingVRUpscalingTransition()) {
+	if (HasPendingVRUpscalingTransition()) {
 		Settings persistedSettings = CaptureEffectiveVRUpscalingSettings(*this);
 		SanitizeUpscalingSettings(persistedSettings);
 		o_json = persistedSettings;
@@ -1830,7 +1477,7 @@ void Upscaling::SaveSettings(json& o_json)
 			++it;
 	}
 	o_json["qualityModeSchemaVersion"] = 2;
-	if (IsVRRuntimeActive()) {
+	{
 		// Menu-triggered relatches may wait until after this settings save. Persist
 		// the accepted selection, not the old quality/preference still in use.
 		const auto desiredProfile = GetPendingVRRenderScaleDesiredProfile();
@@ -1840,9 +1487,6 @@ void Upscaling::SaveSettings(json& o_json)
 			o_json["dlssPreset"] = desiredProfile.dlssPreset;
 		}
 		o_json.erase("perfMode");
-	}
-	if (!IsVRRuntimeActive()) {
-		StripVRSpecificUpscalingSettings(o_json);
 	}
 }
 
@@ -1866,8 +1510,7 @@ namespace
 		const Upscaling::VRRenderScaleDesiredProfile& a_currentDesiredProfile,
 		const char* a_reason)
 	{
-		if (!globals::game::isVR ||
-			!globals::d3d::device ||
+		if (!globals::d3d::device ||
 			!globals::game::renderer ||
 			!globals::state ||
 			a_upscaling.IsOpenCompositeUpscalingBlocked() ||
@@ -2005,12 +1648,8 @@ void Upscaling::LoadSettings(json& o_json)
 	if (!hasQualityModeSchemaVersion) {
 		settings.qualityMode = MigrateLegacyQualityModeUInt(settings.qualityMode);
 	}
-	if (!IsVRRuntimeActive()) {
-		ResetVRSpecificUpscalingSettings(settings);
-	}
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	if (IsVRRuntimeActive() &&
-		o_json.is_object() &&
+	if (o_json.is_object() &&
 		!o_json.contains("pipelineDiagnostics") &&
 		o_json.value("vrSubmitStageLogDiagnostics", false)) {
 		settings.pipelineDiagnostics = true;
@@ -2057,7 +1696,6 @@ void Upscaling::LoadSettings(json& o_json)
 		previousSettings,
 		currentDesiredProfile,
 		"upscaling settings reload");
-	dx12SwapChain.RequestAntiLag2(settings.antiLag2Enabled);
 	if (!HandleNeuralRenderingSettingsTransition(previousSettings, "upscaling settings reload"))
 		NeuralRendering::CopyRenderingSettings(settings, previousSettings);
 	InvalidateFrameScopedUpscalingState();
@@ -2086,7 +1724,6 @@ void Upscaling::RestoreDefaultSettings()
 	settings.reflexUseMarkersToOptimize = true;
 	settings.reflexLowLatencyBoost = false;
 	settings.reflexUseFPSLimit = false;
-	dx12SwapChain.RequestAntiLag2(settings.antiLag2Enabled);
 	SanitizeUpscalingSettings(settings);
 	if (!SetFSRSharedGuideInputsEnabled(settings.fsrSharedGuideInputs))
 		settings.fsrSharedGuideInputs = previousSettings.fsrSharedGuideInputs;
@@ -2108,7 +1745,7 @@ bool Upscaling::IsTextureStreamingTransitionActive() const noexcept
 	return postLoadRuntimeResetPending.load(std::memory_order_acquire) ||
 	       pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
 	       perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
-	       (globals::game::isVR && (IsVRRenderScaleTransitionPending(transition) ||
+	       ((IsVRRenderScaleTransitionPending(transition) ||
 									   deferredVRRenderScalePostLoadRecoveryEpoch.load(std::memory_order_acquire) != 0 ||
 									   vrRenderScaleMemoryTrimPending.load(std::memory_order_acquire))) ||
 	       IsNeuralRenderingInsertionTransitionBlocked();
@@ -2184,8 +1821,7 @@ void Upscaling::DataLoaded()
 
 	// VR + DLSS workaround: loading transitions need a temporal reset, but full
 	// DLSS resource rebuilds on every door load can flicker and stress the driver.
-	if (globals::game::isVR)
-		MenuOpenCloseEventHandler::Register();
+	MenuOpenCloseEventHandler::Register();
 }
 
 Upscaling::VRPostLoadCompositorHoldRoute
@@ -2212,7 +1848,7 @@ bool Upscaling::InstallRenderDocDeviceCreationBridge()
 	const auto thunk = module.base() + kVRD3D11CreationImportThunkRva;
 	const auto import = SKSE::GetIATAddr("d3d11.dll", "D3D11CreateDeviceAndSwapChain");
 	const auto text = module.segment(REL::Segment::textx);
-	if (!REL::Module::IsVR() || module.version() != REL::Version(1, 4, 15, 0) || !import || thunk < text.address() ||
+	if (module.version() != REL::Version(1, 4, 15, 0) || !import || thunk < text.address() ||
 		text.size() < kImportJumpBytes || thunk - text.address() > text.size() - kImportJumpBytes ||
 		!Util::IsImportJumpThunk({ reinterpret_cast<const std::uint8_t*>(thunk), kImportJumpBytes }, thunk, import)) {
 		logger::error("[Upscaling] RenderDoc bridge rejected an unsupported runtime or D3D11 import thunk");
@@ -2232,13 +1868,11 @@ bool Upscaling::InstallRenderDocDeviceCreationBridge()
 
 void Upscaling::Load()
 {
-	if (REL::Module::IsVR()) {
-		ArmVRVendorWorkGate(
-			VRVendorWorkGateSource::ProcessStartup,
-			"VR process startup");
-		logger::debug("[VRRenderScale] Vendor work gated before initial game entry.");
-		(void)GetVRFpsStabilizerSessionConfig();
-	}
+	ArmVRVendorWorkGate(
+		VRVendorWorkGateSource::ProcessStartup,
+		"VR process startup");
+	logger::debug("[VRRenderScale] Vendor work gated before initial game entry.");
+	(void)GetVRFpsStabilizerSessionConfig();
 
 	ApplyOpenCompositeUpscalingBlocker(true);
 	const auto blocker = GetOpenCompositeUpscalingBlocker();
@@ -2247,7 +1881,7 @@ void Upscaling::Load()
 		return;
 	}
 	auto& renderDoc = globals::features::renderDoc;
-	if (renderDoc.HasVendorPassthrough() && renderDoc.HasSafeStateRestoration() && REL::Module::IsVR())
+	if (renderDoc.HasVendorPassthrough() && renderDoc.HasSafeStateRestoration())
 		renderDoc.SetUpscalingCompatible(InstallRenderDocDeviceCreationBridge());
 	if (IsRenderDocUpscalingBlocked(true)) {
 		logger::warn(
@@ -2256,10 +1890,8 @@ void Upscaling::Load()
 		return;
 	}
 
-	if (REL::Module::IsVR()) {
-		stl::write_vfunc<0x12, BSOpenVR_GetRenderTargetSize>(RE::VTABLE_BSOpenVR[0]);
-		stl::detour_thunk<RaceSexMenu_ChangeName>(REL::RelocationID(51540, 52415));
-	}
+	stl::write_vfunc<0x12, BSOpenVR_GetRenderTargetSize>(RE::VTABLE_BSOpenVR[0]);
+	stl::detour_thunk<RaceSexMenu_ChangeName>(REL::ID(51540));
 
 	if (renderDoc.IsUpscalingCompatible())
 		return;
@@ -2274,7 +1906,7 @@ struct BSImageSpace_Init_FXAA
 		func();
 
 		// Force FXAA off safely
-		auto fxaaEnabled = reinterpret_cast<bool*>(REL::RelocationID(513281, 391028).address());
+		auto fxaaEnabled = reinterpret_cast<bool*>(REL::ID(513281).address());
 		*fxaaEnabled = false;
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
@@ -2373,9 +2005,9 @@ void Upscaling::PostPostLoad()
 		return;
 	}
 
-	if (globals::game::isVR) {
+	{
 		// The native scene is complete here, before its final fade and HMD submission.
-		const auto callsite = REL::RelocationID(35560, 36559).address() + 0x894;
+		const auto callsite = REL::ID(35560).address() + 0x894;
 		constexpr std::array<uint8_t, 5> expectedCall{ 0xE8, 0x27, 0x2A, 0x96, 0x00 };
 		if (std::memcmp(reinterpret_cast<const void*>(callsite), expectedCall.data(), expectedCall.size()) == 0) {
 			stl::write_thunk_call<VRFinalLdrPresentationHook>(callsite);
@@ -2390,35 +2022,29 @@ void Upscaling::PostPostLoad()
 		stl::write_vfunc<0x5, FaderMenuAdvanceMovieHook>(RE::VTABLE_FaderMenu[0]);
 	}
 
-	bool isGOG = !GetModuleHandle(L"steam_api64.dll");
 	menuInterfaceHookInstalled =
-		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084)) == NO_ERROR;
+		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::ID(79947)) == NO_ERROR;
 
 	// Calculates resolution and jitter
-	stl::write_thunk_call<Main_UpdateJitter>(REL::RelocationID(75460, 77245).address() + REL::Relocate(0xE5, isGOG ? 0x133 : 0xE2, 0x104));
+	stl::write_thunk_call<Main_UpdateJitter>(REL::ID(75460).address() + 0x104);
 
 	// Performs upscaling in between volumetric lighting and post processing
-	stl::write_thunk_call<Main_PostProcessing>(REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7, 0x206));
-
-	// Patches RSSetScissorRect calls to use dynamic resolution
-	// This is a PC-specific function hence it was missing
-	if (!globals::game::isVR)
-		stl::detour_thunk<SetScissorRect>(REL::RelocationID(75564, 77365));
+	stl::write_thunk_call<Main_PostProcessing>(REL::ID(100430).address() + 0x206);
 
 	// Patches facegen texture generation to not use dynamic resolution
-	const auto faceGenUpdate = REL::RelocationID(26455, 27041).address();
+	const auto faceGenUpdate = REL::ID(26455).address();
 	UpscalingFaceGen::Install(faceGenUpdate);
 	stl::detour_thunk<BSFaceGenManager_UpdatePendingCustomizationTextures>(faceGenUpdate);
 
 	// Patches precipitation camera to not use dynamic resolution
-	stl::write_thunk_call<Main_RenderPrecipitation>(REL::RelocationID(35560, 36559).address() + REL::Relocate(0x3A1, 0x3A1, 0x2FA));
+	stl::write_thunk_call<Main_RenderPrecipitation>(REL::ID(35560).address() + 0x2FA);
 
 	// Forces FXAA off
-	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
+	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::ID(98974));
 
 #ifdef TRACY_ENABLE
 	// ReflectionsRayTracing renders through BSImagespaceShader::Render, so PreRender/PostRender
-	// bracket the SSR draw on SE/AE/VR without per-version callsite addresses.
+	// bracket the SSR draw in VR without per-version callsite addresses.
 	stl::write_vfunc<0x0A, SSRReflectionsRayTracingPreRenderHook>(RE::VTABLE_BSImagespaceShaderReflectionsRayTracing[0]);
 	stl::write_vfunc<0x0B, SSRReflectionsRayTracingPostRenderHook>(RE::VTABLE_BSImagespaceShaderReflectionsRayTracing[0]);
 	logger::info("[Upscaling] Installed SSR ReflectionsRayTracing Tracy zone");
@@ -2429,8 +2055,6 @@ void Upscaling::PostPostLoad()
 
 void Upscaling::UpdateVRStartupMainMenuRenderState()
 {
-	if (!globals::game::isVR)
-		return;
 
 	const auto* state = globals::state;
 	const bool completedWorldFrame =
@@ -2548,7 +2172,6 @@ void Upscaling::UpdateVRStartupMainMenuRenderState()
 	const bool alreadyDefined =
 		vrStartupMainMenuRenderStateDefined.load(std::memory_order_acquire);
 	if (!VRVendorRelatchPolicy::ShouldDefineStartupMainMenuState({
-			.isVR = true,
 			.startupMainMenuObserved =
 				vrStartupMainMenuObserved.load(std::memory_order_acquire),
 			.shaderCompilationComplete = shaderCompilationComplete,
@@ -2606,8 +2229,6 @@ namespace
 {
 	bool IsVRRenderScalePerformanceCostMeasurement(const Upscaling& a_upscaling)
 	{
-		if (!REL::Module::IsVR())
-			return false;
 
 		if (!IsRenderScaleMethodEligible(a_upscaling.GetConfiguredUpscaleMethodForTransition()))
 			return false;
@@ -2632,8 +2253,6 @@ namespace
 
 	bool IsTargetVRRenderScalePerformanceCostMeasurement(const Upscaling& a_upscaling, bool a_targetEnabled)
 	{
-		if (!REL::Module::IsVR())
-			return false;
 
 		if (!a_targetEnabled)
 			return IsVRRenderScalePerformanceCostMeasurement(a_upscaling);
@@ -2647,7 +2266,7 @@ namespace
 
 	bool IsVRRenderScalePerformanceCostMeasurementState(const Upscaling& a_upscaling, const json& a_state)
 	{
-		if (!REL::Module::IsVR() || !a_state.is_object())
+		if (!a_state.is_object())
 			return false;
 
 		const uint32_t primaryMethod = a_state.value("upscaleMethod", a_upscaling.settings.upscaleMethod);
@@ -2732,8 +2351,6 @@ void Upscaling::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 
 bool Upscaling::IsPerformanceCostMeasurementReady() const
 {
-	if (!REL::Module::IsVR())
-		return true;
 
 	const auto status = GetVRRenderScaleModeStatus();
 	if (status == VRRenderScaleStatus::PendingRelatch)
@@ -2835,15 +2452,15 @@ bool Upscaling::ShouldApplyDLSSSharpening() const
 
 bool Upscaling::ShouldRouteDLSSMainPassThroughSharpener() const
 {
-	return !globals::game::isVR || ShouldApplyDLSSSharpening();
+	return ShouldApplyDLSSSharpening();
 }
 
 bool Upscaling::CanChangeFSRSharedGuideInputs() const noexcept
 {
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	return globals::game::isVR && !IsVRRenderScaleGPUPerformanceTelemetryActive();
+	return !IsVRRenderScaleGPUPerformanceTelemetryActive();
 #else
-	return globals::game::isVR;
+	return true;
 #endif
 }
 
@@ -2950,9 +2567,7 @@ void Upscaling::ConfigureTAA()
 
 void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 {
-	if (globals::game::isVR) {
-		submitSource.SetViewport({});
-	}
+	submitSource.SetViewport({});
 	if (const auto reconciledClose = TryReconcileMissedVRLoadingMenuClose(*this);
 		reconciledClose.serial != 0) {
 		NotifyVRMenuPresentationContextChange("reconciled-loading-menu-close");
@@ -3066,9 +2681,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	auto screenHeight = static_cast<int>(screenSize.y);
 
 	EnsureRuntimeResolutionStateCurrent();
-	if (globals::game::isVR) {
-		submitSource.SetViewport({ state->frameCount, runtimeResolutionPlan.nativeStabilization });
-	}
+	submitSource.SetViewport({ state->frameCount, runtimeResolutionPlan.nativeStabilization });
 	const auto upscaleMethod = runtimeResolutionPlan.upscaleMethod;
 	const bool vendorUpscalingMethod = runtimeResolutionPlan.vendorMethod;
 	auto applyFullResolutionPresentation = [&](UpscaleMethod a_upscaleMethod, const char* a_context, bool a_serviceResources = true) {
@@ -3108,23 +2721,20 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 		EnsureResourcesCurrent(runtimeResolutionPlan.upscaleMethod);
 		return;
 	}
-	if (globals::game::isVR &&
-		vendorUpscalingMethod &&
+	if (vendorUpscalingMethod &&
 		IsVRLoadingPresentationTailActive(state)) {
 		applyFullResolutionPresentation(
 			upscaleMethod,
 			"vr-transition/full-resolution");
 		return;
 	}
-	if (globals::game::isVR &&
-		vendorUpscalingMethod &&
+	if (vendorUpscalingMethod &&
 		IsVRTransitionPresentationProtectionActive(*this, state) &&
 		IsVRLoadingPresentationContextActive(state)) {
 		applyFullResolutionPresentation(upscaleMethod, "loading/full-resolution");
 		return;
 	}
-	if (globals::game::isVR &&
-		vendorUpscalingMethod &&
+	if (vendorUpscalingMethod &&
 		runtimeResolutionPlan.owner == ResolutionOwner::VendorDynamicResolution &&
 		!EnsureResourcesCurrent(upscaleMethod)) {
 		// Provider teardown/recreation may span frames. Do not reduce the engine
@@ -3154,9 +2764,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 			jitter = { 0.0f, 0.0f };
 
 		const float targetProjectionPosScaleX =
-			globals::game::isVR ?
-				-jitter.x / renderWidth :
-				-2.0f * jitter.x / renderWidth;
+			-jitter.x / renderWidth;
 		const float targetProjectionPosScaleY = 2.0f * jitter.y / renderHeight;
 		vendorProjectionDirty =
 			a_viewport->projectionPosScaleX != targetProjectionPosScaleX ||
@@ -3166,10 +2774,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	} else {
 		resolutionScale = { 1.0f, 1.0f };
 
-		if (globals::game::isVR)
-			jitter.x = -a_viewport->projectionPosScaleX * screenWidth;
-		else
-			jitter.x = -a_viewport->projectionPosScaleX * screenWidth / 2.0f;
+		jitter.x = -a_viewport->projectionPosScaleX * screenWidth;
 
 		jitter.y = a_viewport->projectionPosScaleY * screenHeight / 2.0f;
 	}
@@ -3178,22 +2783,13 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 
 	if (!vendorUpscalingMethod) {
 		bool cameraDataDirty =
-			globals::game::isVR &&
 			SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::RestoreOriginal);
 		if (dynamicResolutionWidthRatio != 1.0f || dynamicResolutionHeightRatio != 1.0f) {
-			if (globals::game::isVR) {
-				runtimeData.dynamicResolutionPreviousWidthRatio = 1.0f;
-				runtimeData.dynamicResolutionPreviousHeightRatio = 1.0f;
-				runtimeData.dynamicResolutionWidthRatio = 1.0f;
-				runtimeData.dynamicResolutionHeightRatio = 1.0f;
-				runtimeData.dynamicResolutionLock = 1;
-			} else {
-				runtimeData.dynamicResolutionPreviousWidthRatio = runtimeData.dynamicResolutionWidthRatio;
-				runtimeData.dynamicResolutionPreviousHeightRatio = runtimeData.dynamicResolutionHeightRatio;
-				runtimeData.dynamicResolutionWidthRatio = 1.0f;
-				runtimeData.dynamicResolutionHeightRatio = 1.0f;
-				runtimeData.dynamicResolutionLock = 1;
-			}
+			runtimeData.dynamicResolutionPreviousWidthRatio = 1.0f;
+			runtimeData.dynamicResolutionPreviousHeightRatio = 1.0f;
+			runtimeData.dynamicResolutionWidthRatio = 1.0f;
+			runtimeData.dynamicResolutionHeightRatio = 1.0f;
+			runtimeData.dynamicResolutionLock = 1;
 			dynamicResolutionWidthRatio = runtimeData.dynamicResolutionWidthRatio;
 			dynamicResolutionHeightRatio = runtimeData.dynamicResolutionHeightRatio;
 			cameraDataDirty = true;
@@ -3205,13 +2801,11 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	}
 
 	const bool dynamicResolutionDirty = ApplyDynamicResolutionState(a_viewport);
-	if (globals::game::isVR && vendorProjectionDirty && !dynamicResolutionDirty)
+	if (vendorProjectionDirty && !dynamicResolutionDirty)
 		UpdateCameraData();
 	EnsureResourcesCurrent(upscaleMethod);
 
 	// Disable dynamic resolution unless the game explicitly enables it.
-	if (!globals::game::isVR)
-		runtimeData.dynamicResolutionLock = 1;
 }
 
 bool Upscaling::ApplyLockedFullResolutionDynamicResolutionState(RE::BSGraphics::State* a_viewport)
@@ -3221,7 +2815,6 @@ bool Upscaling::ApplyLockedFullResolutionDynamicResolutionState(RE::BSGraphics::
 
 	auto& runtimeData = a_viewport->GetRuntimeData();
 	bool cameraDataDirty =
-		globals::game::isVR &&
 		SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
 	if (runtimeData.dynamicResolutionPreviousWidthRatio != 1.0f ||
 		runtimeData.dynamicResolutionPreviousHeightRatio != 1.0f ||
@@ -3260,9 +2853,9 @@ bool Upscaling::ApplyDynamicResolutionState(RE::BSGraphics::State* a_viewport)
 	if (!IsVendorUpscalingMethod(upscaleMethod))
 		return false;
 
-	const bool shouldUseReducedResolution = globals::game::isVR && ShouldUseReducedResolutionForUpscaling(upscaleMethod, resolutionScale);
+	const bool shouldUseReducedResolution = ShouldUseReducedResolutionForUpscaling(upscaleMethod, resolutionScale);
 
-	if (globals::game::isVR) {
+	{
 		// CSX owns the VR vendor-resolution contract in this branch. Keep Skyrim's
 		// automatic controller off so it cannot mutate the fixed ratios below.
 		bool cameraDataDirty = SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
@@ -3306,15 +2899,6 @@ bool Upscaling::ApplyDynamicResolutionState(RE::BSGraphics::State* a_viewport)
 		return cameraDataDirty;
 	}
 
-	runtimeData.dynamicResolutionPreviousWidthRatio = dynamicResolutionWidthRatio;
-	runtimeData.dynamicResolutionPreviousHeightRatio = dynamicResolutionHeightRatio;
-	runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
-	runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
-	runtimeData.dynamicResolutionLock = 1;
-
-	dynamicResolutionWidthRatio = resolutionScale.x;
-	dynamicResolutionHeightRatio = resolutionScale.y;
-	return false;
 }
 
 void Upscaling::PrepareFullResolutionPostProcessing(RE::BSGraphics::State* a_viewport, bool a_resetProjection)
@@ -3367,7 +2951,6 @@ void Upscaling::SetupResources()
 		ResetVRMenuFinalCompositeLayer();
 		shaderDevice = device;
 	}
-	QueryPerformanceFrequency(&qpf);
 
 	auto renderer = globals::game::renderer;
 	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
@@ -3391,25 +2974,21 @@ void Upscaling::SetupResources()
 	depthStencilDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;  // Write to all depth bits
 	depthStencilDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;          // Always pass depth test (write all depths)
 
-	if (globals::game::isVR) {
-		depthStencilDesc.StencilEnable = true;     // Enable stencil testing
-		depthStencilDesc.StencilReadMask = 0xFF;   // Read all stencil bits
-		depthStencilDesc.StencilWriteMask = 0xFF;  // Write to all stencil bits
+	depthStencilDesc.StencilEnable = true;     // Enable stencil testing
+	depthStencilDesc.StencilReadMask = 0xFF;   // Read all stencil bits
+	depthStencilDesc.StencilWriteMask = 0xFF;  // Write to all stencil bits
 
-		// Configure front-facing stencil operations
-		depthStencilDesc.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;       // Replace on stencil fail
-		depthStencilDesc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;  // Replace on depth fail
-		depthStencilDesc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;    // Replace on pass
-		depthStencilDesc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;       // Always pass stencil test
+	// Configure front-facing stencil operations
+	depthStencilDesc.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;       // Replace on stencil fail
+	depthStencilDesc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;  // Replace on depth fail
+	depthStencilDesc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;    // Replace on pass
+	depthStencilDesc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;       // Always pass stencil test
 
-		// Configure back-facing stencil operations (same as front)
-		depthStencilDesc.BackFace.StencilFailOp = depthStencilDesc.FrontFace.StencilFailOp;
-		depthStencilDesc.BackFace.StencilDepthFailOp = depthStencilDesc.FrontFace.StencilDepthFailOp;
-		depthStencilDesc.BackFace.StencilPassOp = depthStencilDesc.FrontFace.StencilPassOp;
-		depthStencilDesc.BackFace.StencilFunc = depthStencilDesc.FrontFace.StencilFunc;
-	} else {
-		depthStencilDesc.StencilEnable = false;  // Disable stencil testing
-	}
+	// Configure back-facing stencil operations (same as front)
+	depthStencilDesc.BackFace.StencilFailOp = depthStencilDesc.FrontFace.StencilFailOp;
+	depthStencilDesc.BackFace.StencilDepthFailOp = depthStencilDesc.FrontFace.StencilDepthFailOp;
+	depthStencilDesc.BackFace.StencilPassOp = depthStencilDesc.FrontFace.StencilPassOp;
+	depthStencilDesc.BackFace.StencilFunc = depthStencilDesc.FrontFace.StencilFunc;
 
 	DX::ThrowIfFailed(device->CreateDepthStencilState(&depthStencilDesc, upscaleDepthStencilState.put()));
 	Util::SetResourceName(upscaleDepthStencilState.get(), "Upscaling::DepthUpscaleDepthStencilState");
@@ -3438,8 +3017,7 @@ void Upscaling::SetupResources()
 	vrMenuLayerCompositeCB = new ConstantBuffer(ConstantBufferDesc<VRMenuLayerCompositeCB>(), "Upscaling::VRMenuLayerCompositeCB");
 	foveatedPeripheryCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<FoveatedPeripheryCB>(), "Upscaling::FoveatedPeripheryCB");
 	// Warm the preview before save protection can prohibit shader creation.
-	if (globals::game::isVR)
-		EnsureFoveatedDispatchShaders(false, true, "Mask preview ", "keeping normal presentation");
+	EnsureFoveatedDispatchShaders(false, true, "Mask preview ", "keeping normal presentation");
 	delete foveatedCenterBlendCB;
 	foveatedCenterBlendCB = new ConstantBuffer(ConstantBufferDesc<FoveatedCenterBlendCB>());
 	delete foveatedSpatialCompositeCB;
@@ -3500,8 +3078,6 @@ void Upscaling::SetupResources()
 	else if (GetDLSSSharpenerMode() == DLSSSharpenerMode::LumaUnsharp)
 		lumaSharpen.Initialize(settings.motionAdaptiveRCAS);
 
-	if (d3d12SwapChainActive)
-		dx12SwapChain.CreateSharedResources();
 }
 
 void Upscaling::SetupRenderTargetResources()
@@ -3514,8 +3090,6 @@ void Upscaling::Reset()
 	(void)ResolveNeuralCombatPause();
 	NeuralRendering::Renderer::Instance().ServiceBackendMaintenance(settings.neuralRenderingEnabled);
 	ServiceNeuralRenderingPrewarm();
-	if (!globals::game::isVR)
-		return;
 
 	ServiceVRMenuShaders();
 
@@ -3533,7 +3107,7 @@ void Upscaling::ClearShaderCache()
 
 void Upscaling::ClearShaderCacheScoped()
 {
-	if (globals::game::isVR && globals::state && globals::shaderCache)
+	if (globals::state && globals::shaderCache)
 		vrMenuShaders.PreserveOrClear(Util::CaptureShaderCompileContext());
 	ClearUpscalingShaderCache();
 }
@@ -3564,7 +3138,6 @@ void Upscaling::ClearUpscalingShaderCache()
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	ResetVRLoadPresentationHAMProbeShaderResources();
 #endif
-	copyDepthToSharedBufferPS.Reset();
 	copyRawDepthRegionCS = nullptr;
 	copyRawDepthRegionCB = nullptr;
 	copyRawDepthRegionSourceSRV = nullptr;
@@ -3573,96 +3146,10 @@ void Upscaling::ClearUpscalingShaderCache()
 	NeuralRendering::Renderer::Instance().ResetShaderCache();
 }
 
-void Upscaling::PrepareFrameGenerationInputs()
-{
-	InvalidateFrameGenerationInputs();
-	if (ShouldPrepareFrameGeneration())
-		frameGenerationPrepared.store(CopySharedD3D12Resources(), std::memory_order_release);
-}
-
-bool Upscaling::CopySharedD3D12Resources()
-{
-	CS_GPU_PASS("Upscaling::CopySharedD3D12Resources");
-
-	auto renderer = globals::game::renderer;
-	auto context = globals::d3d::context;
-	if (!renderer || !context || !globals::state ||
-		!dx12SwapChain.motionVectorBufferShared12 || !dx12SwapChain.depthBufferShared12 ||
-		!dx12SwapChain.motionVectorBufferShared12->resource11 || !dx12SwapChain.depthBufferShared12->rtv ||
-		!upscaleRasterizerState || !upscaleBlendState)
-		return false;
-
-	auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-	if (!motionVector.texture || !depth.depthSRV)
-		return false;
-
-	auto* vertexShader = GetUpscaleVS();
-	auto* pixelShader = copyDepthToSharedBufferPS.Get(
-		L"Data\\Shaders\\Upscaling\\CopyDepthToSharedBufferPS.hlsl",
-		{ { "PSHADER", "" } }, "ps_5_0", "main",
-		"Upscaling::CopyDepthToSharedBufferPS");
-	if (!vertexShader || !pixelShader)
-		return false;
-
-	context->CopyResource(dx12SwapChain.motionVectorBufferShared12->resource11.get(), REX::W32::AsReal(motionVector.texture));
-
-	{
-		// Set up viewport for fullscreen rendering
-		auto screenSize = globals::state->screenSize;
-
-		D3D11_VIEWPORT viewport = {};
-		viewport.TopLeftX = 0.0f;
-		viewport.TopLeftY = 0.0f;
-		viewport.Width = screenSize.x;
-		viewport.Height = screenSize.y;
-		viewport.MinDepth = 0.0f;
-		viewport.MaxDepth = 1.0f;
-		context->RSSetViewports(1, &viewport);
-
-		// Set up Input Assembler for fullscreen triangle
-		context->IASetInputLayout(nullptr);
-		context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
-		context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
-		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-		// Set up vertex shader
-		context->VSSetShader(vertexShader, nullptr, 0);
-
-		// Set up rasterizer and blend states
-		context->RSSetState(upscaleRasterizerState.get());
-		context->OMSetBlendState(upscaleBlendState.get(), nullptr, 0xffffffff);
-
-		// Set up pixel shader resources
-		ID3D11ShaderResourceView* views[1] = { REX::W32::AsReal(depth.depthSRV) };
-		context->PSSetShaderResources(0, ARRAYSIZE(views), views);
-
-		// Set render target view for pixel shader output
-		ID3D11RenderTargetView* rtvs[1] = { dx12SwapChain.depthBufferShared12->rtv.get() };
-		context->OMSetRenderTargets(ARRAYSIZE(rtvs), rtvs, nullptr);
-
-		context->PSSetShader(pixelShader, nullptr, 0);
-
-		{
-			CS_GPU_PASS("Upscaling::CopyDepthD3D12");
-			context->Draw(3, 0);
-		}
-	}
-
-	// Clean up
-	ID3D11ShaderResourceView* views[1] = { nullptr };
-	context->PSSetShaderResources(0, ARRAYSIZE(views), views);
-
-	context->OMSetRenderTargets(0, nullptr, nullptr);
-	context->PSSetShader(nullptr, nullptr, 0);
-	context->VSSetShader(nullptr, nullptr, 0);
-	return true;
-}
-
 void UpdateCameraData()
 {
 	using func_t = void (*)(RE::BSGraphics::Renderer*, std::uint32_t);
-	static REL::Relocation<func_t> func{ RELOCATION_ID(75472, 77258) };
+	static REL::Relocation<func_t> func{ REL::ID(75472) };
 	// Match the engine render path so optional camera updates use deterministic flags.
 	constexpr std::uint32_t kEngineRenderCameraFlags = 0;
 	func(globals::game::renderer, kEngineRenderCameraFlags);
@@ -3672,35 +3159,8 @@ void Upscaling::PostDisplay()
 {
 	auto viewport = globals::game::graphicsState;
 
-	const bool projectionChanged =
-		viewport->projectionPosScaleX != projectionPosScaleX ||
-		viewport->projectionPosScaleY != projectionPosScaleY;
 	viewport->projectionPosScaleX = projectionPosScaleX;
 	viewport->projectionPosScaleY = projectionPosScaleY;
-
-	// Flat rendering can re-latch reduced scene ratios after post-processing for
-	// the next frame. Restore only the engine's interface-facing state here, while
-	// retaining the internal reduced-resolution contract for ConfigureUpscaling().
-	if (!globals::game::isVR) {
-		auto& runtimeData = viewport->GetRuntimeData();
-		const bool interfaceStateChanged =
-			projectionChanged ||
-			runtimeData.dynamicResolutionPreviousWidthRatio != 1.0f ||
-			runtimeData.dynamicResolutionPreviousHeightRatio != 1.0f ||
-			runtimeData.dynamicResolutionWidthRatio != 1.0f ||
-			runtimeData.dynamicResolutionHeightRatio != 1.0f ||
-			runtimeData.dynamicResolutionLock != 1;
-		runtimeData.dynamicResolutionPreviousWidthRatio = 1.0f;
-		runtimeData.dynamicResolutionPreviousHeightRatio = 1.0f;
-		runtimeData.dynamicResolutionWidthRatio = 1.0f;
-		runtimeData.dynamicResolutionHeightRatio = 1.0f;
-		runtimeData.dynamicResolutionLock = 1;
-
-		if (interfaceStateChanged) {
-			globals::game::renderer->UpdateViewPort(0, 0, 1);
-			UpdateCameraData();
-		}
-	}
 
 	const bool vrNativeVendorDirectMenu =
 		IsVRNativeVendorDirectMenuPresentationContextActive(*this, globals::state);
@@ -3708,7 +3168,6 @@ void Upscaling::PostDisplay()
 		IsVRRenderScaleTransitionSafetyRelevant(*this) &&
 		(IsVRMenuPresentationContextActive() || IsVRActivationPromptContextActive());
 	const bool vrVendorMethod =
-		globals::game::isVR &&
 		IsVendorUpscalingMethod(GetRuntimeUpscaleMethod());
 	if (vrVendorMethod && vrRenderScaleMenu) {
 		PrepareFullResolutionPostProcessing(viewport, true);
@@ -3723,198 +3182,7 @@ void Upscaling::PostDisplay()
 
 	RefreshVRMenuBridgeTraceState(globals::state);
 
-	if (d3d12SwapChainActive)
-		SetUIBuffer();
-
 	globals::state->UpdateSharedData(false, false);
-}
-
-void Upscaling::TimerSleepQPC(int64_t targetQPC, int64_t frequency)
-{
-	if (frequency <= 0)
-		return;
-	static thread_local winrt::handle timer{ [] {
-		auto handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-		return handle ? handle : CreateWaitableTimerW(nullptr, FALSE, nullptr);
-	}() };
-	LARGE_INTEGER currentQPC;
-	QueryPerformanceCounter(&currentQPC);
-	const int64_t duration = targetQPC - currentQPC.QuadPart;
-	if (duration <= 0)
-		return;
-	const int64_t spinTicks = frequency / 500 + duration / 6;
-	while (targetQPC - currentQPC.QuadPart > spinTicks) {
-		const auto sleepTicks = targetQPC - currentQPC.QuadPart - spinTicks;
-		LARGE_INTEGER due;
-		due.QuadPart = -static_cast<int64_t>(static_cast<double>(sleepTicks) * 10000000.0 / frequency);
-		if (timer && due.QuadPart < 0 && SetWaitableTimerEx(timer.get(), &due, 0, nullptr, nullptr, nullptr, 0)) {
-			if (WaitForSingleObject(timer.get(), 100) == WAIT_FAILED)
-				Sleep(1);
-		} else {
-			Sleep(1);
-		}
-		QueryPerformanceCounter(&currentQPC);
-	}
-	while (currentQPC.QuadPart < targetQPC) {
-		YieldProcessor();
-		QueryPerformanceCounter(&currentQPC);
-	}
-}
-
-void Upscaling::FrameLimiter()
-{
-	if (!d3d12SwapChainActive || !settings.frameLimitMode) {
-		frameLimitDeadline = 0;
-		frameLimitInterval = 0;
-	}
-	if (d3d12SwapChainActive) {
-		// Use frame latency waitable object if available for better frame pacing
-		HANDLE waitableObject = GetFrameLatencyWaitableObject();
-
-		// A lost presentation signal must not block the render thread indefinitely.
-		static constexpr DWORD kFrameLatencyWaitTimeoutMs = 1000;
-		DWORD waitResult = WAIT_FAILED;
-		DWORD waitError = ERROR_INVALID_HANDLE;
-		if (waitableObject && waitableObject != INVALID_HANDLE_VALUE) {
-			waitResult = WaitForSingleObject(waitableObject, kFrameLatencyWaitTimeoutMs);
-			waitError = waitResult == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
-		}
-		static std::atomic_bool waitFailureLogged{ false };
-		if (waitResult != WAIT_OBJECT_0 && !waitFailureLogged.exchange(true, std::memory_order_relaxed)) {
-			logger::warn("[Frame Generation] Frame latency wait {} (limit {} ms, result {}, error {}); continuing frame pacing",
-				waitResult == WAIT_TIMEOUT ? "timed out" : "failed", kFrameLatencyWaitTimeoutMs, waitResult, waitError);
-		}
-
-		if (settings.frameLimitMode) {
-			static constexpr double kFrameGenerationRateScale = 0.5;
-			const double frameRateScale = ShouldUseFrameGenerationThisFrame() ? kFrameGenerationRateScale : 1.0;
-			const double interval = static_cast<double>(qpf.QuadPart) / (refreshRate * frameRateScale);
-			if (qpf.QuadPart <= 0 || !std::isfinite(interval) || interval < 1.0 || interval > qpf.QuadPart) {
-				frameLimitDeadline = 0;
-				frameLimitInterval = 0;
-				return;
-			}
-			const auto targetFrameTicks = static_cast<int64_t>(interval);
-			LARGE_INTEGER timeNow;
-			QueryPerformanceCounter(&timeNow);
-			if (frameLimitDeadline == 0)
-				frameLimitDeadline = timeNow.QuadPart + targetFrameTicks;
-			else
-				frameLimitDeadline += targetFrameTicks - frameLimitInterval;
-			frameLimitInterval = targetFrameTicks;
-			if (timeNow.QuadPart < frameLimitDeadline)
-				TimerSleepQPC(frameLimitDeadline, qpf.QuadPart);
-			QueryPerformanceCounter(&timeNow);
-			// Keep cadence across small overshoots; rebase after a full missed interval.
-			frameLimitDeadline = timeNow.QuadPart < frameLimitDeadline + targetFrameTicks ?
-			                         frameLimitDeadline + targetFrameTicks :
-			                         timeNow.QuadPart + targetFrameTicks;
-		}
-	}
-}
-
-/*
-* Copyright (c) 2022-2023 NVIDIA CORPORATION. All rights reserved
-*
-* Permission is hereby granted, free of charge, to any person obtaining a copy
-* of this software and associated documentation files (the "Software"), to deal
-* in the Software without restriction, including without limitation the rights
-* to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-* copies of the Software, and to permit persons to whom the Software is
-* furnished to do so, subject to the following conditions:
-*
-* The above copyright notice and this permission notice shall be included in all
-* copies or substantial portions of the Software.
-*
-* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-* AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-* OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-* SOFTWARE.
-*/
-
-double Upscaling::GetRefreshRate(HWND a_window)
-{
-	HMONITOR monitor = MonitorFromWindow(a_window, MONITOR_DEFAULTTONEAREST);
-	MONITORINFOEXW info;
-	info.cbSize = sizeof(info);
-	if (GetMonitorInfoW(monitor, &info) != 0) {
-		// using the CCD get the associated path and display configuration
-		UINT32 requiredPaths, requiredModes;
-		if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &requiredPaths, &requiredModes) == ERROR_SUCCESS) {
-			std::vector<DISPLAYCONFIG_PATH_INFO> paths(requiredPaths);
-			std::vector<DISPLAYCONFIG_MODE_INFO> modes2(requiredModes);
-			if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &requiredPaths, paths.data(), &requiredModes, modes2.data(), nullptr) == ERROR_SUCCESS) {
-				// iterate through all the paths until find the exact source to match
-				for (auto& p : paths) {
-					DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName;
-					sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-					sourceName.header.size = sizeof(sourceName);
-					sourceName.header.adapterId = p.sourceInfo.adapterId;
-					sourceName.header.id = p.sourceInfo.id;
-					if (DisplayConfigGetDeviceInfo(&sourceName.header) == ERROR_SUCCESS && wcscmp(info.szDevice, sourceName.viewGdiDeviceName) == 0) {
-						// find the matched device which is associated with current device
-						// there may be the possibility that display may be duplicated and windows may be one of them in such scenario
-						// there may be two callback because source is same target will be different
-						// as window is on both the display so either selecting either one is ok
-						// get the refresh rate
-						UINT numerator = p.targetInfo.refreshRate.Numerator;
-						UINT denominator = p.targetInfo.refreshRate.Denominator;
-						return (double)numerator / (double)denominator;
-					}
-				}
-			}
-		}
-	}
-	logger::error("Failed to retrieve refresh rate from swap chain");
-	return 60;
-}
-
-bool Upscaling::IsFrameGenerationActive() const
-{
-	return IsFrameGenerationDx12PathActive() &&
-	       settings.frameGenerationMode &&
-	       fidelityFX.isFrameGenActive &&
-	       !streamline.IsFrameGenerationQuarantinedByReflex();
-}
-
-bool Upscaling::IsFrameGenerationDx12PathActive() const
-{
-	// Frame generation in this implementation runs via the DX12 swap-chain proxy path.
-	return d3d12SwapChainActive && !globals::game::isVR;
-}
-
-bool Upscaling::ShouldPrepareFrameGeneration() const
-{
-	if (!IsFrameGenerationDx12PathActive() || !settings.frameGenerationMode ||
-		!fidelityFX.IsFrameGenerationRuntimeReady() || streamline.IsFrameGenerationQuarantinedByReflex())
-		return false;
-	if (settings.frameGenerationAllowInMenus)
-		return true;
-
-	auto* ui = globals::game::ui;
-	auto* state = globals::state;
-	const bool pausedMenuOpen = ui && ui->GameIsPaused();
-	const bool mainOrLoadingMenuOpen = state && state->IsMainOrLoadingMenuOpen(ui);
-	return !pausedMenuOpen && !mainOrLoadingMenuOpen &&
-	       !(IsCommunityShadersMenuOpen() && !globals::menu->IsPreviewFlying());
-}
-
-bool Upscaling::ShouldUseFrameGenerationThisFrame() const
-{
-	// Menu transitions must not enable generation without this frame's inputs.
-	return frameGenerationPrepared.load(std::memory_order_acquire) &&
-	       IsFrameGenerationDx12PathActive() &&
-	       settings.frameGenerationMode &&
-	       fidelityFX.IsFrameGenerationRuntimeReady() &&
-	       !streamline.IsFrameGenerationQuarantinedByReflex();
-}
-
-void Upscaling::InvalidateFrameGenerationInputs() noexcept
-{
-	frameGenerationPrepared.store(false, std::memory_order_release);
 }
 
 bool Upscaling::IsUpscalingActive() const
@@ -3940,8 +3208,7 @@ bool Upscaling::IsSubmitStageUpscalingActive() const
 
 	const bool submitStageSceneActive = IsPerfModePresentationActive();
 
-	const bool menuBlocksSubmitStage = !globals::game::isVR && IsGameMenuContextActive();
-	return submitStageSceneActive && !menuBlocksSubmitStage;
+	return submitStageSceneActive;
 }
 
 bool Upscaling::IsPerfModeRenderTargetRecreateInProgress() const
@@ -3966,7 +3233,7 @@ void Upscaling::MarkSubmitStageDeviceLost(HRESULT a_result, const char* a_contex
 	CSX::Diagnostics::GpuCrash::ReportFailure(loggedResult,
 		a_context && *a_context ? a_context : "submit-stage device loss");
 #endif
-	if (globals::game::isVR && deviceReportedLoss)
+	if (deviceReportedLoss)
 		TerminateVRSubmitStageDeviceLoss(a_result, deviceReason, a_context);
 
 	VRVendorRelatchPolicy::InvalidateStartupNativeFallbackRetry(
@@ -4101,7 +3368,7 @@ void Upscaling::FillMenuCameraMotionVectors()
 	CS_GPU_PASS("Upscaling::MenuCameraMotionVectors");
 
 	CameraMotionVectorsCB cbData{};
-	const uint32_t numEyes = globals::game::isVR ? 2u : 1u;
+	const uint32_t numEyes = 2u;
 	for (uint32_t eyeIndex = 0; eyeIndex < numEyes; ++eyeIndex) {
 		// Inversion is convention-safe on the raw cb12 bytes; composition with the previous
 		// view-proj stays in the shader so the mul() convention matches FrameBuffer usage.
@@ -4260,9 +3527,7 @@ void Upscaling::UpdateHistoryResetState(UpscaleMethod a_upscaleMethod)
 			return (dx * dx + dy * dy + dz * dz) > cutDistanceSq;
 		};
 
-		if (globals::game::isVR)
-			return exceededThreshold(0) || exceededThreshold(1);
-		return exceededThreshold(0);
+		return exceededThreshold(0) || exceededThreshold(1);
 	};
 
 	bool shouldReset = false;
@@ -4435,16 +3700,6 @@ void Upscaling::LoadUpscalingSDKs()
 	});
 }
 
-void Upscaling::SetUIBuffer()
-{
-	dx12SwapChain.SetUIBuffer();
-}
-
-HANDLE Upscaling::GetFrameLatencyWaitableObject() const
-{
-	return dx12SwapChain.GetFrameLatencyWaitableObject();
-}
-
 // Backend interface methods
 bool Upscaling::IsBackendInitialized() const
 {
@@ -4493,54 +3748,6 @@ bool Upscaling::PostBackendDevice()
 	return ready;
 }
 
-// Module availability methods
-bool Upscaling::HasFrameGenModule() const
-{
-	if (globals::features::renderDoc.renderDocModule || IsRenderDocDllLoaded(false))
-		return false;
-
-	return fidelityFX.IsFrameGenerationRuntimeReady();
-}
-
-// Proxy interface methods
-void Upscaling::SetProxyD3D11Device(ID3D11Device* device)
-{
-	dx12SwapChain.SetD3D11Device(device);
-}
-
-void Upscaling::SetProxyD3D11DeviceContext(ID3D11DeviceContext* context)
-{
-	dx12SwapChain.SetD3D11DeviceContext(context);
-}
-
-bool Upscaling::TryBeginProxyCreation() noexcept
-{
-	return dx12SwapChain.TryBeginConstruction();
-}
-
-void Upscaling::CreateProxySwapChain(
-	IDXGIAdapter* adapter,
-	DXGI_SWAP_CHAIN_DESC backendSwapChainDesc,
-	DXGI_SWAP_CHAIN_DESC publicSwapChainDesc)
-{
-	dx12SwapChain.CreateSwapChain(adapter, backendSwapChainDesc, publicSwapChainDesc);
-}
-
-void Upscaling::CreateProxyInterop()
-{
-	dx12SwapChain.CreateInterop();
-}
-
-IDXGISwapChain* Upscaling::GetProxySwapChain()
-{
-	return dx12SwapChain.TakeSwapChainProxy();
-}
-
-bool Upscaling::ResetProxyCreationState() noexcept
-{
-	return dx12SwapChain.ResetUnpublished();
-}
-
 bool Upscaling::IsOpenCompositeUpscalingBlocked(bool a_forceRefresh) const
 {
 	auto& cache = GetOpenCompositeUpscalingBlockerCache();
@@ -4579,38 +3786,34 @@ void Upscaling::Upscale()
 	// Settings can change from the CS menu after ConfigureUpscaling has latched
 	// this frame. Dispatch only the method whose dimensions/resources it planned.
 	const auto upscaleMethod = runtimeResolutionPlan.upscaleMethod;
-	bool vendorLifecycleMutationDeferred = false;
 	bool quiesceMainPassProvider = false;
-	if (globals::game::isVR) {
-		vrMainPassVendorDispatchCompletedFrame.store(
-			0,
-			std::memory_order_release);
-		vendorLifecycleMutationDeferred = ShouldDeferVRVendorLifecycleMutation();
-		const bool relatchPending =
-			pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-			pendingPerfModeRenderTargetRecreateFrame.load(std::memory_order_acquire) != 0 ||
-			pendingPerfModeRenderTargetRecreatePostLoadSettle.load(std::memory_order_acquire) ||
-			perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire);
-		if (relatchPending) {
-			const auto transition = GetVRRenderScaleTransitionSnapshot();
-			const auto& relatchPlan = transition.relatchPlan;
-			const bool destroysCurrentProvider =
-				(upscaleMethod == UpscaleMethod::kDLSS && relatchPlan.destroyDLSSResources) ||
-				(upscaleMethod == UpscaleMethod::kFSR && relatchPlan.destroyFSRResources);
-			quiesceMainPassProvider =
-				VRVendorRelatchPolicy::ShouldQuiesceMainPassProvider({
-					.isVR = true,
-					.relatchPending = true,
-					.relatchPlanValid = relatchPlan.valid,
-					.relatchPlanOwnsTargetEpoch =
-						relatchPlan.transitionEpoch != 0 &&
-						relatchPlan.transitionEpoch == transition.targetEpoch,
-					.vendorEvaluationSelected = IsVendorUpscalingMethod(upscaleMethod),
-					.previousProviderMatches =
-						relatchPlan.previousVendorMethod == upscaleMethod,
-					.destroysProviderResources = destroysCurrentProvider,
-				});
-		}
+	vrMainPassVendorDispatchCompletedFrame.store(
+		0,
+		std::memory_order_release);
+	const bool vendorLifecycleMutationDeferred = ShouldDeferVRVendorLifecycleMutation();
+	const bool relatchPending =
+		pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
+		pendingPerfModeRenderTargetRecreateFrame.load(std::memory_order_acquire) != 0 ||
+		pendingPerfModeRenderTargetRecreatePostLoadSettle.load(std::memory_order_acquire) ||
+		perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire);
+	if (relatchPending) {
+		const auto transition = GetVRRenderScaleTransitionSnapshot();
+		const auto& relatchPlan = transition.relatchPlan;
+		const bool destroysCurrentProvider =
+			(upscaleMethod == UpscaleMethod::kDLSS && relatchPlan.destroyDLSSResources) ||
+			(upscaleMethod == UpscaleMethod::kFSR && relatchPlan.destroyFSRResources);
+		quiesceMainPassProvider =
+			VRVendorRelatchPolicy::ShouldQuiesceMainPassProvider({
+				.relatchPending = true,
+				.relatchPlanValid = relatchPlan.valid,
+				.relatchPlanOwnsTargetEpoch =
+					relatchPlan.transitionEpoch != 0 &&
+					relatchPlan.transitionEpoch == transition.targetEpoch,
+				.vendorEvaluationSelected = IsVendorUpscalingMethod(upscaleMethod),
+				.previousProviderMatches =
+					relatchPlan.previousVendorMethod == upscaleMethod,
+				.destroysProviderResources = destroysCurrentProvider,
+			});
 	}
 	if (quiesceMainPassProvider) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -4619,7 +3822,6 @@ void Upscaling::Upscale()
 		return;
 	}
 	const bool vrRenderScaleSubmitStageOwnsOutput =
-		globals::game::isVR &&
 		runtimeResolutionPlan.owner == ResolutionOwner::VRRenderScaleMode &&
 		runtimeResolutionPlan.outputTarget == UpscalingOutputTarget::SubmitStageIntermediate;
 	if (vrRenderScaleSubmitStageOwnsOutput) {
@@ -4652,7 +3854,7 @@ void Upscaling::Upscale()
 		return;
 	}
 
-	if (globals::game::isVR && upscaleMethod == UpscaleMethod::kDLSS && pendingDLSSHistoryReset.exchange(false, std::memory_order_relaxed)) {
+	if (upscaleMethod == UpscaleMethod::kDLSS && pendingDLSSHistoryReset.exchange(false, std::memory_order_relaxed)) {
 		logger::debug("[Upscaling] Resetting DLSS history after VR option/load transition");
 		RequestHistoryReset();
 	}
@@ -4664,17 +3866,6 @@ void Upscaling::Upscale()
 
 	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-	const bool requiresEncodedMotionVectors = upscaleMethod == UpscaleMethod::kDLSS || upscaleMethod == UpscaleMethod::kFSR;
-	const bool requiresCombinedEncodedMotionVectors = requiresEncodedMotionVectors && !globals::game::isVR;
-	if (requiresCombinedEncodedMotionVectors && (!motionVectorCopyTexture || !motionVectorCopyTexture->uav || !motionVectorCopyTexture->resource)) {
-		logger::error("[Upscaling] Missing encoded motion-vector resources for method {}", magic_enum::enum_name(upscaleMethod));
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		recordMainPassStage(VRMainPassDispatchStage::MissingMotionVectors);
-#endif
-		return;
-	}
-
-	auto dispatchCount = Util::GetScreenDispatchCount(true);
 	const bool dlssRapidTransitionBypass =
 		upscaleMethod == UpscaleMethod::kDLSS &&
 		ShouldBypassVRDLSSFoveatedForRapidTransition();
@@ -4700,15 +3891,9 @@ void Upscaling::Upscale()
 		auto& normals = renderer->GetRuntimeData().renderTargets[deferred->forwardRenderTargets[2]];
 		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto* encodeShader = GetEncodeTexturesCS();
-		const bool requiresFlatRuntimeFsrDepth =
-			!globals::game::isVR &&
-			upscaleMethod == UpscaleMethod::kFSR &&
-			fidelityFX.ShouldUseRuntimeUpscalerForFSR();
 		if (!temporalAAMask.SRV || !normals.SRV || !motionVector.SRV || !motionVector.texture || !depth.depthSRV || !encodeShader ||
 			!upscalingDataCB || !main.texture || !reactiveMaskTexture || !reactiveMaskTexture->resource || !reactiveMaskTexture->uav ||
-			!transparencyCompositionMaskTexture || !transparencyCompositionMaskTexture->resource || !transparencyCompositionMaskTexture->uav ||
-			(requiresFlatRuntimeFsrDepth &&
-				(!runtimeFsrDepthTexture || !runtimeFsrDepthTexture->resource || !runtimeFsrDepthTexture->uav))) {
+			!transparencyCompositionMaskTexture || !transparencyCompositionMaskTexture->resource || !transparencyCompositionMaskTexture->uav) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			recordMainPassStage(VRMainPassDispatchStage::EncodePrerequisitesMissing);
 #endif
@@ -4746,7 +3931,7 @@ void Upscaling::Upscale()
 			context->CSSetShader(nullptr, nullptr, 0);
 		});
 
-		if (globals::game::isVR) {
+		{
 			const uint32_t eyeWidthOut = static_cast<uint32_t>(outputSize.x / 2);
 			const uint32_t eyeHeightOut = static_cast<uint32_t>(outputSize.y);
 			const uint32_t eyeWidthIn = static_cast<uint32_t>(renderSize.x / 2);
@@ -4895,28 +4080,6 @@ void Upscaling::Upscale()
 			if (!dispatchedRegionEncode) {
 				dispatchFullEyes();
 			}
-		} else {
-			UpscalingDataCB upscalingData{};
-			upscalingData.dispatchDim = renderSize;
-			upscalingData.trueSamplingDim = renderSize;
-			upscalingData.invTrueSamplingDim = { renderSize.x > 0.0f ? 1.0f / renderSize.x : 0.0f, renderSize.y > 0.0f ? 1.0f / renderSize.y : 0.0f };
-			upscalingData.seamCenterX = renderSize.x * 0.5f;
-			upscalingData.seamHalfWidthPx = 2.0f;
-			upscalingData.maskDepthThreshold = 1e-6f;
-			upscalingData.vrSeamHardening = 0.0f;
-			upscalingData.sourceOffset = { 0.0f, 0.0f };
-			upscalingData.outputOffset = { 0.0f, 0.0f };
-			upscalingData.sourceSamplingXBounds = { 0.0f, renderSize.x };
-			upscalingDataCB->Update(upscalingData);
-
-			ID3D11UnorderedAccessView* uavs[4] = {
-				reactiveMaskTexture->uav.get(),
-				transparencyCompositionMaskTexture->uav.get(),
-				requiresCombinedEncodedMotionVectors ? motionVectorCopyTexture->uav.get() : nullptr,
-				runtimeFsrDepthTexture ? runtimeFsrDepthTexture->uav.get() : nullptr
-			};
-			context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
-			context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 		}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -4929,7 +4092,7 @@ void Upscaling::Upscale()
 		return;
 
 	{
-		ID3D11Resource* motionVectorResource = globals::game::isVR ? REX::W32::AsReal(motionVector.texture) : motionVectorCopyTexture->resource.get();
+		ID3D11Resource* motionVectorResource = REX::W32::AsReal(motionVector.texture);
 		bool dispatched = false;
 		bool vendorDispatchCompleted = false;
 		static bool loggedFoveatedFallback = false;
@@ -4996,40 +4159,19 @@ void Upscaling::Upscale()
 			if (!fallbackEncodeOk) {
 				logger::warn("[Upscaling] Full-frame {} fallback skipped because input encoding failed.", magic_enum::enum_name(upscaleMethod));
 			} else if (upscaleMethod == UpscaleMethod::kDLSS) {
-				NeuralStereoRouteSnapshot flatNeuralRoute{};
-				const bool flatNeuralInput = !globals::game::isVR && PrepareFlatReducedResolutionNeuralInput(
-																		 REX::W32::AsReal(main.texture), REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture),
-																		 motionVectorResource, flatNeuralRoute);
-				if (!globals::game::isVR && flatDlssInputHistory.NeedsReset(flatNeuralInput))
-					historyResetThisFrame = true;
 				{
 					CS_GPU_PASS("Upscaling::Upscale");
 					vendorDispatchCompleted = streamline.Upscale(
-						flatNeuralInput ? foveatedCenterNeuralSelected[0]->resource.get() : REX::W32::AsReal(main.texture),
+						REX::W32::AsReal(main.texture),
 						reactiveMaskTexture->resource.get(),
 						transparencyCompositionMaskTexture->resource.get(),
-						motionVectorResource, globals::game::isVR ? &sourceDescriptions : nullptr);
-				}
-				if (!globals::game::isVR)
-					flatDlssInputHistory.Complete(flatNeuralInput, vendorDispatchCompleted);
-				if (flatNeuralRoute.valid) {
-					flatNeuralRoute.dlssEyeMask = vendorDispatchCompleted ? 1u : 0u;
-					flatNeuralRoute.pairComplete = vendorDispatchCompleted;
-					flatNeuralRoute.committedEyeMask = flatNeuralInput && vendorDispatchCompleted ? 1u : 0u;
-					flatNeuralRoute.disposition = flatNeuralRoute.committedEyeMask ?
-					                                  NeuralStereoPairDisposition::NeuralPair :
-					                                  NeuralStereoPairDisposition::NormalDLSSPair;
-					if (!vendorDispatchCompleted)
-						flatNeuralRoute.fallbackReason = NeuralStereoFallbackReason::StereoDispatchFailed;
-					PublishNeuralStereoRouteSnapshot(flatNeuralRoute);
+						motionVectorResource, &sourceDescriptions);
 				}
 			} else if (upscaleMethod == UpscaleMethod::kFSR) {
 				CS_GPU_PASS("Upscaling::Upscale");
 				auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 				ID3D11Resource* fsrDepth =
-					!globals::game::isVR && runtimeFsrDepthTexture ?
-						runtimeFsrDepthTexture->resource.get() :
-						REX::W32::AsReal(depth.texture);
+					REX::W32::AsReal(depth.texture);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				recordMainPassStage(VRMainPassDispatchStage::FidelityDispatchStarted);
 #endif
@@ -5039,7 +4181,7 @@ void Upscaling::Upscale()
 					reactiveMaskTexture->resource.get(),
 					transparencyCompositionMaskTexture->resource.get(),
 					motionVectorResource,
-					settings.sharpnessFSR, globals::game::isVR ? &sourceDescriptions : nullptr);
+					settings.sharpnessFSR, &sourceDescriptions);
 				vendorDispatchCompleted =
 					fsrResult == FidelityFX::UpscaleResult::Ready;
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -5060,7 +4202,7 @@ void Upscaling::Upscale()
 			}
 		}
 
-		if (globals::game::isVR && vendorDispatchCompleted) {
+		if (vendorDispatchCompleted) {
 			vrMainPassVendorDispatchCompletedFrame.store(
 				std::max(state->frameCount, 1u),
 				std::memory_order_release);
@@ -5114,7 +4256,7 @@ void Upscaling::UpdateDepthUpscaleKernelState(JitterCB& a_jitterData, bool a_ena
 
 void Upscaling::UpscaleDepth()
 {
-	const bool neuralDepthProofRequested = globals::game::isVR && IsNeuralRenderingRequested();
+	const bool neuralDepthProofRequested = IsNeuralRenderingRequested();
 	if (neuralDepthProofRequested)
 		mainFinalLdrDepthProof = {};
 	// Optimization overview:
@@ -5126,14 +4268,12 @@ void Upscaling::UpscaleDepth()
 	const bool depthUpscaleActive = IsUpscalingActive();
 	const auto upscaleMethod = GetRuntimeUpscaleMethod();
 	const uint32_t runtimeQualityMode = GetRuntimeQualityMode();
-	const bool isVR = globals::game::isVR;
 	const bool vendorUpscaler = upscaleMethod == UpscaleMethod::kDLSS || upscaleMethod == UpscaleMethod::kFSR;
 	const bool fullResolutionMaskPath =
 		upscaleMethod == UpscaleMethod::kNONE ||
 		upscaleMethod == UpscaleMethod::kTAA ||
 		(vendorUpscaler && runtimeQualityMode == 0);
 	const bool repairVRFullResolutionMask =
-		isVR &&
 		fullResolutionMaskPath &&
 		!depthUpscaleActive;
 
@@ -5171,7 +4311,7 @@ void Upscaling::UpscaleDepth()
 		(!depth.views[0] || !refractionNormals.texture || !refractionNormals.textureCopy || !refractionNormals.SRVCopy || !refractionNormals.RTV || !saoCameraZ.RTV)) {
 		return;
 	}
-	if (depthUpscaleActive && isVR && (!depthCopy.stencilSRV || depth.texture == depthCopy.texture)) {
+	if (depthUpscaleActive && (!depthCopy.stencilSRV || depth.texture == depthCopy.texture)) {
 		return;
 	}
 
@@ -5244,9 +4384,7 @@ void Upscaling::UpscaleDepth()
 		}
 
 		// Preserve the input stencil while initializing the destination as hidden.
-		if (isVR) {
-			context->ClearDepthStencilView(REX::W32::AsReal(depth.views[0]), D3D11_CLEAR_STENCIL, 1.0f, 0xFF);
-		}
+		context->ClearDepthStencilView(REX::W32::AsReal(depth.views[0]), D3D11_CLEAR_STENCIL, 1.0f, 0xFF);
 
 		// Set depth stencil state to write 0x00
 		context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
@@ -5259,7 +4397,7 @@ void Upscaling::UpscaleDepth()
 		// kSAO_CAMERAZ is at quarter-stereo resolution in VR; the full-stereo viewport would
 		// corrupt only the top-left quarter. The engine's ISSAOCameraZ pass populates it correctly.
 		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(refractionNormals.RTV),
-			isVR ? nullptr : REX::W32::AsReal(saoCameraZ.RTV) };
+			nullptr };
 		context->OMSetRenderTargets(2, rtvs, REX::W32::AsReal(depth.views[0]));
 
 		context->PSSetShader(depthUpscalePS, nullptr, 0);
@@ -5269,7 +4407,7 @@ void Upscaling::UpscaleDepth()
 
 		// Depth copy is also used on VR. The dynamic no-render-scale underwater
 		// repair needs the original dynamic depth until the mask pass completes.
-		if (isVR && !deferVRDynamicDepthCopyPropagationForUnderwaterMask) {
+		if (!deferVRDynamicDepthCopyPropagationForUnderwaterMask) {
 			CS_GPU_PASS("Upscaling::DepthVRPropagate");
 			CopyResourceIfNonAliased(context, REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 		}
@@ -5280,7 +4418,7 @@ void Upscaling::UpscaleDepth()
 		CopyResourceIfNonAliased(context, REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 	}
 
-	if (!(isVR && ShouldDeferVRProjectedMaskRepair(*this, state))) {
+	if (!(ShouldDeferVRProjectedMaskRepair(*this, state))) {
 		CS_GPU_PASS("Upscaling::UnderwaterMaskUpscale");
 
 		viewport.Width = screenSize.x * 0.5f;
@@ -5471,7 +4609,7 @@ void Upscaling::ApplySharpening()
 	std::array<MotionSharpening::Region, 2> motionRegions{};
 	uint32_t motionRegionCount = 0;
 	ID3D11ShaderResourceView* motionSRV = nullptr;
-	const uint32_t eyeCount = globals::game::isVR ? 2u : 1u;
+	const uint32_t eyeCount = 2u;
 	const uint32_t outputWidth = sharpenerTexture->desc.Width;
 	const uint32_t outputHeight = sharpenerTexture->desc.Height;
 	// This main-pass target is packed stereo; output ownership survives every motion fallback.
@@ -5568,9 +4706,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 #endif
 	};
 
-	upscaling.InvalidateFrameGenerationInputs();
-	if (globals::game::isVR)
-		upscaling.ReleaseVRGameEntryVendorWorkGatesIfConverged();
+	upscaling.ReleaseVRGameEntryVendorWorkGatesIfConverged();
 	auto upscaleMethod = upscaling.GetRuntimeUpscaleMethod();
 
 	if (!upscaling.ApplyPendingPostLoadRuntimeReset(upscaleMethod)) {
@@ -5580,11 +4716,9 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 
 	const bool vendorMethodSelected = IsVendorUpscalingMethod(upscaleMethod);
 	const bool loadingPresentationContextActive =
-		globals::game::isVR &&
 		IsVRLoadingPresentationContextActive(globals::state);
 	const bool vrRenderScaleVisuallyActive = upscaling.IsVRRenderScaleModeLatched();
 	const bool renderScalePresentationProtection =
-		globals::game::isVR &&
 		IsVRTransitionPresentationProtectionActive(upscaling, globals::state);
 	// LoadingMenu opening intentionally suspends IsPerfModeActive. Treat both the
 	// open menu and its post-close tail as presentation-only before evaluating the
@@ -5592,7 +4726,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	// DLSS/FSR output through its reduced kMAIN during the first loading frame.
 	const bool menuPresentationContext =
 		vendorMethodSelected &&
-		globals::game::isVR &&
 		(vrRenderScaleVisuallyActive || renderScalePresentationProtection) &&
 		loadingPresentationContextActive;
 	const bool vendorDynamicResolutionActive =
@@ -5602,7 +4735,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	const bool presentationUpscalingActive = upscaling.IsPresentationUpscalingActive();
 	const bool submitPathDisabledForVendor =
 		vendorMethodSelected &&
-		globals::game::isVR &&
 		!menuPresentationContext &&
 		!upscaling.IsPerfModeActive() &&
 		!IsVRRenderScaleSubmitPathEnabled();
@@ -5614,8 +4746,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 			runOriginal();
 			return;
 		}
-
-		upscaling.PrepareFrameGenerationInputs();
 
 		upscaling.PerformUpscaling();
 
@@ -5653,8 +4783,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 		if (vrRenderScaleVisuallyActive || upscaling.IsPerfModeActive())
 			globals::features::vr.InstallSubmitHook();
 
-		upscaling.PrepareFrameGenerationInputs();
-
 		auto imageSpaceManager = RE::ImageSpaceManager::GetSingleton();
 		GET_INSTANCE_MEMBER(BSImagespaceShaderISTemporalAA, imageSpaceManager);
 
@@ -5668,8 +4796,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 
 	if (presentationUpscalingActive) {
 		globals::features::vr.InstallSubmitHook();
-
-		upscaling.PrepareFrameGenerationInputs();
 
 		upscaling.UpdateHistoryResetState(upscaleMethod);
 		upscaling.LatchHistoryResetForCurrentFrame();
@@ -5702,8 +4828,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 		return;
 	}
 
-	upscaling.PrepareFrameGenerationInputs();
-
 	// Preserve the normal full color-upscaling path in VR even when submit-stage
 	// presentation is inactive. A former depth-only early return here skipped
 	// the vendor dispatch and produced periodic lighting/shadow corruption with
@@ -5712,8 +4836,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 		upscaling.PerformUpscaling();
 	} else {
 		upscaling.PrepareMainFullResolutionNeuralFrame();
-		if (globals::game::isVR)
-			upscaling.UpscaleDepth();
+		upscaling.UpscaleDepth();
 	}
 
 	if (upscaleMethod == UpscaleMethod::kDLSS)
@@ -5739,23 +4862,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 
 	if (restoreDynamicResolution)
 		upscaling.ApplyDynamicResolutionState(globals::game::graphicsState);
-}
-
-void Upscaling::SetScissorRect::thunk(RE::BSGraphics::Renderer* This, int a_left, int a_top, int a_right, int a_bottom)
-{
-	auto viewport = globals::game::graphicsState;
-	auto& runtimeData = viewport->GetRuntimeData();
-
-	const bool vrNativeLayoutSubmitProtectedTarget = globals::game::isVR && IsCurrentRenderTargetVRNativeLayoutSubmitProtectedTexture();
-	if (!runtimeData.dynamicResolutionLock && !vrNativeLayoutSubmitProtectedTarget) {
-		a_left = static_cast<int>(a_left * runtimeData.dynamicResolutionWidthRatio);
-		a_right = static_cast<int>(a_right * runtimeData.dynamicResolutionWidthRatio);
-
-		a_top = static_cast<int>(a_top * runtimeData.dynamicResolutionHeightRatio);
-		a_bottom = static_cast<int>(a_bottom * runtimeData.dynamicResolutionHeightRatio);
-	}
-
-	func(This, a_left, a_top, a_right, a_bottom);
 }
 
 void Upscaling::Main_RenderPrecipitation::thunk()

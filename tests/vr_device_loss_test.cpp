@@ -52,10 +52,6 @@ namespace globals
 	{
 		Device* device = &::primaryDevice;
 	}
-	namespace game
-	{
-		bool isVR = true;
-	}
 }
 
 struct Upscaling
@@ -226,11 +222,6 @@ int main(int argc, char** argv)
 		upscaling.MarkSubmitStageDeviceLost(E_INVALIDARG, operation);
 		Require(attempts == 0 && legacyHandlingCalls == 0 && !upscaling.submitStageDeviceLost,
 			"Ordinary failure became terminal");
-	} else if (mode == "se" || mode == "ae") {
-		globals::game::isVR = false;
-		primaryDevice.reason = removedReason;
-		upscaling.MarkSubmitStageDeviceLost(originalResult, operation);
-		Require(attempts == 0 && legacyHandlingCalls == 1, "Flat runtime handling changed");
 	} else {
 		if (mode == "removed")
 			removedReason = DXGI_ERROR_DEVICE_REMOVED;

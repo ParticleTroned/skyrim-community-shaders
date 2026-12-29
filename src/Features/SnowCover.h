@@ -75,7 +75,6 @@ public:
 	{
 		return type == RE::BSShader::Type::Lighting || type == RE::BSShader::Type::Grass || type == RE::BSShader::Type::DistantTree;
 	}
-	bool SupportsVR() override { return true; }
 	std::string GetDisplayName() override { return "Snow Cover"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{

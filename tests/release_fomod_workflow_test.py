@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import fnmatch
-import itertools
 import json
 from pathlib import Path
 import re
@@ -33,47 +32,19 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
             step for step in cls.steps if step["name"] == "Build managed-cache FOMOD AIO"
         )
 
-    @staticmethod
-    def _evaluate(expression: str, event_name: str, include_se_ae: bool | None):
-        expression = expression.removeprefix("${{").removesuffix("}}")
-        for original, replacement in (
-            ("github.event_name", "event_name"),
-            ("inputs.include-se-ae", "include_se_ae"),
-            ("true", "True"),
-            ("&&", " and "),
-            ("||", " or "),
-        ):
-            expression = expression.replace(original, replacement)
-        return eval(expression.strip(), {"__builtins__": {}}, {
-            "event_name": event_name,
-            "include_se_ae": include_se_ae,
-        })
-
-    def test_runtime_selection_matches_build_download_and_assembly(self) -> None:
-        events = self.workflow.get("on", self.workflow.get(True))
-        option = events["workflow_dispatch"]["inputs"]["include-se-ae"]
-        self.assertEqual(option["type"], "boolean")
-        self.assertIs(option["default"], True)
-        runtime = self.workflow["jobs"]["shader-cache"]["with"]["runtime"]
-        download = next(step for step in self.steps if step["name"] == "Download SE shader cache")
-        assembly = self.packaging["env"]["INCLUDE_SE_AE"]
+    def test_cache_build_download_and_assembly_match(self) -> None:
+        downloads = [step["with"]["name"] for step in self.steps
+                     if step["name"].startswith("Download") and "shader cache" in step["name"]]
+        self.assertEqual(downloads, ["ShaderCache-VR"])
+        self.assertIn("'--vr-cache', $vrRoot", self.packaging["run"])
         cache_workflow = yaml.safe_load((REPO / ".github/workflows/shader-cache.yaml").read_text(encoding="utf-8"))
         cache_step = next(step for step in cache_workflow["jobs"]["build"]["steps"]
                           if "tools/build-shader-cache.py" in step.get("run", ""))
         self.assertIn("'--both-depth-conventions'", cache_step["run"])
-        for event_name, requested, expected in (
-            ("workflow_dispatch", option["default"], True),
-            ("workflow_dispatch", True, True),
-            ("workflow_dispatch", False, False),
-            ("push", None, True),
-            ("release", None, True),
-            ("push", False, True),
-            ("release", False, True),
-        ):
-            with self.subTest(event_name=event_name, requested=requested):
-                self.assertEqual(self._evaluate(runtime, event_name, requested), "both" if expected else "VR")
-                self.assertIs(self._evaluate(download["if"], event_name, requested), expected)
-                self.assertIs(self._evaluate(assembly, event_name, requested), expected)
+        self.assertIn("'--runtime', 'VR'", cache_step["run"])
+        uploads = [step["with"]["name"] for step in cache_workflow["jobs"]["build"]["steps"]
+                   if step.get("uses", "").startswith("actions/upload-artifact")]
+        self.assertEqual(uploads, downloads)
 
     def test_only_complete_aio_is_published_and_attested(self) -> None:
         publish = next(step for step in self.steps if step["name"] == "Create or Update Release")
@@ -81,7 +52,7 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
         self.assertEqual(attest["with"]["subject-path"], "dist/CSX_AIO-*.7z")
         self.assertEqual(publish["with"]["artifacts"], "${{ github.workspace }}/dist/CSX_AIO-*.7z")
         assets = ["CSX_AIO-3.19.2-VR.7z", "CSX-3.19.2-VR.7z", "Wetterness-3.19.2-VR.7z",
-                  "ShaderCache-VR-csx3.19.2.7z", "ShaderCache-SE-csx3.19.2.7z"]
+                  "ShaderCache-VR-csx3.19.2.7z"]
         selected = [name for name in assets if fnmatch.fnmatchcase("dist/" + name, attest["with"]["subject-path"])]
         self.assertEqual(selected, [assets[0]])
         self.assertIn("release_name", publish["with"]["name"])
@@ -182,10 +153,10 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_archive_assembly_and_candidate_failures_in_both_modes(self) -> None:
+    def test_archive_assembly_and_candidate_failures(self) -> None:
         checkout = next(step for step in self.steps if step["name"] == "Checkout release packaging tools")
-        for include_se_ae, damage in itertools.product((True, False), (None, "missing-dll", "corrupt-data")):
-            with self.subTest(include_se_ae=include_se_ae, damage=damage), tempfile.TemporaryDirectory() as temporary:
+        for damage in (None, "missing-dll", "corrupt-data"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / "checkout"
                 source.mkdir()
@@ -193,12 +164,10 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
                     shutil.copytree(REPO / directory, source / directory)
                 inputs = root / "inputs"
                 inputs.mkdir()
-                core, se_cache, vr_cache = fixtures.FomodPackageTests()._inputs(inputs)
+                core, vr_cache = fixtures.FomodPackageTests()._inputs(inputs)
                 dist = source / "dist"
                 dist.mkdir()
                 archives = [("CSX_AIO-test.7z", core), ("ShaderCache-VR-test.7z", vr_cache)]
-                if include_se_ae:
-                    archives.append(("ShaderCache-SE-test.7z", se_cache))
                 for name, archive_root in archives:
                     self._run(["cmake", "-E", "tar", "cf", str(dist / name), "--format=7zip", "--", "."], archive_root)
                 cache_archives = {
@@ -209,7 +178,6 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
                 runner_temp.mkdir()
                 environment = {
                     **os.environ,
-                    "INCLUDE_SE_AE": str(include_se_ae).lower(),
                     "RELEASE_TAG": "v3.18.0",
                     "RUNNER_TEMP": str(runner_temp),
                     "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
@@ -256,10 +224,8 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
                 extracted.mkdir()
                 self._run(["cmake", "-E", "tar", "xf", str(dist / "CSX_AIO-test.7z")], extracted)
                 expected_roots = {"Core", "fomod", "ShaderCache-VR"}
-                if include_se_ae:
-                    expected_roots.add("ShaderCache-SE-AE")
                 self.assertEqual({path.name for path in extracted.iterdir()}, expected_roots)
-                fixtures.BUILDER.validate_staged_package(extracted, "v3.18.0", include_se_ae)
+                fixtures.BUILDER.validate_staged_package(extracted, "v3.18.0")
                 self.assertEqual((extracted / "Core/core-file.txt").read_bytes(), b"core")
 
 

@@ -34,13 +34,12 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(const wchar_t* path, bool vr, bool pbr, bool reference, bool compute, bool baseline = false)
+	ComPtr<ID3DBlob> Compile(const wchar_t* path, bool pbr, bool reference, bool compute, bool baseline = false)
 	{
-		std::cerr << "Compiling " << std::filesystem::path(path).string() << " vr=" << vr << " pbr=" << pbr << " reference=" << reference << "\n";
+		std::cerr << "Compiling " << std::filesystem::path(path).string() << " pbr=" << pbr << " reference=" << reference << "\n";
 		PackageIncludes includes("package/Shaders", "features/Light Limit Fix/Shaders", {}, "tests");
 		std::vector<D3D_SHADER_MACRO> macros{ { compute ? "COMPUTESHADER" : "PSHADER", "1" } };
-		if (vr)
-			macros.push_back({ "VR", "1" });
+		macros.push_back({ "VR", "1" });
 		if (pbr)
 			macros.push_back({ "TRUE_PBR", "1" });
 		if (reference)
@@ -108,7 +107,7 @@ namespace
 		ComPtr<ID3D11RenderTargetView> rtv;
 		std::array<Light, capacity> lightData{};
 
-		Fixture(ID3D11Device* a_device, ID3D11DeviceContext* a_context, bool vr, bool reference) :
+		Fixture(ID3D11Device* a_device, ID3D11DeviceContext* a_context, bool reference) :
 			device(a_device), context(a_context), lights(device, sizeof(Light), capacity),
 			clusters(device, 32, clusterCapacity), indices(device, 4, 256 * clusterCapacity), grid(device, 16, clusterCapacity + 1),
 			counter(device, 4, 1), contactIndices(device, 4, 8 * clusterCapacity), contactGrid(device, 16, clusterCapacity + 1)
@@ -120,7 +119,7 @@ namespace
 			readback.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 			Check(device->CreateBuffer(&readback, nullptr, colourReadback.GetAddressOf()));
 			Util::SetResourceName(colourReadback.Get(), "PreparedColourTest::ColourReadback");
-			auto code = Compile(L"features/Light Limit Fix/Shaders/LightLimitFix/ClusterCullingCS.hlsl", vr, false, reference, true);
+			auto code = Compile(L"features/Light Limit Fix/Shaders/LightLimitFix/ClusterCullingCS.hlsl", false, reference, true);
 			Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, producer.GetAddressOf()));
 			Util::SetResourceName(producer.Get(), "PreparedColourTest::ClusterCull");
 			ComPtr<ID3D11ShaderReflection> reflection;
@@ -128,7 +127,7 @@ namespace
 			producerReflection = reflection;
 			D3D11_SHADER_DESC shaderDesc{};
 			Check(reflection->GetDesc(&shaderDesc));
-			std::cout << "ClusterCull " << (vr ? "VR" : "SE/AE") << " reference=" << reference
+			std::cout << "ClusterCull " << "VR reference=" << reference
 					  << " instructions=" << shaderDesc.InstructionCount << " temps=" << shaderDesc.TempRegisterCount << '\n';
 			feature = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::FeatureData");
 			culling = std::make_unique<ConstantBuffer>(device, reflection.Get(), "PerFrame");
@@ -136,7 +135,7 @@ namespace
 			Require(feature->slot == 6 && culling->slot == 0, "Producer constant bindings changed");
 			for (unsigned variant = 0; variant < 4; ++variant) {
 				const unsigned pbr = variant % 2, baseline = variant / 2;
-				code = Compile(L"tests/prepared_point_light_colour.hlsl", vr, pbr != 0, reference, false, baseline != 0);
+				code = Compile(L"tests/prepared_point_light_colour.hlsl", pbr != 0, reference, false, baseline != 0);
 				Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, consumers[pbr][baseline].GetAddressOf()));
 				Util::SetResourceName(consumers[pbr][baseline].Get(), "PreparedColourTest::Consumer");
 				reflection.Reset();
@@ -419,12 +418,12 @@ int main()
 			Pixel{ 4.2e13f, 4.3287612227584e13f, 4.4e13f, 0 }, Pixel{ -2, -1, -0.5f, 0 }
 		};
 		constexpr std::array<unsigned, 5> types{ 0, 1u << 13, 1u << 14, (1u << 13) | (1u << 14), 1u << 31 };
-		for (bool vr : { false, true }) {
+		{
 			for (bool reference : { false, true }) {
-				Fixture fixture(device.Get(), context.Get(), vr, reference);
+				Fixture fixture(device.Get(), context.Get(), reference);
 				fixture.CheckClusterCoverage(false);
 				fixture.CheckClusterCoverage(true);
-				if (vr) {
+				{
 					fixture.CheckClusterCoverage(false, true);
 					fixture.CheckClusterCoverage(true, true);
 					fixture.CheckClusterCoverage(false);

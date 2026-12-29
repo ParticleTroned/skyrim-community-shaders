@@ -51,14 +51,6 @@ unsigned weatherUpdates = 0;
 
 struct ID3D11ShaderResourceView
 {};
-namespace REL
-{
-	struct Module
-	{
-		static inline bool isAE = false;
-		static bool IsAE() { return isAE; }
-	};
-}
 namespace RE
 {
 	template <class T>
@@ -465,32 +457,29 @@ namespace
 	void CheckPrecipitationFadeBoundaries()
 	{
 		using namespace Util::PrecipitationFade;
-		for (bool isAE : { false, true }) {
-			for (unsigned value = 0; value <= 255; ++value) {
-				const auto fade = static_cast<std::uint8_t>(value);
-				const float start = Threshold(fade, false, isAE);
-				const float end = Threshold(fade, true, isAE);
-				Require(start >= 0 && start < 1 && end > 0 && end <= 1, "Native fade margins became degenerate");
-				Require(Incoming(fade, start, isAE) == 0 && Outgoing(fade, end, isAE) == 0, "Rain crossed its authored boundary");
-				Require(Incoming(fade, 1, isAE) == 1 && Outgoing(fade, 0, isAE) == 1, "Completed/current or initial/outgoing rain lost full intensity");
-				float previousIncoming = 0, previousOutgoing = 1;
-				for (float progress : { -std::numeric_limits<float>::max(), -1.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 2.0f, std::numeric_limits<float>::max() }) {
-					const float incoming = Incoming(fade, progress, isAE);
-					const float outgoing = Outgoing(fade, progress, isAE);
-					Require(incoming >= previousIncoming && incoming <= 1 && outgoing <= previousOutgoing && outgoing >= 0,
-						"Precipitation weights are unbounded or nonmonotonic");
-					previousIncoming = incoming;
-					previousOutgoing = outgoing;
-				}
-				for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() })
-					Require(Incoming(fade, invalid, isAE) == 0 && Outgoing(fade, invalid, isAE) == 0, "Invalid progress produced rain");
+		for (unsigned value = 0; value <= 255; ++value) {
+			const auto fade = static_cast<std::uint8_t>(value);
+			const float start = Threshold(fade, false);
+			const float end = Threshold(fade, true);
+			Require(start >= 0 && start < 1 && end > 0 && end <= 1, "Native fade margins became degenerate");
+			Require(Incoming(fade, start) == 0 && Outgoing(fade, end) == 0, "Rain crossed its authored boundary");
+			Require(Incoming(fade, 1) == 1 && Outgoing(fade, 0) == 1, "Completed/current or initial/outgoing rain lost full intensity");
+			float previousIncoming = 0, previousOutgoing = 1;
+			for (float progress : { -std::numeric_limits<float>::max(), -1.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 2.0f, std::numeric_limits<float>::max() }) {
+				const float incoming = Incoming(fade, progress);
+				const float outgoing = Outgoing(fade, progress);
+				Require(incoming >= previousIncoming && incoming <= 1 && outgoing <= previousOutgoing && outgoing >= 0,
+					"Precipitation weights are unbounded or nonmonotonic");
+				previousIncoming = incoming;
+				previousOutgoing = outgoing;
 			}
-			Require(Incoming(255, 0.9995f, isAE) > 0 && Outgoing(0, 0.0005f, isAE) > 0,
-				"Native rain endpoint margins were lost");
+			for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() })
+				Require(Incoming(fade, invalid) == 0 && Outgoing(fade, invalid) == 0, "Invalid progress produced rain");
 		}
-		Require(std::bit_cast<std::uint32_t>(Threshold(5, false, false)) == 0x3CA07782U &&
-					std::bit_cast<std::uint32_t>(Threshold(5, false, true)) == 0x3CA07783U,
-			"AE and SE/VR fade conversion lost their native rounding");
+		Require(Incoming(255, 0.9995f) > 0 && Outgoing(0, 0.0005f) > 0,
+			"Native rain endpoint margins were lost");
+		Require(std::bit_cast<std::uint32_t>(Threshold(5, false)) == 0x3CA07782U,
+			"VR fade conversion lost its native rounding");
 	}
 
 	void CheckAuthoredIncomingRain()
@@ -794,14 +783,10 @@ int main()
 		CheckTransitionsAndOverrides();
 		CheckRainMetadata();
 		CheckPrecipitationFadeBoundaries();
-		for (bool isAE : { false, true }) {
-			REL::Module::isAE = isAE;
-			CheckAuthoredIncomingRain();
-			CheckAuthoredOutgoingRain();
-			CheckRainToRainTransition();
-			CheckRainSimulationIsolation();
-		}
-		REL::Module::isAE = false;
+		CheckAuthoredIncomingRain();
+		CheckAuthoredOutgoingRain();
+		CheckRainToRainTransition();
+		CheckRainSimulationIsolation();
 		CheckPuddleSlopeToggle();
 		CheckRainFilmControls();
 		CheckSnowMeltLifecycle();

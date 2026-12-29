@@ -7,7 +7,7 @@ namespace RE
 }
 namespace Util::NativeTextureLoading
 {
-	/** Shared shader-resource-manager creation ABI for SE, AE and VR. */
+	/** VR shader-resource-manager creation ABI. */
 	using Create = void (*)(void*, RE::NiSourceTexture*);
 	inline constexpr std::size_t kCreateSlot = 0x1A;
 }

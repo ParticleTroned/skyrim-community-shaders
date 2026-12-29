@@ -17,13 +17,12 @@ namespace
 	using Pixel = std::array<float, 4>;
 	constexpr UINT width = 8;
 
-	ComPtr<ID3DBlob> Compile(bool pixel, bool vr)
+	ComPtr<ID3DBlob> Compile(bool pixel)
 	{
 		std::vector<D3D_SHADER_MACRO> macros{ { "RENDER_SHADOWMAP", "1" }, { "RENDER_SHADOWMAP_PB", "1" } };
 		if (pixel)
 			macros.push_back({ "PSHADER", "1" });
-		if (vr)
-			macros.push_back({ "VR", "1" });
+		macros.push_back({ "VR", "1" });
 		macros.push_back({ nullptr, nullptr });
 		Util::CustomInclude includes{ "package/Shaders" };
 		ComPtr<ID3DBlob> code, errors;
@@ -36,9 +35,9 @@ namespace
 		return code;
 	}
 
-	void Verify(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void Verify(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		const auto vs = Compile(false, vr), ps = Compile(true, vr);
+		const auto vs = Compile(false), ps = Compile(true);
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11PixelShader> pixel;
 		Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex));
@@ -97,8 +96,7 @@ namespace
 				const bool discarded = i == 3 || i == 7 || ((flags & (1u << 31)) && (i == 0 || i == 5));
 				const float expected = discarded ? -1.0f : cases[i][0];
 				if (!std::isfinite(actual[i][0]) || std::abs(actual[i][0] - expected) > 1e-6f)
-					throw std::runtime_error("Carried cutoff mismatch: VR=" + std::to_string(vr) +
-											 " flags=" + std::to_string(flags) + " case=" + std::to_string(i) +
+					throw std::runtime_error("Carried cutoff mismatch: flags=" + std::to_string(flags) + " case=" + std::to_string(i) +
 											 " actual=" + std::to_string(actual[i][0]) + " expected=" + std::to_string(expected));
 			}
 		}
@@ -110,9 +108,8 @@ try {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-	for (bool vr : { false, true })
-		Verify(device.Get(), context.Get(), vr);
-	std::cout << "Carried shadow cutoff: disabled, enabled, boundaries, hemisphere and flat/VR passed\n";
+	Verify(device.Get(), context.Get());
+	std::cout << "Carried shadow cutoff: disabled, enabled, boundaries, hemisphere and VR passed\n";
 } catch (const std::exception& error) {
 	std::cerr << error.what() << '\n';
 	return 1;

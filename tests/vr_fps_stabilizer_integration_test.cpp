@@ -58,14 +58,6 @@ void* GetModuleHandleW(const wchar_t* name)
 	return modulePresent ? &provider : nullptr;
 }
 
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = true;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace SKSE
 {
 	struct Messaging
@@ -137,10 +129,6 @@ namespace globals::features
 		}
 	} upscaling;
 }
-namespace globals::game
-{
-	bool& isVR = REL::Module::vr;
-}
 using Upscaling = globals::features::Upscaling;
 namespace Util
 {
@@ -197,11 +185,6 @@ int main()
 		Require(!InspectAvailability().iniDetected && !InspectAvailability().CanEdit());
 		std::ofstream(main) << "[Settings]\nEnableLog=0\n";
 		std::ofstream(locations) << "[Settings]\nEnabled=1\n";
-		REL::Module::vr = false;
-		Initialize();
-		Require(!Status().loaded && !Status().available && dispatchCount == 0);
-		Require(!InspectAvailability().CanEdit() && !InspectAvailability().message.empty());
-		REL::Module::vr = true;
 		modulePresent = providerPresent = false;
 		Initialize();
 		Require(!Status().loaded && !Status().available);
@@ -253,7 +236,7 @@ int main()
 		config.exterior.renderScaleMode = true;
 		++config.revision;
 		Require(HasPendingVRFpsStabilizerRenderScaleIntent(upscaling));
-		for (auto* enabled : { &config.fileReadable, &config.upscalingSwitchingEnabled, &config.hasProfiles, &REL::Module::vr }) {
+		for (auto* enabled : { &config.fileReadable, &config.upscalingSwitchingEnabled, &config.hasProfiles }) {
 			*enabled = false;
 			Require(!upscaling.IsVRFpsStabilizerSyncActive());
 			*enabled = true;

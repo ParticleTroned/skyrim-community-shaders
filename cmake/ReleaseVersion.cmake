@@ -19,14 +19,14 @@ function(csx_resolve_release_version value core_version out_version out_label)
             "CSX_RELEASE_VERSION exceeds the Windows resource version range."
         )
     endif()
-    if(NOT "${core_version}" MATCHES "^${_major}\\.${_minor}-(SE|VR)$")
+    if(NOT "${core_version}" MATCHES "^${_major}\\.${_minor}-VR$")
         message(
             FATAL_ERROR
             "Release version and core compatibility version must share a major/minor line."
         )
     endif()
     set("${out_version}" "${value}" PARENT_SCOPE)
-    set("${out_label}" "${value}-${CMAKE_MATCH_1}" PARENT_SCOPE)
+    set("${out_label}" "${value}-VR" PARENT_SCOPE)
 endfunction()
 
 # Resolve checked-in local versions without retaining a stale patch in CMakeCache.
@@ -40,7 +40,7 @@ function(csx_resolve_local_version manifest_path core_version out_version)
     string(JSON _version ERROR_VARIABLE _error GET "${_manifest}" "${core_version}")
     if(_error)
         # Unlisted compatibility lines retain the established zero-patch default.
-        string(REGEX REPLACE "-(SE|VR)$" ".0" _version "${core_version}")
+        string(REGEX REPLACE "-VR$" ".0" _version "${core_version}")
     else()
         string(JSON _type TYPE "${_manifest}" "${core_version}")
         if(NOT _type STREQUAL "STRING")

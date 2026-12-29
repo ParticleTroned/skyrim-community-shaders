@@ -85,11 +85,6 @@ using Transaction = NeuralRendering::FramebufferTransaction;
 using Regions = std::array<Transaction::EyeRegion, 2>;
 constexpr auto deferred = Transaction::Preparation::DeferredRegions;
 
-namespace globals::game
-{
-	bool isVR = true;
-}
-
 static bool PublishMainPair(ID3D11DeviceContext* context, Transaction* a_mainTransaction)
 {
 	struct

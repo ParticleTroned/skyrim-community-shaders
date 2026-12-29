@@ -82,14 +82,13 @@ namespace
 		Texture output, staging;
 		UINT height;
 
-		Fixture(ID3D11Device* device, bool vr, bool full = false, bool reverse = false) :
+		Fixture(ID3D11Device* device, bool full = false, bool reverse = false) :
 			output(device, full ? 4 : 1, D3D11_BIND_UNORDERED_ACCESS, "Output"),
 			staging(device, full ? 4 : 1, 0, "Readback"), height(full ? 4 : 1)
 		{
 			PackageIncludes includes("package/Shaders", "features/Subsurface Scattering/Shaders");
 			std::vector<D3D_SHADER_MACRO> defines{ { "COMPUTESHADER", "1" }, { "BURLEY", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (reverse)
 				defines.push_back({ "REVERSE_Z", "1" });
 			defines.push_back({ nullptr, nullptr });
@@ -128,9 +127,9 @@ namespace
 		}
 	};
 
-	void CheckControls(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckControls(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr);
+		Fixture fixture(device);
 		ConstantBuffer feature(device, fixture.reflection.Get(), "SharedData::FeatureData");
 		ConstantBuffer inputs(device, fixture.reflection.Get(), "Samples");
 		std::array buffers{ &feature, &inputs };
@@ -182,9 +181,9 @@ namespace
 		}
 	}
 
-	void CheckExtremeColors(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckExtremeColors(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Fixture fixture(device, vr);
+		Fixture fixture(device);
 		ConstantBuffer feature(device, fixture.reflection.Get(), "SharedData::FeatureData");
 		ConstantBuffer inputs(device, fixture.reflection.Get(), "Samples");
 		std::array buffers{ &feature, &inputs };
@@ -228,9 +227,9 @@ namespace
 		}
 	}
 
-	void CheckBurley(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reverse)
+	void CheckBurley(ID3D11Device* device, ID3D11DeviceContext* context, bool reverse)
 	{
-		Fixture fixture(device, vr, true, reverse);
+		Fixture fixture(device, true, reverse);
 		ConstantBuffer feature(device, fixture.reflection.Get(), "SharedData::FeatureData");
 		ConstantBuffer shared(device, fixture.reflection.Get(), "SharedData::SharedData");
 		ConstantBuffer frame(device, fixture.reflection.Get(), "FrameBuffer::PerFrame");
@@ -239,10 +238,7 @@ namespace
 		shared.SetVariable("SharedData::BufferDim", Pixel{ 8, 4, 0.125f, 0.25f });
 		shared.SetVariable("SharedData::CameraData", Pixel{ 1, 1, 0, 100 });
 		constexpr std::array<float, 16> identity{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-		if (vr)
-			frame.SetVariable("FrameBuffer::CameraViewInverse", std::array{ identity, identity });
-		else
-			frame.SetVariable("FrameBuffer::CameraViewInverse", identity);
+		frame.SetVariable("FrameBuffer::CameraViewInverse", std::array{ identity, identity });
 		sss.SetVariable("SSSS_FOVY", 90.0f);
 		sss.SetVariable("SSSActiveDim", std::array{ 8u, 4u });
 		sss.SetVariable("SSSBufferDim", std::array{ 8u, 4u });
@@ -268,7 +264,7 @@ namespace
 		std::array<ID3D11ShaderResourceView*, 5> views;
 		for (unsigned i = 0; i < views.size(); ++i)
 			views[i] = textures[i].srv.Get();
-		Fixture grading(device, vr);
+		Fixture grading(device);
 		ConstantBuffer gradingFeature(device, grading.reflection.Get(), "SharedData::FeatureData");
 		ConstantBuffer gradingInputs(device, grading.reflection.Get(), "Samples");
 		std::array gradingBuffers{ &gradingFeature, &gradingInputs };
@@ -343,13 +339,13 @@ int main()
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
-		for (bool vr : { false, true }) {
-			CheckExtremeColors(device.Get(), context.Get(), vr);
-			CheckControls(device.Get(), context.Get(), vr);
+		{
+			CheckExtremeColors(device.Get(), context.Get());
+			CheckControls(device.Get(), context.Get());
 			for (bool reverse : { false, true })
-				CheckBurley(device.Get(), context.Get(), vr, reverse);
+				CheckBurley(device.Get(), context.Get(), reverse);
 		}
-		std::cout << "PASS: SSS saturation luminance, mask continuity, controls, HDR, alpha and sex routing (flat/VR, both lighting/depth modes)\n";
+		std::cout << "PASS: SSS saturation luminance, mask continuity, controls, HDR, alpha and sex routing (VR, both lighting/depth modes)\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

@@ -133,6 +133,11 @@ set(SKSE_SUPPORT_XBYAK ON CACHE BOOL "Enable CommonLib trampoline support for Xb
 # Upstream bundles omit the pinned fork's runtime and initialization fixes.
 set(COMMONLIB_BUILD_FROM_SOURCE ON)
 
+# CommonLib's runtime selection fixes layouts for the library and every consumer.
+set(ENABLE_SKYRIM_SE OFF CACHE INTERNAL "Skyrim VR only" FORCE)
+set(ENABLE_SKYRIM_AE OFF CACHE INTERNAL "Skyrim VR only" FORCE)
+set(ENABLE_SKYRIM_VR ON CACHE INTERNAL "Skyrim VR only" FORCE)
+
 add_subdirectory(${CommonLibPath} ${CommonLibName} EXCLUDE_FROM_ALL)
 
 find_package(spdlog CONFIG REQUIRED)

@@ -108,11 +108,10 @@ namespace
 		return view;
 	}
 
-	size_t CheckColors(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool pbr)
+	size_t CheckColors(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool pbr)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "TRUE_PBR", "1" });
 		auto bytecode = CompilePixel(std::move(defines), "main");
@@ -188,7 +187,7 @@ namespace
 									throw std::runtime_error("Snow color route did not render with the requested Linear Lighting state");
 								for (size_t channel = 0; channel < 3; ++channel) {
 									if (!std::isfinite(values[route][channel]) || !std::isfinite(native[route][channel]) || std::abs(values[route][channel] - native[route][channel]) > 2e-5f)
-										throw std::runtime_error("Snow color differs from native source shading: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " LL=" + std::to_string(linearLighting) + " mask=" + std::to_string(sourceMask) + " alternate=" + std::to_string(alternate) + " route=" + std::to_string(route));
+										throw std::runtime_error("Snow color differs from native source shading: PBR=" + std::to_string(pbr) + " LL=" + std::to_string(linearLighting) + " mask=" + std::to_string(sourceMask) + " alternate=" + std::to_string(alternate) + " route=" + std::to_string(route));
 								}
 								++count;
 							}
@@ -200,11 +199,10 @@ namespace
 		return count;
 	}
 
-	size_t CheckProjectedColors(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool pbr)
+	size_t CheckProjectedColors(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool pbr)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "PROJECTED_UV", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "TRUE_PBR", "1" });
 		for (bool snowCover : { false, true })
@@ -277,7 +275,7 @@ namespace
 						for (size_t route = 0; route < colors.size(); ++route) {
 							for (size_t channel = 0; channel < 3; ++channel)
 								if (!std::isfinite(colors[route][channel]) || !std::isfinite(native[channel]) || std::abs(colors[route][channel] - native[channel]) > 2e-5f || colors[route][3] != (active ? 2.0f : 1.0f))
-									throw std::runtime_error("Projected/native snow color mismatch: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " SRGB=" + std::to_string(projectedSRGB) + " mode=" + std::to_string(mode) + " gamma=" + std::to_string(controls[0]) + " scene=" + std::to_string(scene) + " texel=" + std::to_string(texel) + " route=" + std::to_string(route));
+									throw std::runtime_error("Projected/native snow color mismatch: PBR=" + std::to_string(pbr) + " SRGB=" + std::to_string(projectedSRGB) + " mode=" + std::to_string(mode) + " gamma=" + std::to_string(controls[0]) + " scene=" + std::to_string(scene) + " texel=" + std::to_string(texel) + " route=" + std::to_string(route));
 							++count;
 						}
 					}
@@ -287,11 +285,10 @@ namespace
 		return count;
 	}
 
-	size_t CheckObjectFade(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool pbr, const char* technique, bool fades)
+	size_t CheckObjectFade(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool pbr, const char* technique, bool fades)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "TRUE_PBR", "1" });
 		if (*technique)
@@ -322,7 +319,7 @@ namespace
 			for (size_t i = 0; i < values.size(); ++i) {
 				for (size_t channel = 0; channel < 3; ++channel) {
 					if (!std::isfinite(values[i][channel]) || std::abs(values[i][channel] - expected[i]) > 1e-6f || values[i][3] != 1)
-						throw std::runtime_error("Snow surface/melt coverage has incorrect distance fade: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " technique=" + technique + " amount=" + std::to_string(amount));
+						throw std::runtime_error("Snow surface/melt coverage has incorrect distance fade: PBR=" + std::to_string(pbr) + " technique=" + technique + " amount=" + std::to_string(amount));
 				}
 				++count;
 			}
@@ -331,11 +328,10 @@ namespace
 		return count;
 	}
 
-	void CheckMaterialSelection(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool pbr, UINT flags)
+	void CheckMaterialSelection(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool pbr, UINT flags)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (pbr)
 			defines.push_back({ "TRUE_PBR", "1" });
 		auto code = CompilePixel(std::move(defines), "MaterialSelection", L"tests/snow_cover_color.hlsl", "features/Grass Lighting/Shaders", flags);
@@ -388,11 +384,10 @@ namespace
 		}
 	}
 
-	void CheckWeatherRange(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool reference)
+	void CheckWeatherRange(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool reference)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reference)
 			defines.push_back({ "CSX_PERF_REFERENCE_FLAGS", "CSX_PERF_SNOW_WEATHER_RANGE" });
 		auto bytecode = CompilePixel(std::move(defines), "WeatherRange");
@@ -449,98 +444,79 @@ int main()
 		ComPtr<ID3D11VertexShader> vertex;
 		Check(device->CreateVertexShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, vertex.GetAddressOf()));
 		Util::SetResourceName(vertex.Get(), "SnowColorTest::VS");
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				CheckSnowfallOnly(device.Get(), context.Get(), vertex.Get(), vr, pbr);
+		for (bool pbr : { false, true })
+			CheckSnowfallOnly(device.Get(), context.Get(), vertex.Get(), pbr);
 		std::cout << "Snowfall-only: seasonal backgrounds, weather accumulation, fire melting and foliage inputs passed on WARP\n";
-		for (bool vr : { false, true })
-			for (bool deferred : { false, true }) {
-				std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-				if (vr)
-					defines.push_back({ "VR", "1" });
-				if (deferred)
-					defines.push_back({ "DEFERRED", "1" });
-				CompilePixel(std::move(defines), "main", L"package/Shaders/DistantTree.hlsl");
-			}
+		for (bool deferred : { false, true }) {
+			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
+			defines.push_back({ "VR", "1" });
+			if (deferred)
+				defines.push_back({ "DEFERRED", "1" });
+			CompilePixel(std::move(defines), "main", L"package/Shaders/DistantTree.hlsl");
+		}
 		size_t terrainCount = 0;
-		for (bool vr : { false, true })
-			terrainCount += CheckSnowSourceTerrain(device.Get(), context.Get(), vertex.Get(), vr);
+		terrainCount += CheckSnowSourceTerrain(device.Get(), context.Get(), vertex.Get());
 		std::cout << "Snow source terrain: " << terrainCount << " production layer and coating comparisons passed on WARP\n";
-		for (bool vr : { false, true })
-			for (unsigned mode = 0; mode < 3; ++mode)
-				CheckGrassFireReuse(device.Get(), context.Get(), vertex.Get(), vr, mode);
+		for (unsigned mode = 0; mode < 3; ++mode)
+			CheckGrassFireReuse(device.Get(), context.Get(), vertex.Get(), mode);
 		std::cout << "Grass fire reuse: all three paths and lazy early exits passed on WARP\n";
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (const auto* technique : { "", "MODELSPACENORMALS", "LANDSCAPE", "LODLANDSCAPE", "LODLANDNOISE", "WORLD_MAP" })
-					CheckFootprintGate(device.Get(), context.Get(), vertex.Get(), vr, pbr, technique);
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (const auto* technique : { "", "LANDSCAPE" })
-					CheckFootprintGate(device.Get(), context.Get(), vertex.Get(), vr, pbr, technique, true);
+		for (bool pbr : { false, true })
+			for (const auto* technique : { "", "MODELSPACENORMALS", "LANDSCAPE", "LODLANDSCAPE", "LODLANDNOISE", "WORLD_MAP" })
+				CheckFootprintGate(device.Get(), context.Get(), vertex.Get(), pbr, technique);
+		for (bool pbr : { false, true })
+			for (const auto* technique : { "", "LANDSCAPE" })
+				CheckFootprintGate(device.Get(), context.Get(), vertex.Get(), pbr, technique, true);
 		std::cout << "Snow footprint: mixed quads, implicit mip sampling and coverage derivatives passed on WARP\n";
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
-					CheckMaterialSelection(device.Get(), context.Get(), vertex.Get(), vr, pbr, flags);
+		for (bool pbr : { false, true })
+			for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
+				CheckMaterialSelection(device.Get(), context.Get(), vertex.Get(), pbr, flags);
 		std::cout << "Snow material selection: 30,720 random and padded-boundary cases passed on WARP\n";
 		size_t projectedCount = 0;
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				projectedCount += CheckProjectedColors(device.Get(), context.Get(), vertex.Get(), vr, pbr);
+		for (bool pbr : { false, true })
+			projectedCount += CheckProjectedColors(device.Get(), context.Get(), vertex.Get(), pbr);
 		std::cout << "Projected snow: " << projectedCount << " color comparisons passed on WARP\n";
 		size_t count = 0;
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				count += CheckColors(device.Get(), context.Get(), vertex.Get(), vr, pbr);
-		for (bool vr : { false, true })
-			for (bool reference : { false, true })
-				CheckWeatherRange(device.Get(), context.Get(), vertex.Get(), vr, reference);
+		for (bool pbr : { false, true })
+			count += CheckColors(device.Get(), context.Get(), vertex.Get(), pbr);
+		for (bool reference : { false, true })
+			CheckWeatherRange(device.Get(), context.Get(), vertex.Get(), reference);
 		constexpr std::array<std::pair<const char*, bool>, 7> fadePermutations{ { { "", true }, { "LODOBJECTS", true }, { "LODOBJECTSHD", true },
 			{ "LANDSCAPE", false }, { "LODLANDSCAPE", false }, { "LODLANDNOISE", false }, { "WORLD_MAP", false } } };
 		size_t fadeCount = 0;
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (const auto& [technique, fades] : fadePermutations)
-					fadeCount += CheckObjectFade(device.Get(), context.Get(), vertex.Get(), vr, pbr, technique, fades);
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (bool lodBlending : { false, true })
-					for (const auto* technique : { "", "LODOBJECTS", "LODOBJECTSHD" }) {
-						std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "DO_ALPHA_TEST", "1" }, { "DEFERRED", "1" } };
-						if (vr)
-							defines.push_back({ "VR", "1" });
-						if (pbr)
-							defines.push_back({ "TRUE_PBR", "1" });
-						if (lodBlending)
-							defines.push_back({ "LOD_BLENDING", "1" });
-						if (*technique)
-							defines.push_back({ technique, "1" });
-						CompilePixel(std::move(defines), "ProductionLightingMain");
-					}
-		std::cout << "Snow color: " << count << " production surface/foliage samples match native shading on WARP (SE/AE and VR, legacy/PBR sources and targets, LL controls, main/alternate fallback, retained tints/AO)\n";
-		std::cout << "Snow weather distance: positive, zero and negative accumulation passed on WARP (SE/AE and VR, optimized/reference)\n";
-		std::cout << "Snow object fade: " << fadeCount << " distance/amount/permutation cases passed on WARP (SE/AE and VR, legacy/PBR, objects/LOD, terrain/map exemptions)\n";
-		for (bool vr : { false, true })
-			for (bool animated : { false, true })
-				for (bool snowCover : { false, true }) {
-					std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "TRUE_PBR", "1" }, { "DO_ALPHA_TEST", "1" }, { "DEFERRED", "1" } };
-					if (vr)
-						defines.push_back({ "VR", "1" });
-					if (animated)
-						defines.push_back({ "TREE_ANIM", "1" });
-					if (snowCover)
-						defines.push_back({ "SNOW_COVER", "1" });
-					CompilePixel(std::move(defines), "main", L"package/Shaders/Lighting.hlsl");
+		for (bool pbr : { false, true })
+			for (const auto& [technique, fades] : fadePermutations)
+				fadeCount += CheckObjectFade(device.Get(), context.Get(), vertex.Get(), pbr, technique, fades);
+		for (bool pbr : { false, true })
+			for (bool lodBlending : { false, true })
+				for (const auto* technique : { "", "LODOBJECTS", "LODOBJECTSHD" }) {
+					std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "DO_ALPHA_TEST", "1" }, { "DEFERRED", "1" } };
+					defines.push_back({ "VR", "1" });
+					if (pbr)
+						defines.push_back({ "TRUE_PBR", "1" });
+					if (lodBlending)
+						defines.push_back({ "LOD_BLENDING", "1" });
+					if (*technique)
+						defines.push_back({ technique, "1" });
+					CompilePixel(std::move(defines), "ProductionLightingMain");
 				}
+		std::cout << "Snow color: " << count << " production surface/foliage samples match native shading on WARP (VR, legacy/PBR sources and targets, LL controls, main/alternate fallback, retained tints/AO)\n";
+		std::cout << "Snow weather distance: positive, zero and negative accumulation passed on WARP (VR, optimized/reference)\n";
+		std::cout << "Snow object fade: " << fadeCount << " distance/amount/permutation cases passed on WARP (VR, legacy/PBR, objects/LOD, terrain/map exemptions)\n";
+		for (bool animated : { false, true })
+			for (bool snowCover : { false, true }) {
+				std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "TRUE_PBR", "1" }, { "DO_ALPHA_TEST", "1" }, { "DEFERRED", "1" } };
+				defines.push_back({ "VR", "1" });
+				if (animated)
+					defines.push_back({ "TREE_ANIM", "1" });
+				if (snowCover)
+					defines.push_back({ "SNOW_COVER", "1" });
+				CompilePixel(std::move(defines), "main", L"package/Shaders/Lighting.hlsl");
+			}
 		size_t materialCount = 0;
-		for (bool vr : { false, true })
-			for (bool animated : { false, true })
-				materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), vr, animated);
-		for (bool vr : { false, true })
-			materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), vr, false, true);
-		for (bool vr : { false, true })
-			materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), vr, true, false, true);
+		for (bool animated : { false, true })
+			materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), animated);
+		materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), false, true);
+		materialCount += CheckFoliageMaterial(device.Get(), context.Get(), vertex.Get(), true, false, true);
 		std::cout << "Foliage snow: " << materialCount << " material and final-lighting cases passed on WARP\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

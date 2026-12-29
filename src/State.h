@@ -122,7 +122,7 @@ public:
 	spdlog::level::level_enum logLevel = spdlog::level::info;
 
 	float timer = 0;
-	float refractionScale = REL::Module::IsVR() ? 0.25f : 0.5f;  // Default LLF heat warp strength
+	float refractionScale = 0.25f;  // Default LLF heat warp strength
 	static constexpr float kDefaultPbrMetalReflectionScale = 1.0f;
 	static constexpr float kDefaultPbrMetalHighlightScale = 0.25f;
 	float pbrMetalReflectionScale = kDefaultPbrMetalReflectionScale;  // Global scale for PBR metal reflections
@@ -194,7 +194,6 @@ public:
 	/** Saves the requested scope, preserving other sections; false if any persistence layer fails. */
 	bool Save(ConfigMode a_configMode = ConfigMode::USER, Feature* a_feature = nullptr);
 	/** Atomically saves only setup completion and its two shortcuts, retaining other disk values. */
-	bool SaveFirstTimeSetupSettings(const nlohmann::json& a_values, std::string& a_error);
 	/** Atomically saves a validated UI preference patch without serializing runtime settings. */
 	bool SaveUIPreferences(const nlohmann::json& a_values, std::string& a_error);
 	/** Applies installed defaults in memory, preserving saved files and the dirty baseline. */
@@ -451,8 +450,6 @@ public:
 	bool IsStartupMenuInitializationComplete() const { return startupMenuInitializationComplete.load(std::memory_order_acquire); }
 	/** Configuration is stable while startup shader compilation waits for completion. */
 	bool CanSaveSettingsDuringStartup() const { return startupSettingsSaveReady.load(std::memory_order_acquire); }
-	// Set after the first successful Present following startup initialization.
-	bool startupMenuBlurSourceReady = false;
 
 	// Cached menu open states, updated once per frame in Reset().
 	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).

@@ -1,8 +1,7 @@
-void CheckFootprintGate(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr, bool pbr, const char* technique, bool melt = false)
+void CheckFootprintGate(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool pbr, const char* technique, bool melt = false)
 {
 	std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	if (pbr)
 		defines.push_back({ "TRUE_PBR", "1" });
 	if (melt)
@@ -96,6 +95,6 @@ void CheckFootprintGate(ID3D11Device* device, ID3D11DeviceContext* context, ID3D
 		for (size_t pixel = 0; pixel < 16; ++pixel)
 			for (size_t channel = 0; channel < 4; ++channel)
 				if (!std::isfinite(results[0][pixel][channel]) || !std::isfinite(results[1][pixel][channel]) || std::abs(results[0][pixel][channel] - results[1][pixel][channel]) > 2e-5f)
-					throw std::runtime_error("Snow footprint rejection changed mixed-quad output or derivatives: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " melt=" + std::to_string(melt) + " technique=" + technique + " scenario=" + std::to_string(scenario) + " pixel=" + std::to_string(pixel) + " channel=" + std::to_string(channel) + " actual=" + std::to_string(results[0][pixel][channel]) + " expected=" + std::to_string(results[1][pixel][channel]));
+					throw std::runtime_error("Snow footprint rejection changed mixed-quad output or derivatives: PBR=" + std::to_string(pbr) + " melt=" + std::to_string(melt) + " technique=" + technique + " scenario=" + std::to_string(scenario) + " pixel=" + std::to_string(pixel) + " channel=" + std::to_string(channel) + " actual=" + std::to_string(results[0][pixel][channel]) + " expected=" + std::to_string(results[1][pixel][channel]));
 	}
 }

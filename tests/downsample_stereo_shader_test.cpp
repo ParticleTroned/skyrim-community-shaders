@@ -59,7 +59,7 @@ namespace
 	struct Fixture
 	{
 		ID3D11DeviceContext* context;
-		bool vr, dynamic;
+		bool dynamic;
 		ComPtr<ID3D11PixelShader> shader;
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11ShaderReflection> reflection;
@@ -68,14 +68,13 @@ namespace
 		std::unique_ptr<ConstantBuffer> frame, geometry;
 		Texture source, previous, motion, output;
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool dynamic, UINT width) :
-			context(context), vr(vr), dynamic(dynamic), source(device, width, "Source"),
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool dynamic, UINT width) :
+			context(context), dynamic(dynamic), source(device, width, "Source"),
 			previous(device, width + 2, "History"), motion(device, width + 4, "Motion"), output(device, outputWidth, "Output")
 		{
 			Util::CustomInclude includes{ "package/Shaders" };
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (dynamic)
 				defines.push_back({ "DYNAMIC_SOURCE", "1" });
 			defines.push_back({ nullptr, nullptr });
@@ -134,7 +133,7 @@ Output main(uint id : SV_VertexID) {
 				previous.pixels[x] = { value, value, value, value };
 			}
 			for (UINT x = 0; x < motion.width; ++x)
-				motion.pixels[x] = { !vr ? shift : x >= activeMotion ? 10 :
+				motion.pixels[x] = { x >= activeMotion ? 10 :
 											   x < activeMotion / 2  ? shift :
 																	   -shift,
 					0, 0, 0 };
@@ -175,18 +174,10 @@ Output main(uint id : SV_VertexID) {
 			for (UINT x = 0; x < outputWidth; ++x) {
 				const float uv = (x + .5f) / outputWidth;
 				const bool right = x >= outputWidth / 2;
-				float expected = 0;
-				if (vr) {
-					expected = right ? 7.0f : 2.0f;
-				} else {
-					for (float offset : offsets) {
-						const float sample = source.Sample(dynamic ? std::clamp((uv + offset) * scale, 0.0f, clampMax) : uv + offset);
-						expected = dynamic ? expected + sample / offsets.size() : std::max(expected, sample);
-					}
-				}
+				float expected = right ? 7.0f : 2.0f;
 				if (!dynamic && compensate) {
-					float previousUV = uv + (vr ? (right ? -shift : shift) : motion.Sample(std::min(uv * scale, clampMax)));
-					if (vr) {
+					float previousUV = uv + (right ? -shift : shift);
+					{
 						const UINT first = right ? previous.width / 2 : 0;
 						const UINT end = right ? previous.width : previous.width / 2;
 						previousUV = std::clamp(previousUV, (first + .5f) / previous.width, (end - .5f) / previous.width);
@@ -196,11 +187,11 @@ Output main(uint id : SV_VertexID) {
 				// D3D11 permits eight-bit subtexel filtering weights.
 				for (float value : actual[x])
 					if (!std::isfinite(value) || std::abs(value - expected) > .04f) {
-						std::cerr << "vr=" << vr << " dynamic=" << dynamic << " width=" << source.width
+						std::cerr << "dynamic=" << dynamic << " width=" << source.width
 								  << " scale=" << scale << " shift=" << shift << " compensate=" << compensate
 								  << " offsets=" << offsets[0] << ',' << offsets[1] << " x=" << x
 								  << " expected=" << expected << " actual=" << value << '\n';
-						throw std::runtime_error("Downsample crossed eyes or changed flat filtering");
+						throw std::runtime_error("Downsample crossed eyes or changed filtering");
 					}
 			}
 		}
@@ -215,19 +206,18 @@ int main()
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool dynamic : { false, true })
-				for (UINT width : { 2u, 9u, 16u }) {
-					Fixture fixture(device.Get(), context.Get(), vr, dynamic, width);
-					for (float scale : { 1.0f, .803f, .5f })
-						for (float shift : { -1.0f, .2f, 1.0f })
-							for (bool compensate : { false, true })
-								for (const auto& offsets : { std::array{ 0.0f, 0.0f }, std::array{ -.2f, .2f }, std::array{ -2.0f, 2.0f } }) {
-									fixture.Verify(scale, shift, compensate, offsets);
-									++cases;
-								}
-				}
-		std::cout << "PASS: " << cases << " production downsample cases (flat/VR, dynamic/static, bilinear temporal history)\n";
+		for (bool dynamic : { false, true })
+			for (UINT width : { 2u, 9u, 16u }) {
+				Fixture fixture(device.Get(), context.Get(), dynamic, width);
+				for (float scale : { 1.0f, .803f, .5f })
+					for (float shift : { -1.0f, .2f, 1.0f })
+						for (bool compensate : { false, true })
+							for (const auto& offsets : { std::array{ 0.0f, 0.0f }, std::array{ -.2f, .2f }, std::array{ -2.0f, 2.0f } }) {
+								fixture.Verify(scale, shift, compensate, offsets);
+								++cases;
+							}
+			}
+		std::cout << "PASS: " << cases << " production downsample cases (VR, dynamic/static, bilinear temporal history)\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

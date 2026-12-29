@@ -129,9 +129,7 @@ float4 SSSSBlurCS(
 	finalStep *= profile.x;  // Modulate it using the profile
 	finalStep *= 1.0 / 3.0;  // Divide by 3 as the kernels range from -3 to 3.
 
-#if defined(VR)
 	finalStep.x *= 0.5;
-#endif
 	float2 minPixel, maxPixel;
 	SSSGetSampleBounds(eyeIndex, minPixel, maxPixel);
 

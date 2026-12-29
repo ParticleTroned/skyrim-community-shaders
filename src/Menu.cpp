@@ -32,7 +32,6 @@
 #include "Features/ReverseZ.h"
 #include "Features/Upscaling.h"
 #include "Menu/AdvancedSettingsRenderer.h"
-#include "Menu/BackgroundBlur.h"
 #include "Menu/DevBenchViewport.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/FeaturePresets.h"
@@ -168,7 +167,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	UseMonochromeLogo,
 	ShowFooter,
 	TooltipHoverDelay,
-	BackgroundBlurEnabled,
 	SurfaceOpacity,
 	ScrollbarOpacity,
 	Palette,
@@ -275,53 +273,38 @@ namespace
 			};
 		}
 
-		const ImVec2 viewportSize = viewport->Size;
-		if (REL::Module::IsVR()) {
-			const float safePadding = GetVRMenuSafePadding();
-			ImVec2 availableMin(
-				viewport->WorkPos.x + safePadding,
-				viewport->WorkPos.y + safePadding);
-			ImVec2 availableMax(
-				viewport->WorkPos.x + viewport->WorkSize.x - safePadding,
-				viewport->WorkPos.y + viewport->WorkSize.y - safePadding);
-			if (availableMax.x <= availableMin.x || availableMax.y <= availableMin.y) {
-				return {
-					.center = ImVec2(0.0f, 0.0f),
-					.size = ImVec2(1.0f, 1.0f)
-				};
-			}
-
-			float topStatusLeft = availableMin.x;
-			const bool constrainedByTopStatusWindow = OverlayRenderer::ExcludeTopStatusWindowsFromLayout(availableMin, availableMax, topStatusLeft);
-			availableMin.y = std::min(availableMin.y, availableMax.y);
-
-			const ImVec2 availableSpan(
-				std::max(availableMax.x - availableMin.x, 0.0f),
-				std::max(availableMax.y - availableMin.y, 0.0f));
-			const ImVec2 size = FitSizeToAspect(availableSpan, GetVRSettingsWindowAspect());
-			const float centeredLeft = (availableMin.x + availableMax.x - size.x) * 0.5f;
-			const float maxLeft = std::max(availableMin.x, availableMax.x - size.x);
-			const float left = constrainedByTopStatusWindow ?
-			                       std::clamp(topStatusLeft, availableMin.x, maxLeft) :
-			                       std::clamp(centeredLeft, availableMin.x, maxLeft);
+		const float safePadding = GetVRMenuSafePadding();
+		ImVec2 availableMin(
+			viewport->WorkPos.x + safePadding,
+			viewport->WorkPos.y + safePadding);
+		ImVec2 availableMax(
+			viewport->WorkPos.x + viewport->WorkSize.x - safePadding,
+			viewport->WorkPos.y + viewport->WorkSize.y - safePadding);
+		if (availableMax.x <= availableMin.x || availableMax.y <= availableMin.y) {
 			return {
-				.center = ImVec2(left + size.x * 0.5f, (availableMin.y + availableMax.y) * 0.5f),
-				.size = size,
-				.constrainedByTopStatusWindow = constrainedByTopStatusWindow
+				.center = ImVec2(0.0f, 0.0f),
+				.size = ImVec2(1.0f, 1.0f)
 			};
 		}
 
-		auto center = Util::GetNativeViewportSizeScaled(0.5f);
-		ImVec2 size(viewportSize.x * 0.8f, viewportSize.y * 0.8f);
-		ImVec2 availableMin(viewport->WorkPos.x, viewport->WorkPos.y);
-		const ImVec2 availableMax(viewport->WorkPos.x + viewport->WorkSize.x,
-			viewport->WorkPos.y + viewport->WorkSize.y - MenuUI::Layout::CanvasPadding);
-		float statusLeft = availableMin.x;
-		const bool constrained = OverlayRenderer::ExcludeTopStatusWindowsFromLayout(availableMin, availableMax, statusLeft);
-		const float top = std::max(center.y - size.y * .5f, availableMin.y);
-		center.y = top + size.y * .5f;
-		MenuUI::Layout::FitHeightToBottom(center, size, std::max(top + 1.0f, availableMax.y));
-		return { center, size, constrained };
+		float topStatusLeft = availableMin.x;
+		const bool constrainedByTopStatusWindow = OverlayRenderer::ExcludeTopStatusWindowsFromLayout(availableMin, availableMax, topStatusLeft);
+		availableMin.y = std::min(availableMin.y, availableMax.y);
+
+		const ImVec2 availableSpan(
+			std::max(availableMax.x - availableMin.x, 0.0f),
+			std::max(availableMax.y - availableMin.y, 0.0f));
+		const ImVec2 size = FitSizeToAspect(availableSpan, GetVRSettingsWindowAspect());
+		const float centeredLeft = (availableMin.x + availableMax.x - size.x) * 0.5f;
+		const float maxLeft = std::max(availableMin.x, availableMax.x - size.x);
+		const float left = constrainedByTopStatusWindow ?
+		                       std::clamp(topStatusLeft, availableMin.x, maxLeft) :
+		                       std::clamp(centeredLeft, availableMin.x, maxLeft);
+		return {
+			.center = ImVec2(left + size.x * 0.5f, (availableMin.y + availableMax.y) * 0.5f),
+			.size = size,
+			.constrainedByTopStatusWindow = constrainedByTopStatusWindow
+		};
 	}
 }
 
@@ -455,7 +438,6 @@ Menu::~Menu()
 	uiIcons.search.Release();
 
 	// Clean up blur resources
-	BackgroundBlur::Cleanup();
 
 	if (!initialized)
 		return;
@@ -666,38 +648,6 @@ void Menu::AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSetti
 		ClearSettingsSaveResult();
 }
 
-bool Menu::SaveFirstTimeSetup()
-{
-	std::string error;
-	try {
-		json setup{ { "FirstTimeSetupCompleted", true } };
-		InputCombo::ComboList::to_json(setup["ToggleKey"], settings.ToggleKey);
-		InputCombo::ComboList::to_json(setup["CSEditorToggleKey"], settings.CSEditorToggleKey);
-
-		// Prepare the narrow baseline update before committing anything to disk.
-		json savedBaseline;
-		if (settingsDirtyBaselineInitialized) {
-			savedBaseline = settingsDirtyBaseline;
-			savedBaseline["Menu"].update(setup);
-		}
-		if (globals::state->SaveFirstTimeSetupSettings(setup, error)) {
-			settings.FirstTimeSetupCompleted = true;
-			if (settingsDirtyBaselineInitialized)
-				settingsDirtyBaseline.swap(savedBaseline);
-			RequestSettingsDirtyCheck();
-			ClearSettingsSaveResult();
-			return true;
-		}
-	} catch (const std::exception& exception) {
-		error = exception.what();
-	} catch (...) {
-		error = "An unknown error prevented saving setup settings.";
-	}
-	logger::warn("First-time setup was not saved: {}", error);
-	ReportSettingsSaveResult(false, "Setup was not saved: " + error + " Correct the problem and try again.");
-	return false;
-}
-
 bool Menu::CopySavedFeatureSettings(const std::string& a_name, json& a_settings)
 {
 	if (!EnsureSettingsDirtyBaseline())
@@ -812,7 +762,6 @@ bool Menu::LoadTheme(json& o_json)
 		settings.Theme = std::move(candidate);
 		savedThemeSnapshot = std::move(snapshot);
 		ResetThemeDirtyState();
-		BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
 		return true;
 	} catch (const std::exception& e) {
 		logger::warn("Error loading theme: {}", e.what());
@@ -841,7 +790,6 @@ std::function<void()> Menu::CaptureInterfaceRollback()
 		settings = std::move(previous);
 		savedThemeSnapshot = std::move(themeBaseline);
 		pendingFontReload = pendingIconReload = true;
-		BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
 		RequestThemeDirtyCheck();
 		RequestSettingsDirtyCheck();
 	};
@@ -1031,11 +979,6 @@ void Menu::Init()
 		logger::warn("Menu::Init() - Failed to load UI icons. Will fallback to text buttons");
 	}
 
-	// Initialize background blur system
-	if (!BackgroundBlur::Initialize()) {
-		logger::warn("Menu::Init() - Failed to initialize background blur system");
-	}
-
 	if (globals::features::vr.IsOpenVRCompatible()) {
 		globals::features::vr.EnsureOverlayInitialized();
 	}
@@ -1070,10 +1013,8 @@ void Menu::DrawSettings()
 	ImGui::GetIO().ConfigDockingWithShift = settings.RequireShiftToDock;
 
 	const bool useOpenCompositeStableHeader =
-		REL::Module::IsVR() &&
 		globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
 	const bool useSteamVRWindowControls =
-		REL::Module::IsVR() &&
 		globals::features::vr.openVRInfo.isAvailable &&
 		globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR;
 	const bool vrMenuLayoutUnlocked = globals::features::vr.settings.UnlockMenuPositionAndSize;
@@ -1110,21 +1051,18 @@ void Menu::DrawSettings()
 		windowSizeForOverlap = defaultWindowSize;
 	}
 
-	static bool menuWasOffsetForTopStatusWindow = false;
 	static bool vrTopStatusWindowLayoutWasActive = false;
 	static ImVec2 preTopStatusWindowPos;
 	static ImVec2 preTopStatusWindowSize;
 	bool restoreAfterTopStatusWindow = false;
 	bool autoOffsetForTopStatusWindow = false;
 	if (resetLayout) {
-		menuWasOffsetForTopStatusWindow = false;
 		vrTopStatusWindowLayoutWasActive = false;
 	}
 	if (!willBeDocked) {
 		const bool useVRTopStatusWindowLayout =
-			REL::Module::IsVR() &&
 			defaultWindowLayout.constrainedByTopStatusWindow;
-		if (useVRTopStatusWindowLayout || (REL::Module::IsVR() && vrTopStatusWindowLayoutWasActive)) {
+		if (useVRTopStatusWindowLayout || vrTopStatusWindowLayoutWasActive) {
 			if (useVRTopStatusWindowLayout && !vrTopStatusWindowLayoutWasActive) {
 				preTopStatusWindowPos = windowPos;
 				preTopStatusWindowSize = windowSizeForOverlap;
@@ -1134,40 +1072,12 @@ void Menu::DrawSettings()
 			autoOffsetForTopStatusWindow = useVRTopStatusWindowLayout;
 			restoreAfterTopStatusWindow = !useVRTopStatusWindowLayout && vrTopStatusWindowLayoutWasActive;
 			vrTopStatusWindowLayoutWasActive = useVRTopStatusWindowLayout;
-		} else if (!REL::Module::IsVR()) {
-			// An explicit drag replaces the placement saved before automatic displacement.
-			if (auto* movingWindow = ImGui::GetCurrentContext()->MovingWindow;
-				movingWindow && movingWindow == ImGui::FindWindowByName(title.c_str())) {
-				menuWasOffsetForTopStatusWindow = false;
-			}
-			// Test the saved position, not the already-displaced window, until it is clear.
-			const ImVec2 originalWindowPos = menuWasOffsetForTopStatusWindow ? preTopStatusWindowPos : windowPos;
-			windowPos = originalWindowPos;
-			if (menuWasOffsetForTopStatusWindow)
-				windowSizeForOverlap = preTopStatusWindowSize;
-			autoOffsetForTopStatusWindow =
-				OverlayRenderer::MoveWindowBelowShaderCompilationStatus(windowPos, windowSizeForOverlap, centeredPivot);
-			if (autoOffsetForTopStatusWindow && !menuWasOffsetForTopStatusWindow) {
-				preTopStatusWindowPos = originalWindowPos;
-				preTopStatusWindowSize = windowSizeForOverlap;
-				menuWasOffsetForTopStatusWindow = true;
-			} else if (!autoOffsetForTopStatusWindow && menuWasOffsetForTopStatusWindow) {
-				windowPos = preTopStatusWindowPos;
-				restoreAfterTopStatusWindow = true;
-				menuWasOffsetForTopStatusWindow = false;
-			}
-		}
-		if (REL::Module::IsVR()) {
-			menuWasOffsetForTopStatusWindow = false;
 		}
 	} else {
-		menuWasOffsetForTopStatusWindow = false;
 		vrTopStatusWindowLayoutWasActive = false;
 	}
 
-	const bool lockVRMenuToCanvas = VRMenuPositioningPolicy::ShouldLockDesktopCanvas(
-		REL::Module::IsVR(),
-		vrMenuLayoutUnlocked);
+	const bool lockVRMenuToCanvas = VRMenuPositioningPolicy::ShouldLockDesktopCanvas(vrMenuLayoutUnlocked);
 	const auto* viewport = ImGui::GetMainViewport();
 	const float windowPadding = MenuUI::Layout::CanvasPadding;
 	const ImVec2 maximumWindowSize{ std::max(1.0f, viewport->WorkSize.x - windowPadding * 2),
@@ -1178,7 +1088,7 @@ void Menu::DrawSettings()
 		minimumWindowSize.y = std::min(minimumWindowSize.y, defaultWindowSize.y);
 	const bool unusableDockedWindow = willBeDocked &&
 	                                  (windowSizeForOverlap.x < minimumWindowSize.x || windowSizeForOverlap.y < minimumWindowSize.y);
-	if (resetMenuDocking || (resetLayout && REL::Module::IsVR()) || unusableDockedWindow) {
+	if (resetMenuDocking || resetLayout || unusableDockedWindow) {
 		windowPos = defaultWindowPos;
 		windowSizeForOverlap = defaultWindowSize;
 		willBeDocked = false;
@@ -1194,7 +1104,7 @@ void Menu::DrawSettings()
 	const bool applyInitialHeight = !initialHeightApplied || resetLayout;
 	const auto& nextWindow = ImGui::GetCurrentContext()->NextWindowData;
 	const bool pendingDock = (nextWindow.HasFlags & ImGuiNextWindowDataFlags_HasDock) && nextWindow.DockId != 0;
-	if (!willBeDocked && !pendingDock && (applyInitialHeight || (REL::Module::IsVR() && autoOffsetForTopStatusWindow))) {
+	if (!willBeDocked && !pendingDock && (applyInitialHeight || autoOffsetForTopStatusWindow)) {
 		// Grow below the existing top edge so compilation status retains its space.
 		const float bottom = viewport->WorkPos.y + viewport->WorkSize.y - windowPadding;
 		MenuUI::Layout::FitHeightToBottom(windowPos, windowSizeForOverlap, bottom);
@@ -1207,7 +1117,7 @@ void Menu::DrawSettings()
 		repairWindowBounds = true;
 		initialHeightApplied = true;
 	}
-	const bool headsetPointer = REL::Module::IsVR() && globals::features::vr.IsMenuPointerInHeadset();
+	const bool headsetPointer = globals::features::vr.IsMenuPointerInHeadset();
 	if (headsetPointer) {
 		auto* context = ImGui::GetCurrentContext();
 		auto* menuWindow = ImGui::FindWindowByName(title.c_str());
@@ -1403,7 +1313,6 @@ void Menu::DrawFooter()
 
 	const std::string items[]{
 		std::format("Game Version: {} {}", magic_enum::enum_name(REL::Module::GetRuntime()), Util::GetFormattedVersion(REL::Module::get().version())),
-		std::format("D3D12 Swap Chain: {}", globals::features::upscaling.d3d12SwapChainActive ? "Active" : "Inactive"),
 		systemCommitSampleValid ? std::format("Commit: {:.1f} / {:.1f} GB", BytesToGiB(systemCommitCurrentBytes), BytesToGiB(systemCommitTotalBytes)) : "Commit: unavailable",
 		std::format("GPU: {}", globals::state->adapterDescription)
 	};
@@ -1451,8 +1360,7 @@ void Menu::ApplyPendingLayoutReset()
 	featureSearch.clear();
 	pendingFeatureSelection.clear();
 	FeatureListRenderer::ResetLayout();
-	if (REL::Module::IsVR())
-		globals::features::vr.ResetMenuLayout();
+	globals::features::vr.ResetMenuLayout();
 	resetLayout = true;
 	resetMenuDocking = true;
 
@@ -1751,11 +1659,11 @@ bool Menu::TryAssignHotkey(std::vector<InputCombo>& a_binding, std::vector<Input
 }
 
 /**
- * @brief Processes queued input events for both VR and non-VR devices
+ * @brief Processes queued input events for both VR and desktop devices
  *
  * This method handles the complex logic of routing input events to appropriate handlers:
  * - VR controller events are forwarded to the VR system for specialized processing
- * - Non-VR events (keyboard, mouse) are processed directly for ImGui integration
+ * - Desktop events (keyboard, mouse) are processed directly for ImGui integration
  * - Includes key state normalization and stuck key detection/correction
  *
  * The method maintains thread safety through mutex protection of the input event queue.
@@ -1820,9 +1728,9 @@ void Menu::ProcessInputEventQueue()
 	}
 	// Runtime and hotkey callbacks may enqueue input; dispatch only our owned batch.
 	ImGuiIO& io = ImGui::GetIO();
-	// Split the queue into VR and non-VR events
+	// Split the queue into VR and keyboard and mouse events
 	std::vector<KeyEvent> vrEvents;
-	std::vector<KeyEvent> nonVREvents;
+	std::vector<KeyEvent> desktopEvents;
 	for (auto& event : queuedEvents) {
 		bool isVRController = ((event.device == RE::INPUT_DEVICE::kVivePrimary || event.device == RE::INPUT_DEVICE::kViveSecondary ||
 								event.device == RE::INPUT_DEVICE::kOculusPrimary || event.device == RE::INPUT_DEVICE::kOculusSecondary ||
@@ -1831,7 +1739,7 @@ void Menu::ProcessInputEventQueue()
 		if (globals::features::vr.IsOpenVRCompatible() && isVRController) {
 			vrEvents.push_back(event);
 		} else {
-			nonVREvents.push_back(event);
+			desktopEvents.push_back(event);
 		}
 	}
 	// Process VR events in VR
@@ -1839,8 +1747,8 @@ void Menu::ProcessInputEventQueue()
 		globals::features::vr.ProcessVREvents(vrEvents);
 	}
 
-	// Process non-VR events in Menu
-	for (auto& event : nonVREvents) {
+	// Process keyboard and mouse events in Menu
+	for (auto& event : desktopEvents) {
 		if (event.eventType == RE::INPUT_EVENT_TYPE::kChar) {
 			io.AddInputCharacter(event.keyCode);
 			continue;
@@ -1890,11 +1798,6 @@ void Menu::ProcessInputEventQueue()
 
 			const bool wasCapturingHotkey = IsCapturingHotkeyInput();
 
-			if (event.IsDown() && !wasCapturingHotkey && HomePageRenderer::TryCompleteFirstTimeSetupFromInput(key, wasCapturingHotkey)) {
-				escapeConsumed = key == VK_ESCAPE;
-				continue;
-			}
-
 			const bool nestedEscape = key == VK_ESCAPE && ConsumeNestedEscape(event.IsDown(), event.IsUp());
 
 			auto shaderCache = globals::shaderCache;
@@ -1910,16 +1813,12 @@ void Menu::ProcessInputEventQueue()
 				};
 
 				KeyAction keyActions[] = {
-					{ settings.ToggleKey, [this, key, combosOnly]() {
-						 if (!HomePageRenderer::ShouldShowFirstTimeSetup()) {
-							 if (IsMenuSessionOpen()) {
-								 CloseMenu();
-							 } else {
-								 OpenMenu(true);
-								 ImGui::GetIO().ClearInputKeys();  // Prevent toggle key from remaining "held" in ImGui after open.
-							 }
+					{ settings.ToggleKey, [this]() {
+						 if (IsMenuSessionOpen()) {
+							 CloseMenu();
 						 } else {
-							 HomePageRenderer::TryCompleteFirstTimeSetup(key, IsCapturingHotkeyInput(), combosOnly);
+							 OpenMenu(true);
+							 ImGui::GetIO().ClearInputKeys();  // Prevent toggle key from remaining "held" in ImGui after open.
 						 }
 					 } },
 					{ settings.SkipCompilationKey, [this, shaderCache]() { if (!ShouldSwallowInput() && shaderCache->IsCompiling()) shaderCache->SetBackgroundCompilation(true); } },
@@ -1966,12 +1865,6 @@ void Menu::ProcessInputEventQueue()
 
 			if (!event.IsPressed()) {
 				const bool comboFired = _comboFiredKeys.erase(key) != 0;
-				// Skip key release if it was used to close the first-time setup dialog
-				if (HomePageRenderer::ShouldSkipKeyRelease(key)) {
-					io.AddKeyEvent(Util::Input::VirtualKeyToImGuiKey(key), event.IsPressed());
-					continue;
-				}
-
 				struct HotkeyAction
 				{
 					std::vector<InputCombo>* settingKey;
@@ -1995,13 +1888,6 @@ void Menu::ProcessInputEventQueue()
 				bool handled = false;
 				for (auto& h : hotkeyActions) {
 					if (*(h.settingFlag)) {
-						// Cancelling capture preserves the binding and keeps setup open.
-						if (HomePageRenderer::ShouldShowFirstTimeSetup() && (key == VK_RETURN || key == VK_ESCAPE)) {
-							*(h.settingFlag) = false;  // Cancel hotkey capture mode
-							handled = true;
-							break;
-						}
-
 						// Ignore modifier-only key releases during recording
 						bool isModifier = (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL ||
 										   key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT ||
@@ -2151,12 +2037,12 @@ void Menu::ProcessInputEvents(RE::InputEvent* const* a_events)
 
 bool Menu::ShouldSwallowInput()
 {
-	return IsMenuSessionOpen() || HomePageRenderer::ShouldShowFirstTimeSetup();
+	return IsMenuSessionOpen();
 }
 
 bool Menu::ShouldBlockAllGameInput()
 {
-	return StartupMemoryWarning::IsBlocking() || HomePageRenderer::ShouldShowFirstTimeSetup();
+	return StartupMemoryWarning::IsBlocking();
 }
 
 bool Menu::IsPreviewFlying()

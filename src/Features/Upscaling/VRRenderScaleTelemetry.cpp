@@ -411,7 +411,7 @@ void Upscaling::RecordVRMainPassDispatchStage(
 
 void Upscaling::RecordVRRenderScaleRelatch(const VRRenderScaleRelatchSignature& a_signature, bool a_previousActive, UpscaleMethod a_previousMethod, VRUpscalingTransitionOrigin a_origin, uint32_t a_frame)
 {
-	if (!globals::game::isVR || !a_signature.valid)
+	if (!a_signature.valid)
 		return;
 
 	RecordVRDLSSRenderScaleRelatch(
@@ -428,7 +428,7 @@ void Upscaling::RecordVRRenderScaleFullEyeEvaluation(UpscaleMethod a_upscaleMeth
 	if (a_upscaleMethod == UpscaleMethod::kDLSS)
 		RecordVRDLSSFullEyeEvaluation(a_eyeIndex, a_success);
 
-	if (!globals::game::isVR || a_eyeIndex >= 2)
+	if (a_eyeIndex >= 2)
 		return;
 
 	if (!IsVRRenderScaleMemoryReliefActive())
@@ -462,7 +462,7 @@ void Upscaling::RecordVRRenderScaleFullEyeEvaluation(UpscaleMethod a_upscaleMeth
 
 bool Upscaling::RecordVRRenderScaleFidelityObservation(UpscaleMethod a_upscaleMethod, uint32_t a_eyeIndex, bool a_success, uint32_t a_generation, uint32_t a_inputWidth, uint32_t a_inputHeight, uint32_t a_outputWidth, uint32_t a_outputHeight, bool a_evaluated, [[maybe_unused]] const SubmitStageRuntimeFSRStereoState* a_fsrBatch)
 {
-	if (!globals::game::isVR || a_eyeIndex >= 2)
+	if (a_eyeIndex >= 2)
 		return a_success;
 
 	const uint32_t frame = globals::state ? std::max(globals::state->frameCount, 1u) : 0u;

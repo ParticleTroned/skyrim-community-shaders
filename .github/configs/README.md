@@ -4,26 +4,23 @@ This directory contains configuration files used by the CI/CD pipeline for build
 
 ## Files
 
--   `shader-validation.yaml`: Configuration for shader compilation validation using hlslkit (Skyrim SE)
 -   `shader-validation-vr.yaml`: VR Configuration for shader compilation validation using hlslkit (Skyrim VR)
--   `runtime-upscaling-compute-shaders.yaml`: Manually maintained flat
-    upscaling encoder variants loaded directly by the runtime
 -   `runtime-foveated-compute-shaders-vr.yaml`: Manually maintained VR
     foveated-pipeline compute entry points that are not present in the engine
     shader compilation log
 
 ## Generating Configuration Files
 
-These configuration files can be regenerated using the `generate-shader-configs.ps1` script in this directory. This script requires:
+The VR log inventory can be regenerated using the `generate-shader-configs.ps1` script in this directory. This script requires:
 
-1. A valid Skyrim installation (SE and/or VR)
+1. A Skyrim VR installation
 2. The repository-pinned hlslkit requirements installed from
    `tools/shader-cache-requirements.txt`
 3. CSX to be run once with specific settings to generate the required log data
 
 ### Prerequisites
 
-Before running the generation script, you must run each version of Skyrim (SE and VR) **once** with the following CSX settings:
+Before generating the inventory, run Skyrim VR **once** with the following CSX settings:
 
 1. **Set Debug Log Level**: In the CSX menu, set the log level to "Debug" or "Trace"
 2. **Clear Disk Cache**: Clear the shader disk cache before running
@@ -32,7 +29,6 @@ Before running the generation script, you must run each version of Skyrim (SE an
 
 The required log files will be created at:
 
--   **Skyrim SE**: `%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\CSX.log`
 -   **Skyrim VR**: `%USERPROFILE%\Documents\My Games\Skyrim VR\SKSE\CSX.log`
 
 Automatic detection prefers `CSX.log` and falls back to
@@ -43,7 +39,7 @@ to select an archived log explicitly.
 
 ```powershell
 # From the repository root
-.\.github\configs\generate-shader-configs.ps1
+.\.github\configs\generate-shader-configs.ps1 -OutputDir .github/configs
 
 # Or from the configs directory
 cd .github\configs
@@ -52,12 +48,12 @@ cd .github\configs
 
 The script will:
 
-1. Detect available Skyrim installations
-2. Check for required log files
+1. Locate the Skyrim VR log
+2. Check the log for shader compilation activity
 3. Normalize current or legacy logger prefixes in a temporary copy for pinned hlslkit
 4. Verify that every captured engine-managed source compilation is represented
 5. Record `captured_shader_variants` for build-time inventory validation
-6. Update the files in `.github\configs\`
+6. Write `shader-validation-vr.yaml` to the output directory
 
 ### Direct Log Generation
 
@@ -87,12 +83,9 @@ These files are automatically used by the GitHub Actions workflows during shader
 -   Shader file configurations
 -   Compilation parameters
 
-The two `runtime-*-compute-shaders*.yaml` configurations are intentionally
-not generated from the engine compilation log. Add or remove entries with
-the corresponding runtime-loaded compute shaders, and keep their defines
-aligned with `Util::CompileShader`. Both cover the default, DLSS, FSR, and
-FSR depth-output encoder variants; the VR configuration also covers the
-foveated pipeline.
+Maintain `runtime-foveated-compute-shaders-vr.yaml` separately from the
+engine log. Keep its default encoder, depth-output DLSS and FSR, sharpening
+and foveation entries aligned with the runtime compute shaders.
 
 The files should be regenerated when:
 

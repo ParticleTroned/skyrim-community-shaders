@@ -746,8 +746,7 @@ namespace
 std::vector<Feature*> FeatureListRenderer::GetMenuFeatures()
 {
 	auto features = Feature::GetFeatureList();
-	if (REL::Module::IsVR())
-		features.push_back(&MenuUI::StabilizerPage::Get());
+	features.push_back(&MenuUI::StabilizerPage::Get());
 	return features;
 }
 

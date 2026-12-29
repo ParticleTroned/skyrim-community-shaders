@@ -381,7 +381,7 @@ namespace
 			const double expansion = centerScale * 0.5 * (solution->geometry.horizontalScale - 1.0) * (eye == 0 ? -1.0 : 1.0);
 			const double manualX = solution->geometry.centers[eye * 2] - 0.5 - expansion;
 			const float appliedX = 0.5f + FoveatedCommon::ResolveMaskOffsetX(static_cast<float>(manualX),
-											  static_cast<float>(centerScale), solution->geometry.horizontalScale, eye != 0, true);
+											  static_cast<float>(centerScale), solution->geometry.horizontalScale, eye != 0);
 			Require(std::abs(appliedX - solution->geometry.centers[eye * 2]) < 1e-6,
 				"A fitted centre must survive the live slider offset and saturation rules");
 			Require(std::abs(manualX) <= 0.300001 && std::abs(solution->geometry.centers[eye * 2 + 1] - 0.5) <= 0.300001,
@@ -466,7 +466,7 @@ int main()
 	float safeUnoptimizedArea = 0.0f;
 	for (unsigned eye = 0; eye < 2; ++eye) {
 		const float offset = FoveatedCommon::ResolveMaskOffsetX(eye == 0 ? kMaximumOffset : kMinimumOffset,
-			unoptimized.geometry.scale, unoptimized.geometry.horizontalScale, eye != 0, true);
+			unoptimized.geometry.scale, unoptimized.geometry.horizontalScale, eye != 0);
 		unoptimized.geometry.centers[eye * 2] = .5f + offset;
 		for (const Point point : targets[eye])
 			Require(Covered(reference, unoptimized, eye, point), "The unoptimized area baseline must fully reconstruct both complete targets");

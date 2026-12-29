@@ -28,9 +28,9 @@ namespace VRMenuPositioningPolicy
 		return a_positioningMethod == 1;
 	}
 
-	constexpr bool ShouldLockDesktopCanvas(bool a_isVR, bool a_layoutUnlocked)
+	constexpr bool ShouldLockDesktopCanvas(bool a_layoutUnlocked)
 	{
-		return a_isVR && !a_layoutUnlocked;
+		return !a_layoutUnlocked;
 	}
 
 	constexpr bool ShouldAllowOverlayDrag(bool a_layoutUnlocked, bool a_dragEnabled)

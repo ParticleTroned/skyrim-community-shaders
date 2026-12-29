@@ -80,7 +80,7 @@ namespace AdaptiveBalanceDepthOfField
 	}
 	/** Draws the global controls in Adaptive Balance's Depth of field group. */
 	void DrawSettings();
-	/** Installs the shared SE, AE and VR depth-of-field hooks. */
+	/** Installs the shared Skyrim VR depth-of-field hooks. */
 	void InstallHooks();
 	/** Applies Adaptive Balance's runtime gate and the manual override toggle. */
 	bool IsRuntimeEnabled();

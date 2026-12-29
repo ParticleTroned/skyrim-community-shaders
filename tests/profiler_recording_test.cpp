@@ -507,7 +507,7 @@ namespace
 		Check(!recorder.Start(path, { std::numeric_limits<double>::quiet_NaN(), 0.5 }, {}, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "invalid CPU threshold accepted");
 		Check(!recorder.Start(path, { 10, std::numeric_limits<double>::infinity() }, {}, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "invalid GPU threshold accepted");
 		Check(!std::filesystem::exists(path), "invalid start touched disk");
-		Check(recorder.Start(path, { 2, 5, true, 2, 5 }, { { "qpcFrequency", 10000 }, { "vr", false } }, [](uint32_t frame) {
+		Check(recorder.Start(path, { 2, 5, true, 2, 5 }, { { "qpcFrequency", 10000 }, { "vr", true } }, [](uint32_t frame) {
 			CSX::ProfilerRecording::FrameContext context;
 			context.frame = frame;
 			context.qpc = frame * 100;
@@ -784,7 +784,7 @@ namespace
 		sampler.Start();
 		sampler.Complete(token, 125, 5);
 		Check(sampler.Drain(result) == 0 && sampler.Lost() == 0, "stale engine update crossed recording generations");
-		sampler.Start(true, true);
+		sampler.Start(true);
 		const auto detailedGeneration = sampler.Generation();
 		Check(sampler.WantsCpuAccounting(detailedGeneration) && !sampler.WantsCpuAccounting(generation), "CPU accounting crossed generations");
 		token = { detailedGeneration, 100, 4, 12, { 10, 20, 30, 0, 0, true, true, true } };
@@ -836,81 +836,6 @@ namespace
 				found = true;
 			}
 		Check(found, "delayed engine incident not retained");
-	}
-
-	void FlatJumps(const std::filesystem::path& path)
-	{
-		Recorder recorder;
-		CSX::ProfilerRecording::Settings settings;
-		settings.advanced = true;
-		settings.frameCpuJumpMs = 3;
-		settings.frameGpuJumpMs = 4;
-		settings.csxCpuJumpMs = settings.csxGpuJumpMs = 20;
-		Check(recorder.Start(path, settings, Json::object(), [](uint32_t frame) {
-			CSX::ProfilerRecording::FrameContext context;
-			context.frame = frame;
-			context.flatExpected = true;
-			return context;
-		}),
-			"flat fixture failed to start");
-		Profiler::TimerResult pass;
-		pass.name = "Example::Pass";
-		pass.hasCpu = pass.hasGpu = true;
-		pass.cpuTimeMs = pass.gpuTimeMs = 1;
-		for (uint32_t frame = 1; frame <= 16; ++frame) {
-			recorder.Boundary(frame);
-			recorder.Cpu(frame, { pass }, true);
-			recorder.Resolved(frame, { pass }, true, true);
-			Util::FlatFrameTiming::Sample sample;
-			sample.frame = frame;
-			sample.presentId = frame + 100;
-			sample.hasCpu = true;
-			sample.cpuMs = frame == 12 ? 9.0f : 4.0f;
-			sample.resolved = false;
-			if (frame == 12) {
-				auto stale = sample;
-				stale.resolved = stale.hasGpu = true;
-				stale.gpuMs = 99;
-				recorder.FlatTiming(stale, 1, true, true);
-			}
-			recorder.FlatTiming(sample, 2, frame != 14, false);
-			if (frame != 14) {
-				sample.resolved = sample.hasGpu = true;
-				sample.gpuMs = frame == 13 ? 12.0f : 6.0f;
-				if (frame == 12) {
-					auto stale = sample;
-					++stale.presentId;
-					stale.gpuMs = 99;
-					recorder.FlatTiming(stale, 2, true, true);
-				}
-				recorder.FlatTiming(sample, 2, true, true);
-			}
-		}
-		Finish(recorder);
-		const auto rows = Read(path);
-		unsigned checked = 0;
-		for (const auto& row : rows) {
-			if (row["kind"] != "frame")
-				continue;
-			const auto frame = row["engineFrame"].get<uint32_t>();
-			const auto& flat = row.at("flat");
-			if (frame == 12) {
-				Check(flat["presentId"] == 112 && flat["cpuDetection"]["jump"] == true && flat["gpuDetection"]["jump"] == false && row["cpuJump"] == false,
-					"flat CPU jump or frame identity missing");
-				++checked;
-			} else if (frame == 13) {
-				Check(flat["gpuDetection"]["jump"] == true && flat["cpuDetection"]["jump"] == false, "flat GPU jump missing");
-				++checked;
-			} else if (frame == 14) {
-				Check(flat["accepted"] == false && flat["cpuMs"].is_null() && flat["gpuMs"].is_null(), "rejected Present produced timing");
-				++checked;
-			} else if (frame == 15) {
-				Check(flat["cpuDetection"]["jump"].is_null() && flat["gpuDetection"]["jump"].is_null(), "rejected Present failed to reset baseline");
-				++checked;
-			}
-		}
-		Check(checked == 4 && rows.back()["incompleteFlatCpuFrames"] == 1 && rows.back()["incompleteFlatGpuFrames"] == 1,
-			"flat incident evidence or missing counters incorrect");
 	}
 
 	void IndependentJumps(const std::filesystem::path& path)
@@ -1234,7 +1159,6 @@ int main()
 		EngineCpuAccounting();
 		FinalEngineUpdates(directory / "engine-final.jsonl");
 		DelayedEngineIncident(directory / "engine.jsonl");
-		FlatJumps(directory / "flat.jsonl");
 		IndependentJumps(directory / "thresholds.jsonl");
 		PassBaselineDuringIncident(directory / "continuous.jsonl");
 		IndependentPassEvidence(directory / "cpu-only.jsonl", true);
@@ -1251,7 +1175,6 @@ int main()
 		std::filesystem::remove(directory / "continuous.jsonl");
 		std::filesystem::remove(directory / "cpu-only.jsonl");
 		std::filesystem::remove(directory / "gpu-only.jsonl");
-		std::filesystem::remove(directory / "flat.jsonl");
 		std::filesystem::remove(directory / "engine.jsonl");
 		std::filesystem::remove(directory / "engine-final.jsonl");
 		std::filesystem::remove(directory);

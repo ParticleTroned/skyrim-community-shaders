@@ -19,11 +19,9 @@ SamplerState LinearSampler : register(s0);
 Texture2D<float4> RefractionNormals : register(t0);
 Texture2D<float> DepthTex : register(t1);
 
-#	if defined(VR)
-#		include "Upscaling/VRStencil.hlsli"
+#	include "Upscaling/VRStencil.hlsli"
 // Both D24S8 and D32S8 stencil views expose their value in green.
 Texture2D<uint2> StencilTex : register(t2);
-#	endif
 
 cbuffer JitterCB : register(b0)
 {
@@ -83,7 +81,6 @@ int2 GetClampedTexelCoord(float2 uv)
 	return clamp(texelCoord, int2(0, 0), int2(width - 1, height - 1));
 }
 
-#	if defined(VR)
 bool IsHiddenStencilFootprint(float2 uv)
 {
 	// Explicit loads preserve the 2x2 footprint on stencil formats without gather support.
@@ -98,7 +95,6 @@ bool IsHiddenStencilFootprint(float2 uv)
 		StencilTex.Load(int3(high, 0)).g);
 	return all(samples == VRStencil::HiddenArea);
 }
-#	endif
 
 PS_OUTPUT main(PS_INPUT input)
 {
@@ -112,24 +108,18 @@ PS_OUTPUT main(PS_INPUT input)
 	// Clamp within dynamic-resolution bounds (VR: preserve per-eye bounds).
 	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
 
-#	if defined(VR)
 	// Reject only hidden-area pixels; nonzero material flags remain visible.
 	if (IsHiddenStencilFootprint(uv))
 		discard;
-#	endif
 
 	// Upscale using linear sampling
 	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
 	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);
 
-#	if defined(VR)
 	float bilinearDepth = psout.Depth;
 	psout.Depth = (useWideKernel > 0.5f) ? SampleNearestDepth3x3(uv) : SampleNearestDepth2x2(uv);
 	// Keep SAO camera Z smooth to avoid over-occlusion; depth culling uses SV_Depth.
 	psout.SAOCameraZ = bilinearDepth;
-#	else
-	psout.SAOCameraZ = psout.Depth;
-#	endif
 
 	return psout;
 }

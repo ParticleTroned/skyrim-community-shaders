@@ -15,13 +15,11 @@ struct PS_OUTPUT
 SamplerState LinearSampler : register(s0);
 
 Texture2D<float> UnderwaterMask : register(t0);
-#	if defined(VR)
 Texture2D<float> SceneDepth : register(t1);
-#		if !defined(NO_HMD_STENCIL_MASK)
-#			include "Upscaling/VRStencil.hlsli"
+#	if !defined(NO_HMD_STENCIL_MASK)
+#		include "Upscaling/VRStencil.hlsli"
 // Both D24S8 and D32S8 stencil views expose their value in green.
 Texture2D<uint2> StencilTex : register(t2);
-#		endif
 #	endif
 
 cbuffer JitterCB : register(b0)
@@ -31,18 +29,17 @@ cbuffer JitterCB : register(b0)
 	float pad0;
 };
 
-#	if defined(VR)
 bool IsUnderwaterGeometryDepth(float depth)
 {
-#		ifdef REVERSE_Z
+#	ifdef REVERSE_Z
 	return DepthOrder::IsSceneDepth(depth);
-#		else
+#	else
 	static const float kSkyDepthThreshold = 1e-6;
 	return abs(depth - FrameBuffer::FarPlaneDepth()) > kSkyDepthThreshold;
-#		endif
+#	endif
 }
 
-#		if defined(RAW_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH)
 float SampleRawDepthClamped(int2 coord, int2 maxCoord)
 {
 	int2 c = clamp(coord, int2(0, 0), maxCoord);
@@ -98,9 +95,9 @@ float SampleRawNearestDepth(float2 uv)
 	}
 	return depth;
 }
-#		endif
+#	endif
 
-#		if !defined(NO_HMD_STENCIL_MASK)
+#	if !defined(NO_HMD_STENCIL_MASK)
 bool IsHiddenStencil(uint2 coord)
 {
 	uint width;
@@ -123,7 +120,6 @@ bool IsHiddenStencil(uint2 coord)
 
 	return hidden;
 }
-#		endif
 #	endif
 
 PS_OUTPUT main(PS_INPUT input)
@@ -143,7 +139,6 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = clamp(uv, 0.0, FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
 
-#	if defined(VR)
 	// In VR the vanilla waterline draw (DrawIndexedInstanced, 2 instances) emits
 	// identical left-eye clip positions for both instances.  The internal-res mask
 	// therefore only represents the left eye: the right-eye half of the buffer
@@ -162,18 +157,18 @@ PS_OUTPUT main(PS_INPUT input)
 	uint depthWidth;
 	uint depthHeight;
 	SceneDepth.GetDimensions(depthWidth, depthHeight);
-#		if defined(RAW_SCENE_DEPTH) || defined(DYNAMIC_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH) || defined(DYNAMIC_SCENE_DEPTH)
 	float2 depthUV = uv;
-#		else
+#	else
 	float2 depthUV = input.TexCoord;
-#		endif
+#	endif
 	uint2 depthCoord = min(uint2(depthUV * float2(depthWidth, depthHeight)), uint2(depthWidth, depthHeight) - 1);
-#		if !defined(NO_HMD_STENCIL_MASK)
+#	if !defined(NO_HMD_STENCIL_MASK)
 	if (IsHiddenStencil(depthCoord)) {
 		psout.UnderwaterMask = 0.0;
 		return psout;
 	}
-#		endif
+#	endif
 
 	// The grid is centered on eye 0; the current eye can occupy an adjacent tile.
 	// Pass eyeIndex to select that tile and convert its height into this eye's frame.
@@ -197,11 +192,11 @@ PS_OUTPUT main(PS_INPUT input)
 
 		// Sample either the current full-resolution upscaled depth or the
 		// pre-upscale dynamic scene depth with dynamic-resolution UVs.
-#		if defined(RAW_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH)
 		float depth = SampleRawNearestDepth(depthUV);
-#		else
+#	else
 		float depth = SceneDepth.Load(int3(depthCoord, 0)).x;
-#		endif
+#	endif
 
 		if (IsUnderwaterGeometryDepth(depth)) {
 			// Geometry pixel: reconstruct world position from depth.
@@ -230,10 +225,9 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 		return psout;
 	}
-#		if defined(RAW_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH)
 	psout.UnderwaterMask = 0.0;
 	return psout;
-#		endif
 #	endif
 
 	// Upscale using linear sampling with jitter-corrected coordinates.

@@ -49,14 +49,11 @@ namespace
 	{
 		enum RENDER_TARGET : std::int32_t
 		{
-			kFaceGen = 15
+			kFaceGen = 15,
+			kVRTOTAL = 125
 		};
 		namespace BSGraphics
 		{
-			struct RenderTargetProperties
-			{
-				std::byte bytes[0x1C];
-			};
 			struct Renderer
 			{
 				struct Target
@@ -65,7 +62,7 @@ namespace
 				};
 				struct Runtime
 				{
-					std::array<Target, 128> renderTargets{};
+					std::array<Target, kVRTOTAL> renderTargets{};
 				} runtime;
 				Runtime& GetRuntimeData() { return runtime; }
 			};
@@ -83,10 +80,6 @@ namespace
 	}
 	namespace globals
 	{
-		namespace game
-		{
-			bool isVR = false;
-		}
 		namespace d3d
 		{
 			Context* context = nullptr;
@@ -118,10 +111,10 @@ namespace
 			Check(a_value != nullptr);
 			++names;
 		}
-		bool IsValidRenderTargetIndex(std::int32_t a_index) { return a_index >= 0 && a_index < (globals::game::isVR ? 128 : 114); }
+		bool IsValidRenderTargetIndex(std::int32_t a_index) { return a_index >= 0 && a_index < RE::kVRTOTAL; }
 	}
 
-	std::array<std::byte, 128 * 0x28> properties{};
+	std::array<std::byte, RE::kVRTOTAL * 0x28> properties{};
 	Texture sourceTexture, destinationTexture;
 	View view;
 	Context context;
@@ -141,20 +134,20 @@ namespace
 	}
 	namespace REL
 	{
-		struct RelocationID
+		struct ID
 		{
-			RelocationID(int, int) {}
+			explicit ID(int id) { Check(id == 524970); }
 		};
-		struct VariantID
+		struct Offset
 		{
-			VariantID(int, int, int) {}
+			explicit Offset(int rva) { Check(rva == 0xDBFCF0); }
 		};
 		template <class T>
 		struct Relocation
 		{
 			Relocation() = default;
-			Relocation(RelocationID) {}
-			Relocation(VariantID) {}
+			Relocation(ID) {}
+			Relocation(Offset) {}
 			std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(properties.data()); }
 			template <class... Args>
 			auto operator()(Args&&... a_args) const
@@ -166,9 +159,8 @@ namespace
 
 #include "facegen_copy_under_test.h"
 
-	void Reset(bool a_vr = false)
+	void Reset()
 	{
-		globals::game::isVR = a_vr;
 		globals::d3d::context = &context;
 		context = {};
 		sourceTexture = {};
@@ -180,7 +172,7 @@ namespace
 		lastFailure.store(CopyFailure::None);
 		properties.fill(std::byte{ 0xCC });
 		const TextureDimensions dimensions{ 256, 128 };
-		std::memcpy(properties.data() + RE::kFaceGen * (a_vr ? 0x28 : 0x1C), &dimensions, sizeof(dimensions));
+		std::memcpy(properties.data() + RE::kFaceGen * 0x28, &dimensions, sizeof(dimensions));
 		sourceTexture.desc = { .Width = 256, .Height = 128, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = { 1, 0 }, .Usage = D3D11_USAGE_DEFAULT };
 		destinationTexture.desc = sourceTexture.desc;
 		renderer.runtime.renderTargets[RE::kFaceGen].texture = &sourceTexture;
@@ -195,25 +187,23 @@ namespace
 
 int main()
 {
-	for (bool vr : { false, true }) {
-		for (auto usage : { D3D11_USAGE_DEFAULT, D3D11_USAGE_DYNAMIC, D3D11_USAGE_STAGING }) {
-			Reset(vr);
-			destinationTexture.desc.Usage = usage;
-			missingView = usage == D3D11_USAGE_STAGING;
-			auto* result = FaceGenCopyHook::thunk(&renderer, RE::kFaceGen, usage);
-			Check(result && context.copies == 1 && allocations == 1);
-			Check(context.source == &sourceTexture && context.destination == &destinationTexture);
-			Check(destinationTexture.releases == 0 && view.releases == 0 && sourceTexture.releases == 0);
-			Check(Util::names == (missingView ? 1u : 2u));
-			RendererDataDeleter{}(result);
-			Check(destinationTexture.releases == 1 && view.releases == (missingView ? 0u : 1u));
-			Check(RE::NiTexture::RendererData::deleted == 1);
-		}
+	for (auto usage : { D3D11_USAGE_DEFAULT, D3D11_USAGE_DYNAMIC, D3D11_USAGE_STAGING }) {
+		Reset();
+		destinationTexture.desc.Usage = usage;
+		missingView = usage == D3D11_USAGE_STAGING;
+		auto* result = FaceGenCopyHook::thunk(&renderer, RE::kFaceGen, usage);
+		Check(result && context.copies == 1 && allocations == 1);
+		Check(context.source == &sourceTexture && context.destination == &destinationTexture);
+		Check(destinationTexture.releases == 0 && view.releases == 0 && sourceTexture.releases == 0);
+		Check(Util::names == (missingView ? 1u : 2u));
+		RendererDataDeleter{}(result);
+		Check(destinationTexture.releases == 1 && view.releases == (missingView ? 0u : 1u));
+		Check(RE::NiTexture::RendererData::deleted == 1);
 	}
 	Reset();
 	Check(!FaceGenCopyHook::thunk(nullptr, RE::kFaceGen, D3D11_USAGE_DEFAULT));
 	Check(!FaceGenCopyHook::thunk(&renderer, static_cast<RE::RENDER_TARGET>(-1), D3D11_USAGE_DEFAULT));
-	Check(!FaceGenCopyHook::thunk(&renderer, static_cast<RE::RENDER_TARGET>(114), D3D11_USAGE_DEFAULT));
+	Check(!FaceGenCopyHook::thunk(&renderer, RE::kVRTOTAL, D3D11_USAGE_DEFAULT));
 	Check(!FaceGenCopyHook::thunk(&renderer, RE::kFaceGen, D3D11_USAGE_IMMUTABLE));
 	Check(allocations == 0 && context.copies == 0);
 	globals::d3d::context = nullptr;
@@ -259,7 +249,7 @@ int main()
 	for (std::uint32_t width : { 0u, 16385u, UINT32_MAX }) {
 		Reset();
 		const TextureDimensions dimensions{ width, 128 };
-		std::memcpy(properties.data() + RE::kFaceGen * 0x1C, &dimensions, sizeof(dimensions));
+		std::memcpy(properties.data() + RE::kFaceGen * 0x28, &dimensions, sizeof(dimensions));
 		sourceTexture.desc.Width = width;
 		CheckFailedBeforeAllocation();
 	}

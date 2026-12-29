@@ -1345,7 +1345,7 @@ bool Upscaling::ApplyVRRenderScaleMemoryReliefTransitionCleanup(const char* a_re
 
 void Upscaling::MaybeArmVRRenderScaleMemoryRelief(const VRRenderScaleRelatchSignature& a_signature, VRUpscalingTransitionOrigin a_origin, uint32_t a_frame)
 {
-	if (!globals::game::isVR || !a_signature.valid)
+	if (!a_signature.valid)
 		return;
 
 	const bool trackedTransitionScope =

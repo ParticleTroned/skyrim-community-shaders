@@ -9,7 +9,7 @@
 namespace CSX::Screenshot
 {
 	/** Translate the host capture contract into one explicit native PNG request. */
-	inline nlohmann::json ReferenceCommand(const nlohmann::json& request, bool vr)
+	inline nlohmann::json ReferenceCommand(const nlohmann::json& request)
 	{
 		using json = nlohmann::json;
 		const auto text = request.at("outputPath").get<std::string>();
@@ -19,7 +19,7 @@ namespace CSX::Screenshot
 			Util::ToLowerAscii(path.extension().string()) != ".png" || id.empty() || id.size() > 128)
 			throw std::invalid_argument("reference capture requires an absolute PNG path and bounded requestId");
 		path = std::filesystem::weakly_canonical(path.parent_path()) / path.filename();
-		json output = { { "view", vr ? "side_by_side" : "source_native" },
+		json output = { { "view", "side_by_side" },
 			{ "encoding", { { "format", "png" }, { "colourContract", "sdr_srgb" } } } };
 		if (const auto subrect = request.find("subrect"); subrect != request.end()) {
 			if (!subrect->is_object())
@@ -38,7 +38,7 @@ namespace CSX::Screenshot
 		return {
 			{ "contractMajor", 1 }, { "clientId", "devbench.capture" }, { "commandId", id }, { "action", "capture" },
 			{ "useSettings", false }, { "referenceOutputPath", Util::PathToUtf8(path) },
-			{ "capture", { { "source", { { "kind", vr ? "hmd_submission" : "desktop_mirror" }, { "fallback", "reject" } } },
+			{ "capture", { { "source", { { "kind", "hmd_submission" }, { "fallback", "reject" } } },
 							 { "outputs", json::array({ output }) },
 							 { "destination", { { "policy", "absolute" }, { "directory", Util::PathToUtf8(path.parent_path()) }, { "overwrite", "never" } } },
 							 { "clipboard", "none" } } }

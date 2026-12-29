@@ -1117,8 +1117,7 @@ void Skylighting::CompileComputeShaders()
 		shaderInfos = {
 			{ &probeUpdateCompute, "UpdateProbesCS.hlsl", {} },
 		};
-	if (REL::Module::IsVR())
-		shaderInfos.front().defines.emplace_back("VR", nullptr);
+	shaderInfos.front().defines.emplace_back("VR", nullptr);
 
 	for (auto& info : shaderInfos) {
 		auto path = std::filesystem::path("Data\\Shaders\\Skylighting") / info.filename;
@@ -1510,12 +1509,9 @@ void Skylighting::PostPostLoad()
 	using Property = BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl;
 	REL::Relocation<std::uintptr_t> propertyTable{ RE::VTABLE_BSLightingShaderProperty[0] };
 	Property::func = propertyTable.write_vfunc(0x2D, &Property::thunk<false>);
-	stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(REL::RelocationID(35560, 36559).address() + REL::Relocate(0x3A1, 0x3A1, 0x2FA));
+	stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(REL::ID(35560).address() + 0x2FA);
 
-	if (REL::Module::IsVR())
-		stl::write_thunk_call<SetViewFrustumVR>(REL::RelocationID(25643, 26185).address() + REL::Relocate(0x5D9, 0x59D, 0x5DC));
-	else
-		stl::write_thunk_call<SetViewFrustum>(REL::RelocationID(25643, 26185).address() + REL::Relocate(0x5D9, 0x59D, 0x5DC));
+	stl::write_thunk_call<SetViewFrustumVR>(REL::ID(25643).address() + 0x5DC);
 
 	MenuOpenCloseEventHandler::Register();
 }
@@ -1753,17 +1749,6 @@ RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_Get
 	return thunk<false>(property, geometry, renderMode, accumulator);
 }
 
-void Skylighting::SetViewFrustum::thunk(RE::NiCamera* a_camera, RE::NiFrustum* a_frustum)
-{
-	auto& skylighting = globals::features::skylighting;
-
-	if (skylighting.IsRuntimeActive() && skylighting.inOcclusion && !skylighting.zenithFrame) {
-		ApplyOcclusionCornerFrustum(skylighting.occlusionCaptureCorner, *a_frustum);
-	}
-
-	func(a_camera, a_frustum);
-}
-
 void Skylighting::SetViewFrustumVR::thunk(RE::NiCamera* a_camera, RE::NiFrustum* a_frustum, uint a_eyeIndex)
 {
 	auto& skylighting = globals::features::skylighting;
@@ -1847,21 +1832,19 @@ void Skylighting::CompleteReceiverCulling()
 		return;
 	const auto& capture = *receiverCapture;
 	float3 receiverOffset{};
-	if (globals::game::isVR) {
-		auto* worldScene = RE::Main::WorldRootNode();
-		auto* worldCamera = worldScene ? worldScene->BSSceneGraph::GetRuntimeData().camera.get() : nullptr;
-		if (!worldCamera) {
-			receiverCapture.reset();
-			return;
-		}
-		// RenderMask uses the world camera; renderer eye origins can belong to another pass.
-		const auto& origin = worldCamera->world.translate;
-		receiverOffset = { origin.x - capture.worldEye[0], origin.y - capture.worldEye[1], origin.z - capture.worldEye[2] };
+	auto* worldScene = RE::Main::WorldRootNode();
+	auto* worldCamera = worldScene ? worldScene->BSSceneGraph::GetRuntimeData().camera.get() : nullptr;
+	if (!worldCamera) {
+		receiverCapture.reset();
+		return;
 	}
+	// RenderMask uses the world camera; renderer eye origins can belong to another pass.
+	const auto& origin = worldCamera->world.translate;
+	receiverOffset = { origin.x - capture.worldEye[0], origin.y - capture.worldEye[1], origin.z - capture.worldEye[2] };
 
 	// SetupMask updates this camera again before visiting geometry.
 	SkylightingReceiverCulling::Matrix projection;
-	const auto& native = globals::game::isVR ? camera->GetVRRuntimeData().worldToCam : camera->GetRuntimeData().worldToCam;
+	const auto& native = camera->GetVRRuntimeData().worldToCam;
 	std::memcpy(projection.data(), native, sizeof(projection));
 	const auto& frustum = camera->GetRuntimeData2().viewFrustum;
 	const auto footprint = SkylightingReceiverCulling::Footprint::FromCamera(capture.grid, projection,
@@ -1959,12 +1942,12 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 		auto& precipitation = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
 		const RE::BSGraphics::DepthStencilData precipitationCopy = precipitation;
 
-		static float& PrecipitationShaderCubeSize = (*(float*)REL::RelocationID(515451, 401590).address());
+		static float& PrecipitationShaderCubeSize = (*(float*)REL::ID(515451).address());
 		const float originalPrecipitationShaderCubeSize = PrecipitationShaderCubeSize;
 
-		static RE::NiPoint3& PrecipitationShaderDirection = (*(RE::NiPoint3*)REL::RelocationID(515509, 401648).address());
+		static RE::NiPoint3& PrecipitationShaderDirection = (*(RE::NiPoint3*)REL::ID(515509).address());
 		const RE::NiPoint3 originalParticleShaderDirection = PrecipitationShaderDirection;
-		static REL::Relocation<void(RE::Precipitation*, RE::NiPointer<RE::NiCamera>)> _computeProjection{ REL::RelocationID(25643, 26185) };
+		static REL::Relocation<void(RE::Precipitation*, RE::NiPointer<RE::NiCamera>)> _computeProjection{ REL::ID(25643) };
 		const float originaLastCubeSize = precip->lastCubeSize;
 		const bool originalOcclusionState = inOcclusion;
 		const auto originalCullBelowZ = occlusionCullBelowZ;

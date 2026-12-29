@@ -204,9 +204,6 @@ namespace UpscalingDetail
 			return false;
 		}
 
-		if (!globals::game::isVR && !NeuralRendering::CharacterRendering::Instance().FinalizePreparedMasks(
-										std::span(&prepareArgs, 1), std::span(&result, 1)))
-			return false;
 		a_requiresEvaluation = result.requiresEvaluation;
 		a_args.characterEvidence = result.evidence;
 		a_args.computeSubrect = result.computeSubrect;
@@ -558,21 +555,21 @@ namespace UpscalingDetail
 		std::array<NeuralRendering::RendererApplyArgs, 2>& a_batchArgs,
 		uint64_t* a_settingsKey = nullptr)
 	{
-		if (BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::prepared) != (globals::game::isVR ? 0b11u : 0b01u))
+		if (BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::prepared) != NeuralRendering::RequiredEyeMask())
 			return true;
 		if (a_batchArgs[0].characterVisualIsolation || a_batchArgs[1].characterVisualIsolation) {
-			if (!a_batchArgs[0].characterVisualIsolation || (globals::game::isVR && !a_batchArgs[1].characterVisualIsolation))
+			if (!a_batchArgs[0].characterVisualIsolation || !a_batchArgs[1].characterVisualIsolation)
 				return false;
 			std::array<NeuralRendering::CharacterMaskPrepareArgs, 2> prepareArgs{};
 			std::array<NeuralRendering::CharacterMaskPrepareResult, 2> maskResults{};
-			for (std::uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye)
+			for (std::uint32_t eye = 0; eye < 2u; ++eye)
 				prepareArgs[eye] = BuildCharacterMaskPrepareArgs(a_upscaling.settings, eye,
 					a_batchArgs[eye].sourceWorldFrame, a_batchArgs[eye]);
 			if (!NeuralRendering::CharacterRendering::Instance().FinalizePreparedMasks(
-					std::span(prepareArgs).first(globals::game::isVR ? 2u : 1u),
-					std::span(maskResults).first(globals::game::isVR ? 2u : 1u)))
+					std::span(prepareArgs).first(2u),
+					std::span(maskResults).first(2u)))
 				return false;
-			for (std::uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (std::uint32_t eye = 0; eye < 2u; ++eye) {
 				a_batchArgs[eye].computeSubrect = maskResults[eye].computeSubrect;
 				a_batchArgs[eye].roi = maskResults[eye].roi;
 				a_batchArgs[eye].packedCrops = maskResults[eye].packedCrops;
@@ -585,7 +582,7 @@ namespace UpscalingDetail
 				if (!a_results[eye].bypassed && !BindPreparedActorBlending(a_batchArgs[eye]))
 					return false;
 			}
-			if (globals::game::isVR && !a_results[0].bypassed && !a_results[1].bypassed) {
+			if (!a_results[0].bypassed && !a_results[1].bypassed) {
 				const bool reset = a_batchArgs[0].reset || a_batchArgs[1].reset;
 				a_batchArgs[0].reset = a_batchArgs[1].reset = reset;
 			}
@@ -594,7 +591,7 @@ namespace UpscalingDetail
 		}
 		// Validate both eye plans before converting the regions inference will read.
 		// Final-LDR conversion follows rollback setup in its caller.
-		for (std::uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+		for (std::uint32_t eye = 0; eye < 2u; ++eye) {
 			const auto& args = a_batchArgs[eye];
 			if (a_results[eye].bypassed || args.insertionPoint != NeuralRendering::InsertionPoint::UpscaledCenter)
 				continue;
@@ -621,7 +618,7 @@ namespace UpscalingDetail
 		const std::array<Upscaling::NeuralCenterDispatchResult, 2>& a_results,
 		const std::array<NeuralRendering::RendererApplyArgs, 2>& a_args) noexcept
 	{
-		for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+		for (uint32_t eye = 0; eye < 2u; ++eye) {
 			if (!a_results[eye].prepared || a_args[eye].featureSlot >= 32u)
 				continue;
 			NeuralRendering::CharacterRendering::Instance()
@@ -647,7 +644,7 @@ namespace UpscalingDetail
 			~BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::bypassed) & 0b11u;
 		if (evaluationEyeMask && NeuralRendering::RunsBeforeDlss(a_arrangement)) {
 			bool fuseSelection = false, pressureResolutionEnabled = false;
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
 				if (evaluationEyeMask & (1u << eye)) {
 					fuseSelection = fuseSelection || NeuralRendering::ModelResolution::Required(a_batchArgs[eye]);
 					pressureResolutionEnabled |= a_batchArgs[eye].pressureResolutionEnabled;
@@ -655,7 +652,7 @@ namespace UpscalingDetail
 			}
 			fuseSelection = fuseSelection || (pressureResolutionEnabled &&
 												 NeuralRendering::Renderer::Instance().ModelResolutionCeiling() < NeuralRendering::kMaximumModelResolutionPercent);
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
 				if ((evaluationEyeMask & (1u << eye)) && !a_upscaling.PrepareReducedResolutionNeuralOutputTarget(eye, a_batchArgs[eye], fuseSelection)) {
 					return false;
 				}
@@ -685,9 +682,9 @@ namespace UpscalingDetail
 		std::array<bool, 2> evaluatedEyes{};
 		std::array<bool, 2> successfulEyes{};
 
-		if (summary.preparedEyeMask == (globals::game::isVR ? 0b11u : 0b01u) && evaluationEyeMask == 0) {
+		if (summary.preparedEyeMask == NeuralRendering::RequiredEyeMask() && evaluationEyeMask == 0) {
 			summary.pairBypassed = true;
-		} else if (summary.preparedEyeMask == (globals::game::isVR ? 0b11u : 0b01u)) {
+		} else if (summary.preparedEyeMask == NeuralRendering::RequiredEyeMask()) {
 			NeuralRendering::RendererApplyOutcome outcome{};
 			bool applied = false;
 			if (evaluationEyeMask == 0b11u) {
@@ -707,7 +704,7 @@ namespace UpscalingDetail
 			if (outcome.reconstructionHistoryReset)
 				a_upscaling.RequestHistoryReset();
 #endif
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
 				const bool attempted =
 					outcome.WasEvaluationAttempted(a_batchArgs[eye].featureSlot);
 				const bool succeeded =
@@ -724,7 +721,7 @@ namespace UpscalingDetail
 					a_batchArgs[eye].frameId);
 			}
 			if (applied && NeuralRendering::RunsBeforeDlss(a_arrangement)) {
-				for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+				for (uint32_t eye = 0; eye < 2u; ++eye) {
 					if ((evaluationEyeMask & (1u << eye)) == 0)
 						continue;
 					const auto& args = a_batchArgs[eye];
@@ -738,7 +735,7 @@ namespace UpscalingDetail
 				}
 			}
 			if (applied) {
-				for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+				for (uint32_t eye = 0; eye < 2u; ++eye) {
 					if ((evaluationEyeMask & (1u << eye)) == 0)
 						continue;
 					a_results[eye].applied = true;
@@ -753,7 +750,7 @@ namespace UpscalingDetail
 		} else if (summary.preparedEyeMask != 0) {
 			a_upscaling.RequestHistoryReset();
 		}
-		for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+		for (uint32_t eye = 0; eye < 2u; ++eye) {
 			if (!a_results[eye].prepared || a_batchArgs[eye].featureSlot >= 32u)
 				continue;
 			NeuralRendering::CharacterRendering::Instance()
@@ -773,8 +770,8 @@ namespace UpscalingDetail
 						0u);
 		}
 
-		summary.pairApplied = summary.preparedEyeMask == (globals::game::isVR ? 0b11u : 0b01u) &&
-		                      NeuralRendering::IsCompleteNeuralImageResult(summary.successfulEyeMask, summary.bypassedEyeMask, globals::game::isVR);
+		summary.pairApplied = summary.preparedEyeMask == NeuralRendering::RequiredEyeMask() &&
+		                      NeuralRendering::IsCompleteNeuralStereoResult(summary.successfulEyeMask, summary.bypassedEyeMask);
 		if (summary.successfulEyeMask != 0 && !summary.pairApplied)
 			a_upscaling.RequestHistoryReset();
 		return summary;
@@ -809,10 +806,9 @@ namespace UpscalingDetail
 			std::array<NeuralRendering::RendererApplyArgs, 2>& a_args,
 			bool a_batchedStereo, Upscaling::NeuralStereoRouteRole a_role)
 		{
-			const uint32_t expectedEyeMask = globals::game::isVR ? 0b11u : 0b01u;
-			if (BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::prepared) != expectedEyeMask)
+			if (BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::prepared) != NeuralRendering::RequiredEyeMask())
 				return std::nullopt;
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
 				if (a_args[eye].insertionPoint != NeuralRendering::InsertionPoint::FinalLdrPreUi)
 					return std::nullopt;
 			}
@@ -827,7 +823,7 @@ namespace UpscalingDetail
 				return std::nullopt;
 			}
 			return FinalizedFinalLdrNeuralInputs(a_upscaling, a_results, std::move(a_args),
-				a_batchedStereo, a_role, expectedEyeMask, settingsKey, arrangement);
+				a_batchedStereo, a_role, settingsKey, arrangement);
 		}
 
 		FinalizedFinalLdrNeuralInputs(const FinalizedFinalLdrNeuralInputs&) = delete;
@@ -838,9 +834,9 @@ namespace UpscalingDetail
 		/** The rollback, conversion and evaluation consumers share these immutable arguments. */
 		[[nodiscard]] const auto& Args() const { return args_; }
 		/** Uses the empty-region decisions frozen during finalisation. */
-		[[nodiscard]] bool WillEvaluate() const { return bypassedEyeMask_ != expectedEyeMask_; }
+		[[nodiscard]] bool WillEvaluate() const { return bypassedEyeMask_ != NeuralRendering::RequiredEyeMask(); }
 		/** Participating eyes are frozen with the finalized compute rectangles. */
-		[[nodiscard]] uint32_t ActiveEyeMask() const { return expectedEyeMask_ & ~bypassedEyeMask_; }
+		[[nodiscard]] uint32_t ActiveEyeMask() const { return NeuralRendering::RequiredEyeMask() & ~bypassedEyeMask_; }
 
 		/** Consumes this operation's validated plan without repeating character finalisation. */
 		NeuralStereoEvaluationSummary Evaluate()
@@ -848,12 +844,11 @@ namespace UpscalingDetail
 			// Moving the retained device/context transfers this plan's evaluation authority.
 			if (std::exchange(evaluated_, true) ||
 				!deviceOwner_ || !contextOwner_ ||
-				(globals::game::isVR ? 0b11u : 0b01u) != expectedEyeMask_ ||
 				!globals::state || globals::state->frameCount != args_[0].frameId ||
 				globals::d3d::device != args_[0].device || globals::d3d::context != args_[0].context ||
 				(settingsKey_ && (BuildNeuralRenderingSettingsKey(upscaling_->settings, false) != *settingsKey_ ||
 									 upscaling_->settings.neuralCharacterCropMode != characterCropMode_)) ||
-				BuildNeuralCenterEyeMask(*results_, &Upscaling::NeuralCenterDispatchResult::prepared) != expectedEyeMask_ ||
+				BuildNeuralCenterEyeMask(*results_, &Upscaling::NeuralCenterDispatchResult::prepared) != NeuralRendering::RequiredEyeMask() ||
 				BuildNeuralCenterEyeMask(*results_, &Upscaling::NeuralCenterDispatchResult::bypassed) != bypassedEyeMask_) {
 				upscaling_->RequestHistoryReset();
 				return {};
@@ -866,17 +861,16 @@ namespace UpscalingDetail
 			std::array<Upscaling::NeuralCenterDispatchResult, 2>& a_results,
 			std::array<NeuralRendering::RendererApplyArgs, 2>&& a_args,
 			bool a_batchedStereo, Upscaling::NeuralStereoRouteRole a_role,
-			uint32_t a_expectedEyeMask, std::optional<uint64_t> a_settingsKey,
+			std::optional<uint64_t> a_settingsKey,
 			NeuralRendering::PipelineArrangement a_arrangement) :
 			upscaling_(&a_upscaling), results_(&a_results), args_(std::move(a_args)),
 			settingsKey_(a_settingsKey), characterCropMode_(a_upscaling.settings.neuralCharacterCropMode),
-			expectedEyeMask_(a_expectedEyeMask),
 			bypassedEyeMask_(BuildNeuralCenterEyeMask(a_results, &Upscaling::NeuralCenterDispatchResult::bypassed)),
 			batchedStereo_(a_batchedStereo), role_(a_role), arrangement_(a_arrangement)
 		{
 			deviceOwner_.copy_from(args_[0].device);
 			contextOwner_.copy_from(args_[0].context);
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
 				resourceOwners_[eye][0].copy_from(args_[eye].colorInput);
 				resourceOwners_[eye][1].copy_from(args_[eye].depthGuide);
 				resourceOwners_[eye][2].copy_from(args_[eye].motionVectors);
@@ -895,158 +889,12 @@ namespace UpscalingDetail
 		// Mask preparation excludes crop mode from its key, so retain that control separately.
 		std::optional<uint64_t> settingsKey_;
 		uint32_t characterCropMode_;
-		uint32_t expectedEyeMask_, bypassedEyeMask_;
+		uint32_t bypassedEyeMask_;
 		bool batchedStereo_;
 		Upscaling::NeuralStereoRouteRole role_;
 		NeuralRendering::PipelineArrangement arrangement_;
 		bool evaluated_ = false;
 	};
-}
-
-bool Upscaling::PrepareFlatReducedResolutionNeuralInput(ID3D11Resource* color, ID3D11Resource* depth,
-	ID3D11Resource* motion, NeuralStereoRouteSnapshot& route) noexcept
-{
-	route = {};
-	if (globals::game::isVR || !globals::state || !IsNeuralRenderingRequested() ||
-		GetNeuralRenderingMode() != NeuralRendering::RenderingMode::ReducedResolution)
-		return false;
-	route.valid = route.requested = true;
-	route.role = NeuralStereoRouteRole::Main;
-	route.frame = globals::state->frameCount;
-	route.generation = std::max<uint64_t>(vrDLSSRuntimeResourceGeneration, 1u);
-	route.arrangement = static_cast<uint32_t>(NeuralRendering::PipelineArrangement::NeuralThenDlss);
-	route.insertionPoint = static_cast<uint32_t>(NeuralRendering::InsertionPoint::UpscaledCenter);
-	route.disposition = NeuralStereoPairDisposition::NormalDLSSPair;
-	route.fallbackReason = NeuralStereoFallbackReason::StereoPreflightFailed;
-	std::array<NeuralCenterDispatchResult, 2> results{};
-	std::array<NeuralRendering::RendererApplyArgs, 2> batchArgs{};
-	bool dispositionsResolved = false;
-	const auto resolveAborted = ScopeExit([&]() {
-		if (!dispositionsResolved)
-			ResolveAbortedCharacterFeature18Preparations(results, batchArgs);
-	});
-	try {
-		BeginNeuralCaptureFrame(NeuralStereoRouteRole::Main, route.frame);
-		route.hardMenuBlocked = IsNeuralRenderingHardMenuBlocked(*this, globals::state);
-		route.menuContinuityAllowed = !route.hardMenuBlocked;
-		route.temporalAdmission = BuildNeuralTemporalAdmission(route.role, route.hardMenuBlocked, route.menuContinuityAllowed);
-		ObserveNeuralTemporalAdmission(route.role, route.temporalAdmission);
-		if (!route.temporalAdmission.admitted || route.temporalAdmission.sourceWorldFrame != route.frame) {
-			route.fallbackReason = !route.temporalAdmission.admitted ?
-			                           GetNeuralTemporalFallbackReason(route.temporalAdmission) :
-			                           NeuralStereoFallbackReason::TemporalSourceStale;
-			return false;
-		}
-		route.frameGenerationActive = IsNeuralRenderingFrameGenerationBlocked();
-		route.frameGenerationGatePassed = !route.frameGenerationActive;
-		if (route.frameGenerationActive) {
-			route.fallbackReason = NeuralStereoFallbackReason::FrameGeneration;
-			return false;
-		}
-		if (!TryClaimNeuralRenderingRoute(route.role)) {
-			route.fallbackReason = NeuralStereoFallbackReason::RouteIneligible;
-			return false;
-		}
-		auto* context = globals::d3d::context;
-		uint32_t width = 0, height = 0, displayWidth = 0, displayHeight = 0;
-		if (!context || !globals::d3d::device || !globals::deferred || !globals::deferred->linearSampler ||
-			!foveatedCenterBlendCB || !GetRuntimeFoveatedRegionDimensions(width, height, displayWidth, displayHeight) ||
-			!width || !height || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
-			return false;
-		DXGI_FORMAT colorFormat = DXGI_FORMAT_UNKNOWN;
-		for (auto* source : { color, depth, motion }) {
-			D3D11_TEXTURE2D_DESC desc{};
-			if (!TryGetTexture2DDesc(source, desc) || width > desc.Width || height > desc.Height ||
-				desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.MipLevels != 1)
-				return false;
-			if (source == color)
-				colorFormat = desc.Format;
-		}
-		// Private staging isolates active source pixels from spare engine allocation capacity.
-		if (!GetFoveatedCenterBlendCS(colorFormat) ||
-			!EnsureFoveatedTexture(foveatedCenterColorIn[0], color, width, height,
-				false, true, false, false, "NeuralRendering::ReducedColorMono") ||
-			!EnsureReducedResolutionNeuralSelected(0, color, width, height) ||
-			!EnsureFoveatedTexture(foveatedCenterDepth[0], depth, width, height,
-				false, true, true, false, "NeuralRendering::ReducedDepthMono", DXGI_FORMAT_R32_FLOAT) ||
-			!EnsureFoveatedTexture(foveatedCenterMotionVectors[0], motion, width, height,
-				false, true, false, false, "NeuralRendering::ReducedMotionMono"))
-			return false;
-		NeuralRendering::ComputeStateGuard<4, 4> stateGuard(context);
-		const auto capture = CaptureNeuralStage(route.role, 0u, route.frame,
-			route.temporalAdmission.sourceWorldFrame, route.generation, "reduced_mono_input_preparation");
-		{
-			CS_GPU_PASS_CAPTURE("NeuralRendering::PrepareReducedMonoInputs", capture);
-			const D3D11_BOX sourceBox{ 0u, 0u, 0u, width, height, 1u };
-			if (!CopyRawDepthRegion(depth, *foveatedCenterDepth[0], sourceBox))
-				return false;
-			context->CopySubresourceRegion(foveatedCenterColorIn[0]->resource.get(), 0, 0, 0, 0, color, 0, &sourceBox);
-			context->CopySubresourceRegion(foveatedCenterMotionVectors[0]->resource.get(), 0, 0, 0, 0, motion, 0, &sourceBox);
-			const auto colorBytes = NeuralRendering::LogicalTextureBytes(foveatedCenterColorIn[0]->desc.Format, width, height);
-			const auto depthBytes = NeuralRendering::LogicalTextureBytes(foveatedCenterDepth[0]->desc.Format, width, height);
-			const auto motionBytes = NeuralRendering::LogicalTextureBytes(foveatedCenterMotionVectors[0]->desc.Format, width, height);
-			const auto copiedBytes = colorBytes && depthBytes && motionBytes ?
-			                             std::optional<uint64_t>(*colorBytes + *depthBytes + *motionBytes) :
-			                             std::nullopt;
-			RecordNeuralStageWork(capture, uint64_t(width) * height, copiedBytes);
-		}
-		auto& args = batchArgs[0];
-		args.device = globals::d3d::device;
-		args.context = context;
-		args.featureSlot = 0;
-		args.frameId = route.frame;
-		args.sourceWorldFrame = route.temporalAdmission.sourceWorldFrame;
-		args.generation = route.generation;
-		args.insertionPoint = NeuralRendering::InsertionPoint::UpscaledCenter;
-		args.colorInput = foveatedCenterColorIn[0]->resource.get();
-		args.colorOutput = foveatedCenterNeuralSelected[0]->resource.get();
-		args.depthGuide = foveatedCenterDepth[0]->resource.get();
-		args.depthGuideSRV = foveatedCenterDepth[0]->srv.get();
-		const auto* depthSnapshot = GetSubmitTemporalSnapshotForDispatch();
-		args.depthConvention = depthSnapshot ? depthSnapshot->key.depthConvention : globals::features::reverseZ.GetConvention();
-		args.depthGeneration = depthSnapshot ? depthSnapshot->key.depthGeneration : globals::features::reverseZ.GetGeneration();
-		args.motionVectors = foveatedCenterMotionVectors[0]->resource.get();
-		args.colorWidth = args.guideWidth = args.outputWidth = width;
-		args.colorHeight = args.guideHeight = args.outputHeight = height;
-		args.viewportCrop = { .fullInput = { width, height }, .input = { 0, 0, width, height }, .fullOutput = { width, height }, .output = { 0, 0, width, height } };
-		auto dlssCrop = args.viewportCrop;
-		dlssCrop.fullOutput = { displayWidth, displayHeight };
-		dlssCrop.output = { 0, 0, displayWidth, displayHeight };
-		SetNeuralExecutionContext(args, dlssCrop, { 0, 0 }, { 0, 0 });
-		args.featureUpscaling = false;
-		args.reset = true;  // Route C leaves temporal reconstruction to ordinary DLSS.
-		args.tuning = BuildNeuralRenderingTuning(settings);
-		args.tuning.depthInverted = args.depthConvention == Depth::Convention::Reversed;
-		bool requiresEvaluation = true;
-		if (!PrepareCharacterSelectionMask(settings, 0, args.sourceWorldFrame, requiresEvaluation, args))
-			return false;
-		if (requiresEvaluation && !args.computeSubrect.IsValid())
-			args.computeSubrect = NeuralRendering::BuildCenteredComputeSubrect(width, height, args.tuning.singleSubrectScale);
-		results[0].requested = results[0].prepared = true;
-		results[0].bypassed = !requiresEvaluation;
-		route.eligible = route.sourceBatchEligible = route.sourceSignatureProven = true;
-		const auto hdr = GetDLSSColorResourceHDR(color);
-		route.colorBuffersHDRKnown = hdr.has_value();
-		route.colorBuffersHDR = hdr.value_or(false);
-		const auto summary = EvaluatePreparedNeuralStereo(*this, results, batchArgs, false, route.role);
-		dispositionsResolved = summary.preparedEyeMask == 1u;
-		route.preparedEyeMask = summary.preparedEyeMask;
-		route.attemptedEyeMask = results[0].attempted ? 1u : 0u;
-		route.appliedEyeMask = summary.successfulEyeMask;
-		route.bypassedEyeMask = summary.bypassedEyeMask;
-		route.fallbackReason = summary.pairApplied || summary.pairBypassed ?
-		                           NeuralStereoFallbackReason::None :
-		                           NeuralStereoFallbackReason::NeuralEvaluationFailed;
-		return summary.pairApplied;
-	} catch (const std::exception& error) {
-		static bool loggedFailure = false;
-		LogWarnOnce(loggedFailure, "[NeuralRendering] Mono pre-DLSS preparation failed; preserving the original DLSS input", error);
-	} catch (...) {
-		static bool loggedFailure = false;
-		LogWarnOnce(loggedFailure, "[NeuralRendering] Mono pre-DLSS preparation failed; preserving the original DLSS input");
-	}
-	RequestHistoryReset();
-	return false;
 }
 
 bool Upscaling::ApplyFinalLdrNeuralStereo(
@@ -1062,14 +910,13 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 	NeuralRendering::FramebufferTransaction* a_mainTransaction) noexcept
 {
 	a_result = {};
-	const uint32_t eyeCount = globals::game::isVR ? 2u : 1u;
+	const uint32_t eyeCount = 2u;
 	if (!globals::state || !globals::d3d::device ||
 		!globals::d3d::context || !globals::deferred ||
 		GetLatchedNeuralRenderingInsertionPoint() !=
 			NeuralRendering::InsertionPoint::FinalLdrPreUi ||
 		IsNeuralRenderingInsertionTransitionBlocked() ||
 		!IsNeuralRenderingRequested() ||
-		IsNeuralRenderingFrameGenerationBlocked() ||
 		!TryClaimNeuralRenderingRoute(a_role)) {
 		return false;
 	}
@@ -1590,7 +1437,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 				true,
 				globals::state->frameCount);
 		}
-		lateSucceeded = (a_result.committedEyeMask | a_result.bypassedEyeMask) == NeuralRendering::RequiredEyeMask(globals::game::isVR);
+		lateSucceeded = (a_result.committedEyeMask | a_result.bypassedEyeMask) == NeuralRendering::RequiredEyeMask();
 		if (lateSucceeded && a_mainTransaction) {
 			// Publish before the enclosing guard restores potentially conflicting compute views.
 			context->CSSetShaderResources(0, 1, &nullSRV);
@@ -1630,7 +1477,7 @@ bool Upscaling::PrepareFullResolutionNeuralInputs(uint32_t inputWidthPerEye, uin
 	auto* depth = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture);
 	auto* motion = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture);
 	D3D11_TEXTURE2D_DESC depthDesc{}, motionDesc{};
-	const uint32_t eyeCount = globals::game::isVR ? 2u : 1u;
+	const uint32_t eyeCount = 2u;
 	if (!depth || !motion || !TryGetTexture2DDesc(depth, depthDesc) || !TryGetTexture2DDesc(motion, motionDesc) ||
 		!inputWidthPerEye || !inputHeight || inputWidthPerEye > depthDesc.Width / eyeCount ||
 		inputHeight > depthDesc.Height || inputWidthPerEye > motionDesc.Width / eyeCount ||
@@ -1641,8 +1488,7 @@ bool Upscaling::PrepareFullResolutionNeuralInputs(uint32_t inputWidthPerEye, uin
 	const auto sharedMaskProfile = useSharedFovMask ?
 	                                   GetActiveUpscalingFoveatedProfile() :
 	                                   ActiveUpscalingFoveatedProfile{};
-	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight,
-			globals::game::isVR, profile.centerScale, settings.neuralRenderingBlendFeather,
+	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, profile.centerScale, settings.neuralRenderingBlendFeather,
 			profile.centerHorizontalScale, GetRuntimeUpscaleMethod(), false,
 			useSharedFovMask ? &sharedMaskProfile : nullptr))
 		return false;
@@ -1743,8 +1589,6 @@ void Upscaling::PrepareMainFullResolutionNeuralFrame() noexcept
 		route.hardMenuBlocked = menuBlocked;
 		route.menuContinuityAllowed = !menuBlocked;
 		route.temporalAdmission = admission;
-		route.frameGenerationActive = IsNeuralRenderingFrameGenerationBlocked();
-		route.frameGenerationGatePassed = !route.frameGenerationActive;
 		if (!admission.admitted || admission.sourceWorldFrame != globals::state->frameCount) {
 			publishPreparationFallback(!admission.admitted ? GetNeuralTemporalFallbackReason(admission) :
 															 NeuralStereoFallbackReason::TemporalSourceStale);
@@ -1752,10 +1596,6 @@ void Upscaling::PrepareMainFullResolutionNeuralFrame() noexcept
 		}
 		if (IsNeuralRenderingInsertionTransitionBlocked()) {
 			publishPreparationFallback(NeuralStereoFallbackReason::RouteIneligible);
-			return;
-		}
-		if (route.frameGenerationActive) {
-			publishPreparationFallback(NeuralStereoFallbackReason::FrameGeneration);
 			return;
 		}
 		uint32_t inputWidth = 0, inputHeight = 0, outputWidth = 0, outputHeight = 0;
@@ -1826,7 +1666,6 @@ void Upscaling::ApplyMainFinalLdrNeuralStereo() noexcept
 			(GetRuntimeUpscaleMethod() == UpscaleMethod::kDLSS && IsFoveatedVendorDispatchEnabled(UpscaleMethod::kDLSS))) &&
 		!settings.foveatedPeripheryMaskVisualization &&
 		!IsPresentationUpscalingActive() && temporalAdmission.admitted &&
-		!IsNeuralRenderingFrameGenerationBlocked() &&
 		GetLatchedNeuralRenderingInsertionPoint() ==
 			NeuralRendering::InsertionPoint::FinalLdrPreUi &&
 		!IsNeuralRenderingInsertionTransitionBlocked();
@@ -1847,7 +1686,7 @@ void Upscaling::ApplyMainFinalLdrNeuralStereo() noexcept
 		return;
 	}
 	auto& finalTarget = renderer->GetRuntimeData().renderTargets
-	                        [globals::game::isVR ? RE::RENDER_TARGETS::kVR_FRAMEBUFFER : RE::RENDER_TARGETS::kFRAMEBUFFER];
+	                        [RE::RENDER_TARGETS::kVR_FRAMEBUFFER];
 	winrt::com_ptr<ID3D11Texture2D> finalTextureOwner;
 	ID3D11Texture2D* finalTexture = REX::W32::AsReal(finalTarget.texture);
 	if (!finalTexture && finalTarget.RTV) {
@@ -1862,7 +1701,7 @@ void Upscaling::ApplyMainFinalLdrNeuralStereo() noexcept
 	const bool targetDescribed = finalTexture && TryGetTexture2DDesc(finalTexture, targetDesc);
 	const bool targetReady =
 		targetDescribed && outputLayout.IsValid() &&
-		targetDesc.Width == pending.outputWidthPerEye * (globals::game::isVR ? 2u : 1u) &&
+		targetDesc.Width == pending.outputWidthPerEye * 2u &&
 		targetDesc.Height == outputLayout.height &&
 		targetDesc.ArraySize == 1u && targetDesc.MipLevels == 1u &&
 		targetDesc.SampleDesc.Count == 1u;
@@ -1948,7 +1787,7 @@ void Upscaling::ApplyMainFinalLdrNeuralStereo() noexcept
 
 	if (applied) {
 		mainFinalLdrPresentationState = {
-			.hmdMaskRepairReady = globals::game::isVR,
+			.hmdMaskRepairReady = true,
 			.frame = pending.frame,
 			.targetIdentity = GetCOMIdentityAddress(finalTexture),
 			.inputWidthPerEye = pending.inputWidthPerEye,

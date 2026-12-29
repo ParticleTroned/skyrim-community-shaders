@@ -66,13 +66,11 @@ float2 LoadNormalMip(float2 uv, float lod, uint eyeIndex)
 	uint mip = min((uint)(lod + 0.5), 4u);
 	float2 frameDim = OUT_FRAME_DIM / (1u << mip);
 	uint2 textureDim = max(uint2(TexDim) >> mip, 1u);
-#	ifdef VR
 	if (frameDim.x <= 1.0 || textureDim.x < 2) {
 		mip = 0;
 		frameDim = OUT_FRAME_DIM;
 		textureDim = uint2(TexDim);
 	}
-#	endif
 	uint2 validDim = min(mip == 0 ? uint2(frameDim) : uint2(ceil(frameDim)), textureDim);
 	// Explicit texels keep odd-sized backing mips inside the sampled eye and active frame.
 	int2 pixel = ClampFramePixelCoord(int2(uv * frameDim), eyeIndex, frameDim, validDim);
@@ -116,10 +114,8 @@ uint NoiseFrameIndex()
 
 float2 SpatioTemporalNoise(uint2 pixCoord, uint eyeIndex)
 {
-#ifdef VR
 	// Reuse the history grid's pixel-center split, including odd reduced-resolution widths.
 	pixCoord.x -= uint(ClampHistoryPixelCoord(int2(0, 0), eyeIndex).x);
-#endif
 	// noise texture from https://github.com/electronicarts/fastnoise
 	// 128x128x64
 	uint2 noiseCoord = (pixCoord % 128) + uint2(0, (NoiseFrameIndex() % 64) * 128);
@@ -333,13 +329,11 @@ void CalculateGI(
 				float SZ = srcWorkingDepth.SampleLevel(samplerPointClamp, sampleUV * frameScale, mipLevel);
 
 				float3 samplePos = ScreenToViewPosition(sampleScreenPos, SZ, sampleEyeIndex);
-#if defined(VR)
 				if (sampleEyeIndex != eyeIndex) {
 					if (abs(SZ - viewspaceZ) > viewspaceZ * 0.1)
 						continue;
 					samplePos = FrameBuffer::WorldToView(FrameBuffer::ViewToWorld(samplePos, true, sampleEyeIndex), true, eyeIndex);
 				}
-#endif
 				float3 sampleDelta = samplePos - pixCenterPos;
 				float rcpDist = rsqrt(max(dot(sampleDelta, sampleDelta), EPSILON_LENGTH_SQ));
 				float angleFront = ACosClamped(dot(sampleDelta, viewVec) * rcpDist);

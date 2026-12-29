@@ -844,8 +844,6 @@ namespace UpscalingDetail
 
 	bool HasVRStartupRenderScaleIntent(const Upscaling& a_upscaling)
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		if (a_upscaling.IsVRRenderScaleModeLatched())
 			return true;
@@ -935,8 +933,7 @@ bool Upscaling::RefreshVRFpsStabilizerSessionConfig(std::string& a_error)
 
 bool Upscaling::IsVRFpsStabilizerSyncActive() const
 {
-	if (!globals::game::isVR ||
-		!VRFpsStabilizer::IsLoaded() ||
+	if (!VRFpsStabilizer::IsLoaded() ||
 		IsOpenCompositeUpscalingBlocked() ||
 		IsRenderDocUpscalingBlocked())
 		return false;

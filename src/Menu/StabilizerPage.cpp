@@ -608,7 +608,7 @@ namespace
 				if (!error)
 					modified = std::filesystem::last_write_time(path, error);
 			}
-			const Stamp current{ path, REL::Module::IsVR(), VRFpsStabilizer::IsLoaded(), VRFpsStabilizer::Status().revision, type, size, modified, error };
+			const Stamp current{ path, VRFpsStabilizer::IsLoaded(), VRFpsStabilizer::Status().revision, type, size, modified, error };
 			// Stable files need only metadata checks; failed reads retry for permission recovery.
 			if (!stamp || *stamp != current || (!state.iniReadable && state.iniDetected && now >= retryRead)) {
 				state = VRFpsStabilizer::InspectAvailability();
@@ -619,7 +619,7 @@ namespace
 		}
 
 	private:
-		using Stamp = std::tuple<std::filesystem::path, bool, bool, uint64_t, std::filesystem::file_type, uintmax_t, std::filesystem::file_time_type, std::error_code>;
+		using Stamp = std::tuple<std::filesystem::path, bool, uint64_t, std::filesystem::file_type, uintmax_t, std::filesystem::file_time_type, std::error_code>;
 		VRFpsStabilizer::Availability state;
 		std::optional<Stamp> stamp;
 		std::chrono::steady_clock::time_point nextCheck = std::chrono::steady_clock::time_point::min();

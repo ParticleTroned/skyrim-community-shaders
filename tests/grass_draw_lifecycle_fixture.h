@@ -134,7 +134,7 @@ namespace RE
 		struct
 		{
 			std::vector<BSLight*> lights;
-		} lightData;
+		} grassLightData;
 	};
 	namespace BSGraphics
 	{
@@ -153,7 +153,6 @@ namespace RE
 			void SetPSTexture(uint32_t, void* value) { texture = value; }
 			bool alphaTestEnabled = false;
 			float alphaTestRef = 0;
-			const ShadowState& GetRuntimeData() const { return *this; }
 			const ShadowState& GetVRRuntimeData() const { return *this; }
 			void SetPSTextureAddressMode(uint32_t slot, TextureAddressMode mode)
 			{
@@ -231,13 +230,13 @@ namespace GrassRuntime
 		GroupReadLock() : GrassGroupLock(groupWord) {}
 	};
 	using SetupGeometry = void (*)(RE::BSShader*, RE::BSRenderPass*, uint32_t);
-	inline auto& GetPropertyData(RE::BSGrassShaderProperty* property, bool) { return *property; }
+	inline auto& GetPropertyData(RE::BSGrassShaderProperty* property) { return *property; }
 }
 namespace REL
 {
-	struct RelocationID
+	struct ID
 	{
-		RelocationID(int, int) {}
+		ID(int) {}
 	};
 	template <class T>
 	struct Relocation
@@ -247,7 +246,7 @@ namespace REL
 		static inline bool throwNext = false;
 		static inline unsigned calls = 0;
 		Relocation() = default;
-		Relocation(RelocationID) {}
+		Relocation(ID) {}
 		Relocation(const RE::NiRTTI* value)
 			requires std::is_same_v<T, const RE::NiRTTI*>
 			: target(value)
@@ -271,7 +270,7 @@ namespace Hooks
 	inline void ResetGrassDrawState() noexcept {}
 	inline void CommitGrassDrawState()
 	{
-		REL::Relocation<void (*)(uint32_t)>{ REL::RelocationID(75580, 77386) }(0);
+		REL::Relocation<void (*)(uint32_t)>{ REL::ID(75580) }(0);
 	}
 }
 namespace logger
@@ -453,7 +452,6 @@ namespace globals
 	inline State* state = &stateStorage;
 	namespace game
 	{
-		inline bool isVR = false;
 		inline RE::BSGraphics::VertexShader* shader = nullptr;
 		inline RE::BSGraphics::VertexShader** currentVertexShader = &shader;
 		inline RE::BSGraphics::ShadowState shadowStateStorage;
@@ -606,7 +604,7 @@ public:
 				throw std::runtime_error("Injected preparation failure");
 			if (!geometryCPUValid)
 				return false;
-			const auto wind = GrassPolicy::WindVectorOffset(globals::game::isVR);
+			const auto wind = GrassPolicy::WindVectorOffset();
 			geometryCPU[wind + 7] = bucket.sources.front().queue->windHistory.Previous(frame, geometryCPU[wind + 3]);
 			bucket.plan.prepared = true;
 			bucket.plan.empty = allCulled;

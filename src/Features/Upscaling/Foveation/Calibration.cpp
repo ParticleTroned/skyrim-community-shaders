@@ -34,8 +34,6 @@ namespace UpscalingDetail
 
 	std::optional<FoveatedHeadsetSnapshot> GetFoveatedHeadsetGeometry(bool a_includeVisibleBounds = true)
 	{
-		if (!globals::game::isVR)
-			return std::nullopt;
 		auto* openvr = RE::BSOpenVR::GetSingleton();
 		if (!openvr || !openvr->vrSystem)
 			return std::nullopt;
@@ -121,9 +119,9 @@ namespace
 		reference.innerLimits = innerLimits;
 		reference.outer.horizontalScale = profile.centerHorizontalScale;
 		reference.outer.centers = {
-			0.5f + FoveatedCommon::ResolveMaskOffsetX(profile.leftOffsetX, profile.centerScale, profile.centerHorizontalScale, false, true),
+			0.5f + FoveatedCommon::ResolveMaskOffsetX(profile.leftOffsetX, profile.centerScale, profile.centerHorizontalScale, false),
 			0.5f + profile.leftOffsetY,
-			0.5f + FoveatedCommon::ResolveMaskOffsetX(profile.rightOffsetX, profile.centerScale, profile.centerHorizontalScale, true, true),
+			0.5f + FoveatedCommon::ResolveMaskOffsetX(profile.rightOffsetX, profile.centerScale, profile.centerHorizontalScale, true),
 			0.5f + profile.rightOffsetY
 		};
 		reference.leftToRight = projection;
@@ -145,7 +143,7 @@ namespace
 FoveatedMaskCalibration::CoverageCheck Upscaling::GetFoveatedBinocularCoverage(const Settings& a_settings) const
 {
 	using namespace FoveatedMaskCalibration;
-	if (!globals::game::isVR || !loaded || !globals::state || !a_settings.foveatedVendorDispatch ||
+	if (!loaded || !globals::state || !a_settings.foveatedVendorDispatch ||
 		!SupportsFoveatedVendorDispatch(GetUpscaleMethod()) || globals::state->pendingPostLoadRuntimeReset ||
 		IsLoadingMenuContextActive() || IsMainMenuContextActive())
 		return {};
@@ -175,7 +173,7 @@ FoveatedMaskCalibration::CoverageCheck Upscaling::GetFoveatedBinocularCoverage(c
 bool Upscaling::ValidateFoveatedMaskSetupContext(const Settings& a_settings, std::string& a_error) const
 {
 	a_error.clear();
-	if (!globals::game::isVR || !loaded || !globals::state || !a_settings.foveatedVendorDispatch ||
+	if (!loaded || !globals::state || !a_settings.foveatedVendorDispatch ||
 		!SupportsFoveatedVendorDispatch(GetUpscaleMethod())) {
 		a_error = "Calibration requires enabled VR FOV with DLSS or FSR.";
 		return false;

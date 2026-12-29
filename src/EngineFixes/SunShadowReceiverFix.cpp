@@ -102,7 +102,7 @@ namespace SunShadowReceiver
 			if (const auto* scene = globals::game::smState->shadowSceneNode[0]) {
 				const auto& data = scene->GetRuntimeData();
 				mask = Policy::SunMask(data.shadowLightsAccum.data(), data.shadowLightsAccum.size(),
-					static_cast<RE::BSShadowLight*>(data.sunShadowDirLight), globals::game::isVR);
+					static_cast<RE::BSShadowLight*>(data.sunShadowDirLight));
 			}
 		}
 		// Publish only the value: pass workers never retain a scene or light-array pointer.
@@ -260,20 +260,18 @@ bool SunShadowReceiverFix::TryInstall()
 	// Native hooks and timer callbacks live until process exit; never join under the loader lock.
 	runtime = new Runtime;
 	try {
-		const bool vr = REL::Module::IsVR();
-		if (vr && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 			throw std::runtime_error("Sun receiver repair requires verified Skyrim VR 1.4.15");
 		if (Compatibility::IsLoaded(Compatibility::shadowFixes))
 			throw std::runtime_error("ShadowFixes.dll already owns sun receiver repair; CSX repair is disabled");
 		const auto table = RE::VTABLE_BSLightingShaderProperty[0].address();
-		const auto expected = REL::VariantID(99871, 106516, 0x13045F0).address();
+		const auto expected = REL::Offset(0x13045F0).address();
 		if (reinterpret_cast<const std::uintptr_t*>(table)[0x2A] != expected)
 			throw std::runtime_error("Lighting GetRenderPasses differs; sun receiver hook refused");
-		runtime->primaryAccumulator = reinterpret_cast<RE::BSShaderAccumulator**>(REL::VariantID(528064, 415009, 0x34859E0).address());
-		runtime->shadowDistance = reinterpret_cast<const float*>(REL::RelocationID(528314, 415263).address());
-		runtime->nativeShadowSuppressed = reinterpret_cast<const bool*>(REL::RelocationID(528095, 415040).address());
-		if (vr)
-			runtime->vrDrawShadows = reinterpret_cast<const bool*>(REL::Module::get().base() + 0x1ED3CB0);
+		runtime->primaryAccumulator = reinterpret_cast<RE::BSShaderAccumulator**>(REL::Offset(0x34859E0).address());
+		runtime->shadowDistance = reinterpret_cast<const float*>(REL::ID(528314).address());
+		runtime->nativeShadowSuppressed = reinterpret_cast<const bool*>(REL::ID(528095).address());
+		runtime->vrDrawShadows = reinterpret_cast<const bool*>(REL::Module::get().base() + 0x1ED3CB0);
 		const auto hook = Util::InstallNativeVirtualFunctionHook(table, 0x2A, reinterpret_cast<void**>(&runtime->original), reinterpret_cast<void*>(&Passes));
 		if (hook.error != NO_ERROR)
 			throw std::runtime_error("Sun receiver hook installation failed: " + std::to_string(hook.error));

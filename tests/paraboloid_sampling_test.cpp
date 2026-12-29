@@ -25,7 +25,7 @@ namespace
 		if (!condition)
 			throw std::runtime_error("Paraboloid sampling regression");
 	}
-	ComPtr<ID3DBlob> Compile(const wchar_t* path, const char* entry, const char* profile, const char* filter, bool vr, const char* layout = nullptr)
+	ComPtr<ID3DBlob> Compile(const wchar_t* path, const char* entry, const char* profile, const char* filter, const char* layout = nullptr)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "SHADOWFILTER", filter } };
 		if (layout) {
@@ -33,8 +33,7 @@ namespace
 			defines.push_back({ "RENDER_DEPTH", "1" });
 			defines.push_back({ layout, "1" });
 		}
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		defines.push_back({ nullptr, nullptr });
 		Util::CustomInclude includes{ "package/Shaders" };
 		ComPtr<ID3DBlob> code, errors;
@@ -59,11 +58,11 @@ namespace
 		ComPtr<ID3D11SamplerState> regular, comparison;
 		std::unique_ptr<ConstantBuffer> parameters;
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, UINT width, UINT height, const char* filter, bool vr) :
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, UINT width, UINT height, const char* filter) :
 			context(context), width(width), height(height)
 		{
-			const auto vs = Compile(L"tests/paraboloid_sampling_test.hlsl", "VertexMain", "vs_5_0", filter, vr);
-			const auto ps = Compile(L"tests/paraboloid_sampling_test.hlsl", "PixelMain", "ps_5_0", filter, vr);
+			const auto vs = Compile(L"tests/paraboloid_sampling_test.hlsl", "VertexMain", "vs_5_0", filter);
+			const auto ps = Compile(L"tests/paraboloid_sampling_test.hlsl", "PixelMain", "ps_5_0", filter);
 			Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex));
 			Util::SetResourceName(vertex.Get(), "ParaboloidSamplingTest::VS");
 			Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel));
@@ -183,18 +182,17 @@ int main()
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-	for (bool vr : { false, true })
-		for (const char* filter : { "0", "1", "3" }) {
-			for (const char* layout : { "RENDER_SHADOWMASKPB", "RENDER_SHADOWMASKDPB" })
-				Compile(L"package/Shaders/Utility.hlsl", "main", "ps_5_0", filter, vr, layout);
-			for (const auto dimensions : { std::array{ 8u, 8u }, std::array{ 64u, 32u }, std::array{ 32u, 64u }, std::array{ 31u, 17u } }) {
-				Fixture fixture(device.Get(), context.Get(), dimensions[0], dimensions[1], filter, vr);
-				for (bool dual : { false, true })
-					for (bool invert : { false, true })
-						fixture.Verify(dual, invert, false);
-				if (dimensions[0] >= 16 && dimensions[1] >= 16)
-					fixture.Verify(false, false, true);
-			}
+	for (const char* filter : { "0", "1", "3" }) {
+		for (const char* layout : { "RENDER_SHADOWMASKPB", "RENDER_SHADOWMASKDPB" })
+			Compile(L"package/Shaders/Utility.hlsl", "main", "ps_5_0", filter, layout);
+		for (const auto dimensions : { std::array{ 8u, 8u }, std::array{ 64u, 32u }, std::array{ 32u, 64u }, std::array{ 31u, 17u } }) {
+			Fixture fixture(device.Get(), context.Get(), dimensions[0], dimensions[1], filter);
+			for (bool dual : { false, true })
+				for (bool invert : { false, true })
+					fixture.Verify(dual, invert, false);
+			if (dimensions[0] >= 16 && dimensions[1] >= 16)
+				fixture.Verify(false, false, true);
 		}
+	}
 	std::cout << "Paraboloid sampling: native permutations, rim footprints, hemisphere isolation and single-map lower rows passed\n";
 }

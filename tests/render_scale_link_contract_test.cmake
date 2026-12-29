@@ -60,14 +60,10 @@ section("${_SettingsSerialization}" [[#define UPSCALING_SETTINGS_JSON_FIELDS(OP)
 require_contract("${_serializer}" [[OP(renderScaleLinkedToUpscaling)]] "JSON persistence")
 require_contract("${_serializer}" [[UPSCALING_SETTINGS_JSON_FIELDS(UPSCALING_WRITE_JSON_FIELD)]] "JSON write field coverage")
 require_contract("${_serializer}" [[UPSCALING_SETTINGS_JSON_FIELDS(UPSCALING_READ_JSON_FIELD)]] "JSON read field coverage")
-section("${_source}" [[void ResetVRSpecificUpscalingSettings(]]
-    [[void StripVRSpecificUpscalingSettings(]] _non_vr_reset)
-require_contract("${_non_vr_reset}" [[settings.renderScaleLinkedToUpscaling = false;]] "non-VR reset")
-require_contract("${_source}" [[o_json.erase("renderScaleLinkedToUpscaling");]] "non-VR serialization")
 section("${_source}" [[void Upscaling::SaveSettings(]]
     [[void Upscaling::OnSettingsSaved()]] _save)
 require_contract("${_save}"
-    [[if (globals::game::isVR && HasPendingVRUpscalingTransition()) { Settings persistedSettings = CaptureEffectiveVRUpscalingSettings(*this); SanitizeUpscalingSettings(persistedSettings); o_json = persistedSettings; }]]
+    [[if (HasPendingVRUpscalingTransition()) { Settings persistedSettings = CaptureEffectiveVRUpscalingSettings(*this); SanitizeUpscalingSettings(persistedSettings); o_json = persistedSettings; }]]
     "accepted pending selection is serialized from a detached settings copy")
 section("${_SettingsUI}" [[void ApplyVRUpscalingDesiredProfileToSettings(]]
     [[Upscaling::Settings CaptureEffectiveVRUpscalingSettings(]] _apply_desired)
@@ -81,8 +77,6 @@ section("${_SettingsUI}" [[Upscaling::Settings CaptureEffectiveVRUpscalingSettin
     [[json Upscaling::CapturePerformanceSettingsState()]] _capture)
 require_contract("${_capture}" [[Upscaling::Settings capturedSettings = a_upscaling.settings;]]
     "capture starts from a detached settings copy")
-require_contract("${_capture}" [[if (!globals::game::isVR) return capturedSettings;]]
-    "pending capture is VR-only")
 require_contract("${_capture}" [[if (desiredProfile.HasPendingSettings())]]
     "capture includes accepted pending selections")
 require_contract("${_capture}" [[ApplyVRUpscalingDesiredProfileToSettings( capturedSettings, desiredProfile);]]
@@ -120,7 +114,7 @@ require_contract("${_explicit_policy}" [[.enabled = preference && a_qualityEligi
 section("${_source}" [[void SanitizeUpscalingSettings(]]
     [[void ApplyLegacyFsr4RuntimeSelectionMigration(]] _sanitize)
 require_contract("${_sanitize}"
-    [[if (REL::Module::IsVR() && !IsRenderScaleQualityMode(settings.qualityMode)) { settings.perfMode = 0; }]]
+    [[settings.perfMode = IsRenderScaleQualityMode(settings.qualityMode) ? settings.renderScaleMode : 0u;]]
     "native-AA sanitization suspends physical scaling without erasing preference")
 
 section("${_VRRenderScalePolicy}"
@@ -158,8 +152,6 @@ require_contract("${_link_setter}" [[0, desiredProfile.fsr4RuntimeEnabled,]]
     "link enabling retains the pending FSR runtime selection")
 forbid_contract("${_link_setter}" [[GetConfiguredUpscaleMethodForTransition()]]
     "pending method selection on link enable")
-require_contract("${_link_setter}" [[if (!globals::game::isVR) return false;]]
-    "link setter is VR-only")
 require_contract("${_link_setter}"
     [[if (result.disposition == UpscalingTransitionApplyDisposition::Rejected) return false; } } settings.renderScaleLinkedToUpscaling = a_enabled; return true;]]
     "link preference changes only after accepted enabling; unlinking is preference-only")
@@ -286,8 +278,6 @@ require_contract("${_devbench_setter}"
 require_contract("${_devbench_setter}"
     [[return RunOnMainThread([enabled = a_args["enabled"].get<bool>()]()]]
     "DevBench uses the main-thread settings boundary")
-require_contract("${_devbench_setter}" [[if (!globals::game::isVR)]]
-    "DevBench rejects non-VR sessions")
 require_contract("${_devbench_setter}" [[!globals::state->IsDeveloperMode()]]
     "DevBench retains developer-mode admission")
 require_contract("${_devbench_setter}" [[!upscaling.GetVRRenderScaleStressSessionSnapshot().active]]
@@ -323,7 +313,7 @@ forbid_contract("${_configured_api}" [[GetPendingVRRenderScaleDesiredProfile()]]
 section("${_legacy_api}" [[inline void CSInterface001::SetUpscalePreset(]]
     [[inline bool CSInterface001::GetLightLimitFixContactShadowsEnabled()]] _legacy_preset)
 require_contract("${_legacy_preset}"
-    [[globals::game::isVR ? upscaling.GetVRRenderScaleModePreference() :]]
+    [[upscaling.GetVRRenderScaleModePreference()]]
     "legacy preset edits preserve VR preference across native AA")
 section("${_legacy_api}" [[inline void CSInterface001::SetDLSSProfile(]]
     [[inline bool CSInterface001::GetRenderAtUpscaleResEnabled()]] _legacy_profile)
@@ -333,7 +323,7 @@ require_contract("${_legacy_profile}"
 section("${_legacy_api}" [[inline void CSInterface001::SetUpscaleMethod(]]
     [[inline void CSInterface001::SetVRUpscalingTransitionProfileForMethod(]] _legacy_method)
 require_contract("${_legacy_method}"
-    [[globals::game::isVR ? upscaling.GetVRRenderScaleModePreference() :]]
+    [[upscaling.GetVRRenderScaleModePreference()]]
     "legacy method edits preserve VR preference")
 forbid_contract("${_legacy_api}" [[GetVRRenderScalePreferenceForSelection]]
     "legacy API explicit preferences")

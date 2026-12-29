@@ -214,7 +214,6 @@ namespace globals
 	}
 	namespace game
 	{
-		bool isVR = true;
 	}
 }
 

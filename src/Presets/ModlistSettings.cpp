@@ -21,7 +21,7 @@ namespace Presets::ModlistSettings
 						"VRNeuralRenderingToggleKeys", "VROverlayCloseKeys", "VROverlayOpenKeys", "WandAimPitchTrimDegrees", "attachMode",
 						"comboTimeout", "dragHighlightColor", "kAutoHideSeconds", "menuOverlayPath", "mouseDeadzone", "mouseSpeed" } },
 			{ "Performance Overlay", { "BackgroundOpacity", "Position", "PositionSet", "ShowBorder", "ShowCSPasses", "ShowDrawCalls",
-										 "ShowFPS", "ShowInOverlay", "ShowPostFGFrameTimeGraph", "ShowPreFGFrameTimeGraph", "ShowRenderTargets", "ShowVRAM", "TextSize" } },
+										 "ShowFPS", "ShowInOverlay", "ShowPreFGFrameTimeGraph", "ShowRenderTargets", "ShowVRAM", "TextSize" } },
 			{ "Weather Picker", { "Enabled", "Position", "PositionSet", "ShowInOverlay" } }
 		};
 

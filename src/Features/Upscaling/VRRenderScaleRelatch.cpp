@@ -106,8 +106,6 @@ namespace UpscalingDetail
 
 void Upscaling::RequestPostLoadRuntimeReset()
 {
-	if (!globals::game::isVR)
-		return;
 	// Publish the recovery owner in the same latest-wins queue transaction that
 	// creates it. Otherwise two load callbacks can finish Begin in one order and
 	// store their epochs in the reverse order.
@@ -172,8 +170,6 @@ void Upscaling::RequestPerfModeRenderTargetRecreate(
 	uint32_t a_minDelayFrames,
 	bool a_providerNeutralNativeRecovery)
 {
-	if (!globals::game::isVR)
-		return;
 
 	if (IsOpenCompositeUpscalingBlocked() &&
 		!a_providerNeutralNativeRecovery)
@@ -583,7 +579,7 @@ bool Upscaling::RequiresVRRenderScaleRelatchFrameBoundary() const
 
 bool Upscaling::RequiresVRRenderScaleRelatchFrameBoundaryLocked() const
 {
-	if (!globals::game::isVR || !pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
+	if (!pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
 		pendingPerfModeRenderTargetRecreateRecoveryEpoch.load(std::memory_order_acquire) != 0 ||
 		pendingPerfModeRenderTargetRecreateForcePhysical.load(std::memory_order_acquire) ||
 		postLoadRuntimeResetPending.load(std::memory_order_acquire) || IsSubmitStageDeviceLost())
@@ -683,7 +679,7 @@ Upscaling::VRVendorResourceResetResult Upscaling::PollVRRenderScaleRelatchDrain(
 
 void Upscaling::ServiceVRRenderScaleRelatchAtFrameBoundary()
 {
-	if (!globals::game::isVR || !globals::state || g_vrRelatchFrameBoundaryActive)
+	if (!globals::state || g_vrRelatchFrameBoundaryActive)
 		return;
 	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
 	const auto epoch = pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire);
@@ -743,8 +739,6 @@ void Upscaling::ServiceVRRenderScaleRelatchAtFrameBoundary()
 
 bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 {
-	if (!globals::game::isVR)
-		return true;
 	if (!pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire)) {
 		if (vrRenderScaleRelatchDrainEpoch.load(std::memory_order_acquire) != 0) {
 			const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
@@ -3274,7 +3268,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 		const bool exactInactiveFoveatedCenterDLSSAllocationReady = [&]() {
 			const auto& cache = foveatedRectCache;
 			if (!inactiveDLSSAllocationContractReady ||
-				!cache.IsStereo() || !cache.Plan().IsValid() ||
+				!cache.Plan().IsValid() ||
 				!cache.MatchesExtent(perfMode.trueHMDEyeWidth, perfMode.trueHMDEyeHeight, perfMode.trueHMDEyeWidth, perfMode.trueHMDEyeHeight)) {
 				return false;
 			}

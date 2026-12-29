@@ -11,7 +11,7 @@ This does not call SKSEPlugin_Load or validate rendering or shutdown.
 param(
     [Parameter(Mandatory)][string] $Dll,
     [Parameter(Mandatory)][string] $GameRoot,
-    [ValidateSet('SE', 'AE', 'VR')][string] $Runtime = 'VR',
+    [ValidateSet('VR')][string] $Runtime = 'VR',
     [string] $RuntimeVersion,
     [string] $Manifest,
     [ValidateRange(1, 1000)][int] $Runs = 30,
@@ -168,7 +168,7 @@ try {
     if (-not $gameDirectory.PSIsContainer) { throw 'GameRoot must be a directory.' }
     $GameRoot = $gameDirectory.FullName
     $summary.gameRoot = $GameRoot
-    $gameExecutable = Join-Path $GameRoot $(if ($Runtime -eq 'VR') { 'SkyrimVR.exe' } else { 'SkyrimSE.exe' })
+    $gameExecutable = Join-Path $GameRoot 'SkyrimVR.exe'
     $observedVersion = $null
     if (Test-Path -LiteralPath $gameExecutable -PathType Leaf) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($gameExecutable)
@@ -180,21 +180,12 @@ try {
     }
     if ($RuntimeVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'RuntimeVersion must contain four numeric components.' }
     $version = [version] $RuntimeVersion
-    if ($version.Major -ne 1 -or $version.Build -gt 65535 -or $version.Revision -gt 65535 -or
-        ($Runtime -eq 'VR' -and $version -ne [version] '1.4.15.0') -or
-        ($Runtime -eq 'SE' -and $version.Minor -ne 5) -or
-        ($Runtime -eq 'AE' -and ($version.Minor -lt 6 -or $version.Minor -gt 65535))) {
-        throw 'RuntimeVersion does not match the selected SE, AE or VR family.'
-    }
+    if ($version -ne [version] '1.4.15.0') { throw 'Skyrim VR 1.4.15.0 is required.' }
     if ($observedVersion -and $version -ne $observedVersion) { throw 'RuntimeVersion differs from the game executable.' }
     $RuntimeVersion = $version.ToString(4)
     $summary.runtimeVersion = $RuntimeVersion
     $summary.runtimeVersionSource = $(if ($observedVersion) { 'game-executable' } else { 'explicit' })
-    $libraryName = switch ($Runtime) {
-        'VR' { 'version-' + $RuntimeVersion.Replace('.', '-') + '.csv' }
-        'SE' { 'version-' + $RuntimeVersion.Replace('.', '-') + '.bin' }
-        'AE' { 'versionlib-' + $RuntimeVersion.Replace('.', '-') + '.bin' }
-    }
+    $libraryName = 'version-' + $RuntimeVersion.Replace('.', '-') + '.csv'
     $libraryPath = Join-Path $GameRoot ('Data/SKSE/Plugins/' + $libraryName)
     $libraryLock = [IO.File]::Open($libraryPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     $dllLock = [IO.File]::Open($Dll, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)

@@ -221,37 +221,35 @@ int main(int argc, char**) {
                           excluded_defines=builder.SHIPPED_CACHE_PROFILE.excluded_defines | other_features)
         compared = 0
         with tempfile.TemporaryDirectory(prefix="csx-water-cache-identity-") as temporary:
-            for runtime, config_name in (("SE", "shader-validation.yaml"), ("VR", "shader-validation-vr.yaml")):
-                for reversed_depth in (False, True):
-                    for unified in (False, True):
-                        with self.subTest(runtime=runtime, reversed=reversed_depth, unified=unified):
-                            filtered = builder.filter_profile_defines(
-                                ROOT / ".github/configs" / config_name, Path(temporary) / "config.yaml", yaml,
-                                replace(profile, global_defines=("UNIFIED_WATER",) if unified else ()),
-                                feature_states={"ReverseZ": reversed_depth},
-                                reverse_z_enabled=reversed_depth,
-                                additional_excluded_defines=frozenset({"UNIFIED_WATER"}),
-                            )
-                            tasks = [task for task in parse_shader_configs(str(filtered)) if task[0] == "Water.hlsl"]
-                            self.assertTrue(tasks)
-                            requests = "".join(
-                                f"{int(entry.rsplit(':', 1)[1], 16)} {int(reversed_depth)} {int(unified)} 1 {int(stage == 'PSHADER')}\n"
-                                for _, stage, entry, _ in tasks)
-                            result = subprocess.run([str(self.executable), "macros"], input=requests,
-                                                    capture_output=True, text=True, timeout=30)
-                            self.assertEqual(result.returncode, 0, result.stderr)
-                            lines = result.stdout.splitlines()
-                            self.assertEqual(len(lines), len(tasks))
-                            for task, line in zip(tasks, lines):
-                                source, stage, entry, _ = task
-                                descriptor, *macros = line.split()
-                                self.assertEqual(int(descriptor), int(entry.rsplit(':', 1)[1], 16), entry)
-                                macros.append(stage + "=")
-                                if runtime == "VR":
-                                    macros.append("VR=")
-                                runtime_task = (source, stage, entry, macros)
-                                self.assertEqual(compile_task_defines([runtime_task]), compile_task_defines([task]), entry)
-                                compared += 1
+            for reversed_depth in (False, True):
+                for unified in (False, True):
+                    with self.subTest(reversed=reversed_depth, unified=unified):
+                        filtered = builder.filter_profile_defines(
+                            ROOT / ".github/configs" / "shader-validation-vr.yaml", Path(temporary) / "config.yaml", yaml,
+                            replace(profile, global_defines=("UNIFIED_WATER",) if unified else ()),
+                            feature_states={"ReverseZ": reversed_depth},
+                            reverse_z_enabled=reversed_depth,
+                            additional_excluded_defines=frozenset({"UNIFIED_WATER"}),
+                        )
+                        tasks = [task for task in parse_shader_configs(str(filtered)) if task[0] == "Water.hlsl"]
+                        self.assertTrue(tasks)
+                        requests = "".join(
+                            f"{int(entry.rsplit(':', 1)[1], 16)} {int(reversed_depth)} {int(unified)} 1 {int(stage == 'PSHADER')}\n"
+                            for _, stage, entry, _ in tasks)
+                        result = subprocess.run([str(self.executable), "macros"], input=requests,
+                                                capture_output=True, text=True, timeout=30)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        lines = result.stdout.splitlines()
+                        self.assertEqual(len(lines), len(tasks))
+                        for task, line in zip(tasks, lines):
+                            source, stage, entry, _ = task
+                            descriptor, *macros = line.split()
+                            self.assertEqual(int(descriptor), int(entry.rsplit(':', 1)[1], 16), entry)
+                            macros.append(stage + "=")
+                            macros.append("VR=")
+                            runtime_task = (source, stage, entry, macros)
+                            self.assertEqual(compile_task_defines([runtime_task]), compile_task_defines([task]), entry)
+                            compared += 1
         print(f"Water cache identity: {compared} runtime/builder macro arrays matched")
 
 

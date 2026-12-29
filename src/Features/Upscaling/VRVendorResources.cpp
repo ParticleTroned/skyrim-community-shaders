@@ -214,22 +214,6 @@ namespace UpscalingDetail
 		return true;
 	}
 
-	D3D11_TEXTURE2D_DESC BuildFlatRuntimeFsrDepthDesc(
-		const D3D11_TEXTURE2D_DESC& a_mainDesc)
-	{
-		D3D11_TEXTURE2D_DESC depthDesc{};
-		depthDesc.Width = a_mainDesc.Width;
-		depthDesc.Height = a_mainDesc.Height;
-		depthDesc.MipLevels = 1;
-		depthDesc.ArraySize = 1;
-		depthDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		depthDesc.SampleDesc.Count = 1;
-		depthDesc.Usage = D3D11_USAGE_DEFAULT;
-		depthDesc.BindFlags =
-			D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		return depthDesc;
-	}
-
 	std::optional<bool> GetDLSSColorResourceHDR(ID3D11Resource* a_resource)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
@@ -478,61 +462,6 @@ void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 		}
 	}
 
-	// The D3D11/D3D12 runtime bridge cannot portably share the game's
-	// R24G8_TYPELESS depth allocation. Encode flat runtime FSR depth into the
-	// same typed R32_FLOAT format already used by the VR path.
-	if (!globals::game::isVR &&
-		a_upscalemethod == UpscaleMethod::kFSR &&
-		fidelityFX.ShouldUseRuntimeUpscalerForFSR()) {
-		D3D11_TEXTURE2D_DESC mainDesc{};
-		REX::W32::AsReal(main.texture)->GetDesc(&mainDesc);
-		const auto depthDesc = BuildFlatRuntimeFsrDepthDesc(mainDesc);
-		if (runtimeFsrDepthTexture &&
-			!IsCommonVendorTextureCompatible(runtimeFsrDepthTexture, depthDesc)) {
-			unbindOnceForReplacement();
-			DestroyTexture(runtimeFsrDepthTexture);
-		}
-
-		if (!runtimeFsrDepthTexture) {
-			D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
-			depthSrvDesc.Format = depthDesc.Format;
-			depthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			depthSrvDesc.Texture2D.MipLevels = 1;
-
-			D3D11_UNORDERED_ACCESS_VIEW_DESC depthUavDesc{};
-			depthUavDesc.Format = depthDesc.Format;
-			depthUavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-
-			runtimeFsrDepthTexture =
-				new Texture2D(depthDesc, "Upscaling::RuntimeFsrDepth");
-			runtimeFsrDepthTexture->CreateSRV(depthSrvDesc);
-			runtimeFsrDepthTexture->CreateUAV(depthUavDesc);
-		}
-	}
-
-	// Motion vector copy texture is used by DLSS and FSR encode pass.
-	if (!globals::game::isVR &&
-		(a_upscalemethod == UpscaleMethod::kDLSS ||
-			a_upscalemethod == UpscaleMethod::kFSR)) {
-		auto& motionVector = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-		D3D11_TEXTURE2D_DESC motionTexDesc{};
-		REX::W32::AsReal(motionVector.texture)->GetDesc(&motionTexDesc);
-		if (motionVectorCopyTexture &&
-			!IsCommonVendorTextureCompatible(motionVectorCopyTexture, motionTexDesc)) {
-			unbindOnceForReplacement();
-			DestroyTexture(motionVectorCopyTexture);
-		}
-		if (!motionVectorCopyTexture) {
-			texDesc.Format = motionTexDesc.Format;
-			srvDesc.Format = texDesc.Format;
-			uavDesc.Format = texDesc.Format;
-
-			motionVectorCopyTexture = new Texture2D(motionTexDesc, "Upscaling::MotionVectorCopy");
-			motionVectorCopyTexture->CreateSRV(srvDesc);
-			motionVectorCopyTexture->CreateUAV(uavDesc);
-		}
-	}
-
 	// Shared DLSS sharpener texture - matches kMAIN format for HDR sharpening
 	if (a_upscalemethod == UpscaleMethod::kDLSS) {
 		REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
@@ -575,10 +504,8 @@ void Upscaling::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 
 	// Motion vector copy texture is used by DLSS/FSR - destroy when switching away from both.
 	if (a_upscalemethod != UpscaleMethod::kDLSS && a_upscalemethod != UpscaleMethod::kFSR) {
-		DestroyTexture(motionVectorCopyTexture);
 	}
 	if (a_upscalemethod != UpscaleMethod::kFSR) {
-		DestroyTexture(runtimeFsrDepthTexture);
 	}
 
 	// Shared DLSS sharpener texture is only needed for DLSS.
@@ -607,8 +534,6 @@ void Upscaling::DestroyCommonUpscalingTextures()
 	InvalidateFrameScopedUpscalingState();
 	DestroyTexture(reactiveMaskTexture);
 	DestroyTexture(transparencyCompositionMaskTexture);
-	DestroyTexture(motionVectorCopyTexture);
-	DestroyTexture(runtimeFsrDepthTexture);
 	DestroyTexture(sharpenerTexture);
 	DestroySubmitStageDLSSSharpenerTextures();
 }
@@ -666,13 +591,6 @@ void Upscaling::PublishCommonVendorResourceContract(
 	contract.mainUAV = REX::W32::AsReal(main.UAV);
 	contract.reactiveMask = captureTexture(reactiveMaskTexture);
 	contract.transparencyMask = captureTexture(transparencyCompositionMaskTexture);
-	if (!globals::game::isVR) {
-		contract.motionVectors = captureTexture(motionVectorCopyTexture);
-		if (a_upscaleMethod == UpscaleMethod::kFSR &&
-			fidelityFX.ShouldUseRuntimeUpscalerForFSR()) {
-			contract.runtimeFsrDepth = captureTexture(runtimeFsrDepthTexture);
-		}
-	}
 	if (a_upscaleMethod == UpscaleMethod::kDLSS)
 		contract.sharpener = captureTexture(sharpenerTexture);
 
@@ -737,15 +655,6 @@ bool Upscaling::IsCommonVendorResourceContractCurrent(
 		return false;
 	}
 
-	if (!globals::game::isVR) {
-		if (!matchesTexture(contract.motionVectors, motionVectorCopyTexture))
-			return false;
-		if (a_upscaleMethod == UpscaleMethod::kFSR &&
-			fidelityFX.ShouldUseRuntimeUpscalerForFSR() &&
-			!matchesTexture(contract.runtimeFsrDepth, runtimeFsrDepthTexture)) {
-			return false;
-		}
-	}
 
 	const bool current =
 		a_upscaleMethod != UpscaleMethod::kDLSS ||
@@ -813,22 +722,6 @@ bool Upscaling::AreCommonVendorTexturesReady(UpscaleMethod a_upscaleMethod, std:
 		return false;
 	}
 
-	if (!globals::game::isVR) {
-		const auto& motionVector = targets[RE::RENDER_TARGETS::kMOTION_VECTOR];
-		if (!REX::W32::AsReal(motionVector.texture))
-			return fail("motion vector: missing engine texture");
-		D3D11_TEXTURE2D_DESC motionDesc{};
-		REX::W32::AsReal(motionVector.texture)->GetDesc(&motionDesc);
-		if (!checkTexture("motion vector copy", motionVectorCopyTexture, motionDesc))
-			return false;
-
-		if (a_upscaleMethod == UpscaleMethod::kFSR &&
-			fidelityFX.ShouldUseRuntimeUpscalerForFSR()) {
-			const auto depthDesc = BuildFlatRuntimeFsrDepthDesc(mainDesc);
-			if (!checkTexture("FSR depth", runtimeFsrDepthTexture, depthDesc))
-				return false;
-		}
-	}
 
 	mainDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	return a_upscaleMethod != UpscaleMethod::kDLSS ||
@@ -859,7 +752,6 @@ bool Upscaling::CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 	const DXGI_FORMAT colorOutFormat = colorSrcDesc.Format;
 	const bool requiresColorOutRTV = presentationOutputActive;
 	const bool useStableFSRInputBounds =
-		globals::game::isVR &&
 		GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR;
 	const uint32_t allocationInWidth = useStableFSRInputBounds ? std::max(inWidth, outWidth) : inWidth;
 	const uint32_t allocationInHeight = useStableFSRInputBounds ? std::max(inHeight, outHeight) : inHeight;
@@ -1013,7 +905,6 @@ void Upscaling::EnsureVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 	const DXGI_FORMAT expectedColorOutFormat = colorSrcDesc.Format;
 	const bool requiresColorOutRTV = presentationOutputActive;
 	const bool useStableFSRInputBounds =
-		globals::game::isVR &&
 		GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR;
 	const uint32_t allocationInWidth = useStableFSRInputBounds ? std::max(inWidth, outWidth) : inWidth;
 	const uint32_t allocationInHeight = useStableFSRInputBounds ? std::max(inHeight, outHeight) : inHeight;
@@ -1298,8 +1189,6 @@ bool Upscaling::PreparePerEyeInputs(ID3D11Resource* colorSrc, ID3D11Resource* de
 	const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions)
 {
 	InvalidatePreparedEyeInputs();
-	if (!globals::game::isVR)
-		return false;
 
 	auto state = globals::state;
 	auto context = globals::d3d::context;
@@ -1502,7 +1391,7 @@ bool Upscaling::AreActiveVRIntermediateTexturesCompatible(
 	uint32_t a_contractGeneration,
 	const UpscalingTextures::VRInputSourceDescriptions* a_sourceDescriptions) const
 {
-	if (HasQuarantinedVRGuideInputs() || !globals::game::isVR ||
+	if (HasQuarantinedVRGuideInputs() ||
 		!IsVendorUpscalingMethod(a_upscaleMethod) ||
 		!a_inputWidth || !a_inputHeight || !a_outputWidth || !a_outputHeight ||
 		!a_colorSource || !a_motionVectorSource || !a_reactiveSource || !a_transparencySource) {
@@ -1651,7 +1540,7 @@ bool Upscaling::FinalizePerEyeOutputs(ID3D11Resource* colorDst, uint32_t eyeWidt
 	uint32_t eyeWidthOut, uint32_t eyeHeightOut, const UpscalingTextures::TextureSourceDescription* destination)
 {
 	auto* context = globals::d3d::context;
-	if (!globals::game::isVR || !globals::state || !context || !colorDst || IsSubmitStageDeviceLost())
+	if (!globals::state || !context || !colorDst || IsSubmitStageDeviceLost())
 		return false;
 
 	CS_GPU_PASS("Upscaling::FinalizePerEyeOutputs");

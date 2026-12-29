@@ -302,7 +302,12 @@ struct ShaderCache
 	std::unordered_map<int, int> shaderMap, hlslToShaderMap;
 	std::unordered_set<int> deferredEvictions;
 	std::atomic_uint64_t deferredEvictionCount{ 0 };
-	void Clear();
+	enum class ClearReason
+	{
+		Explicit,
+		FeatureChange
+	};
+	void Clear(ClearReason a_reason = ClearReason::Explicit);
 	bool IsDiskCacheActive() const { return false; }
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration) const;
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration, RE::BSShader::Type a_type) const;
@@ -322,6 +327,7 @@ struct Feature
 	bool loaded = true;
 	unsigned clears = 0;
 	void (*onClear)() = nullptr;
+	void ClearShaderCacheScoped() { ClearShaderCache(); }
 	void ClearShaderCache()
 	{
 		++clears;

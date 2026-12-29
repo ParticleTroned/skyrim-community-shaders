@@ -96,33 +96,33 @@ void InteriorSun::PostPostLoad()
 	// Hooks must honor the startup preference before any guarded render prepass.
 	runtimeEnabled.store(settings.Enabled, std::memory_order_release);
 	// Hooks and patch to enable directional lighting for interiors
-	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(35562, 36561).address() + REL::Relocate(0x399, 0x37D, 0x639));
-	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(35562, 36561).address() + REL::Relocate(0x3AE, 0x392, 0x64E));
-	REL::safe_fill(REL::RelocationID(35562, 36561).address() + REL::Relocate(0x397, 0x37B, 0x637), REL::NOP, 2);
+	stl::write_thunk_call<GetWorldSpace>(REL::ID(35562).address() + 0x639);
+	stl::write_thunk_call<GetWorldSpace>(REL::ID(35562).address() + 0x64E);
+	REL::safe_fill(REL::ID(35562).address() + 0x637, REL::NOP, 2);
 
 	// Hook for overriding the rooms and portals passed to the directional light culling step to fix light leaking through unrendered geometry
-	stl::detour_thunk<DirShadowLightCulling>(REL::RelocationID(101498, 108492));
+	stl::detour_thunk<DirShadowLightCulling>(REL::ID(101498));
 
 	// Hooks and patches in AIProcess::CalculateLightValue to force interior cells with directional lights to perform raycast checks
-	REL::safe_fill(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x1E7, 0x1F1), REL::NOP, REL::Module::IsAE() ? 2 : 6);
-	stl::write_thunk_call<GetWorldSpace>(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x1ED, 0x1F3));
-	REL::safe_fill(REL::RelocationID(38900, 39946).address() + REL::Relocate(0x2CA, 0x22B), REL::NOP, REL::Module::IsAE() ? 6 : 2);
+	REL::safe_fill(REL::ID(38900).address() + 0x1E7, REL::NOP, 6);
+	stl::write_thunk_call<GetWorldSpace>(REL::ID(38900).address() + 0x1ED);
+	REL::safe_fill(REL::ID(38900).address() + 0x2CA, REL::NOP, 2);
 
-	gShadowDistance = reinterpret_cast<float*>(REL::RelocationID(528314, 415263).address());
-	gInteriorShadowDistance = reinterpret_cast<float*>(REL::RelocationID(513755, 391724).address());
+	gShadowDistance = reinterpret_cast<float*>(REL::ID(528314).address());
+	gInteriorShadowDistance = reinterpret_cast<float*>(REL::ID(513755).address());
 	vanillaInteriorShadowDistance = *gInteriorShadowDistance;
 	fFirstSliceDistance = RE::GetINISetting("fFirstSliceDistance:Display");
 	if (!fFirstSliceDistance)
 		logger::warn("[Interior Sun] fFirstSliceDistance:Display not found; single shadow cascade mode is unavailable");
 
 	// Patches BSShadowDirectionalLight::SetFrameCamera to read the correct shadow distance value in interior cells
-	const std::uintptr_t address = REL::RelocationID(101499, 108496).address() + REL::Relocate(0xD62, 0xE6C, 0xE72);
+	const std::uintptr_t address = REL::ID(101499).address() + 0xE72;
 	const std::int32_t displacement = static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(gShadowDistance) - (address + 8));
 	REL::safe_write(address + 4, &displacement, sizeof(displacement));
 
 	stl::write_vfunc<0x10, BSShadowDirectionalLight_UpdateCamera>(RE::VTABLE_BSShadowDirectionalLight[0]);
 
-	rasterStateCullMode = globals::game::isVR ? &globals::game::shadowState->GetVRRuntimeData().rasterStateCullMode : &globals::game::shadowState->GetRuntimeData().rasterStateCullMode;
+	rasterStateCullMode = &globals::game::shadowState->GetVRRuntimeData().rasterStateCullMode;
 	SetRuntimeEnabled(settings.Enabled);
 
 	logger::info("[Interior Sun] Installed hooks");
@@ -364,6 +364,6 @@ bool InteriorSun::BSShadowDirectionalLight_UpdateCamera::thunk(RE::BSShadowDirec
 void InteriorSun::SetShadowDistance(bool inInterior)
 {
 	using func_t = decltype(SetShadowDistance);
-	static REL::Relocation<func_t> func{ REL::RelocationID(98978, 105631).address() };
+	static REL::Relocation<func_t> func{ REL::ID(98978).address() };
 	func(inInterior);
 }

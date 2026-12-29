@@ -584,12 +584,12 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 		void VerifyPatchCulling(const std::filesystem::path& root)
 		{
 			uint64_t triangles = 0, removed = 0;
-			const auto compare = [&](Parameters parameters, CullingCase view, bool vr, bool lighting, bool reversed, bool offset = false, float cullMode = 1) {
+			const auto compare = [&](Parameters parameters, CullingCase view, bool lighting, bool reversed, bool offset = false, float cullMode = 1) {
 				parameters.eye[3] = offset ? 5.0f : 0.0f;
 				parameters.origin[3] = 0;
-				const auto reference = CaptureNativeContract(root, parameters, vr, lighting, offset, reversed, false, 0, false, nullptr, &view);
+				const auto reference = CaptureNativeContract(root, parameters, lighting, offset, reversed, false, 0, false, nullptr, &view);
 				parameters.origin[3] = cullMode;
-				const auto culled = CaptureNativeContract(root, parameters, vr, lighting, offset, reversed, false, 0, false, nullptr, &view);
+				const auto culled = CaptureNativeContract(root, parameters, lighting, offset, reversed, false, 0, false, nullptr, &view);
 				size_t retained = 0;
 				for (size_t i = 0; i < reference.size(); i += 3) {
 					bool equal = retained + 3 <= culled.size();
@@ -599,7 +599,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					if (equal)
 						retained += 3;
 					else
-						Check(!TriangleMayBeVisible(reference.data() + i, vr && view.stereo != 0, cullMode >= 4), "Culling removed or changed a potentially visible triangle");
+						Check(!TriangleMayBeVisible(reference.data() + i, view.stereo != 0, cullMode >= 4), "Culling removed or changed a potentially visible triangle");
 				}
 				Check(retained == culled.size(), "Culling changed retained domain output");
 				triangles += reference.size() / 3;
@@ -618,40 +618,39 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					for (auto& projection : view.projection)
 						projection[2] = { 0, 0, 0, reversed ? 5.5f : -4.5f };
 					view.eyeClip.fill({ 0, 0, reversed ? -1.0f : 1.0f, reversed ? 1.0f : 0.0f });
-					const auto offset = compare(parameters, view, true, false, reversed, true, cullMode);
+					const auto offset = compare(parameters, view, false, reversed, true, cullMode);
 					Check(offset.first == offset.second, "Offset-depth stereo clip plane removed visible terrain");
 					view.shadow = 2;
 					for (auto& projection : view.projection)
 						projection[2] = { 0, 0, 0, -2 };
 					view.eyeClip.fill({ 0, 0, 1, 0.5f });
-					const auto clamped = compare(parameters, view, true, false, reversed, false, cullMode);
+					const auto clamped = compare(parameters, view, false, reversed, false, cullMode);
 					Check(clamped.first == clamped.second, "Clamped-shadow stereo clip plane removed visible terrain");
 				}
 			for (float cullMode : { 1.0f, 7.0f }) {
-				for (bool vr : { false, true })
-					for (bool lighting : { false, true })
-						for (bool reversed : { false, true })
-							for (uint32_t shadow = 0; shadow < (lighting ? 1u : 4u); ++shadow) {
-								for (float shift : { 0.0f, 1.2f, 4.0f }) {
-									auto view = CullView(shift);
-									view.shadow = shadow;
-									const auto [before, after] = compare(parameters, view, vr, lighting, reversed, false, cullMode);
-									if (shadow != 3)
-										Check(shift == 0 ? after == before : (shift == 4 ? after == 0 : after > 0 && after < before), "Synthetic visibility case did not exercise expected culling");
-								}
-								if (shadow == 0 && !lighting)
-									compare(parameters, CullView(1.2f), vr, lighting, reversed, true, cullMode);
+				for (bool lighting : { false, true })
+					for (bool reversed : { false, true })
+						for (uint32_t shadow = 0; shadow < (lighting ? 1u : 4u); ++shadow) {
+							for (float shift : { 0.0f, 1.2f, 4.0f }) {
+								auto view = CullView(shift);
+								view.shadow = shadow;
+								const auto [before, after] = compare(parameters, view, lighting, reversed, false, cullMode);
+								if (shadow != 3)
+									Check(shift == 0 ? after == before : (shift == 4 ? after == 0 : after > 0 && after < before), "Synthetic visibility case did not exercise expected culling");
 							}
-				for (bool vr : { false, true }) {
+							if (shadow == 0 && !lighting)
+								compare(parameters, CullView(1.2f), lighting, reversed, true, cullMode);
+						}
+				{
 					auto view = CullView(4);
 					view.missingBounds = true;
-					compare(parameters, view, vr, false, false, false, cullMode);
+					compare(parameters, view, false, false, false, cullMode);
 					view = CullView(4);
 					view.projection[0][0][0] = std::numeric_limits<float>::quiet_NaN();
-					compare(parameters, view, vr, false, false, false, cullMode);
+					compare(parameters, view, false, false, false, cullMode);
 					view = CullView();
 					view.stereo = 0;
-					compare(parameters, view, vr, false, false, false, cullMode);
+					compare(parameters, view, false, false, false, cullMode);
 				}
 				for (float translation : { 100000.0f, 10000000.0f, 1000000000.0f }) {
 					auto view = CullView(1.2f, 1.0f / 512);
@@ -660,12 +659,12 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 						projection[0][3] -= translation / 512;
 						projection[1][3] += translation / 512;
 					}
-					compare(parameters, view, true, true, false, false, cullMode);
+					compare(parameters, view, true, false, false, cullMode);
 				}
 				for (uint32_t eye = 0; eye < 2; ++eye) {
 					auto view = CullView(4);
 					view.projection[eye] = CullView().projection[eye];
-					const auto [before, after] = compare(parameters, view, true, false, false, false, cullMode);
+					const auto [before, after] = compare(parameters, view, false, false, false, cullMode);
 					Check(cullMode == 1 ? before == after : after * 2 == before, "Conservative union or aggressive per-eye rejection failed");
 				}
 				std::mt19937 random(9471);
@@ -688,23 +687,23 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					parameters.shape = { float(i % 3), float((i % 5) * 128), float(i % 3) * 0.5f, 0 };
 					parameters.range = { -64, -128, 0, i % 3 == 0 ? 160.0f : 0.0f };
 					parameters.previousRange = parameters.range;
-					compare(parameters, view, i % 2 != 0, i % 3 == 0, i % 4 == 0, false, cullMode);
+					compare(parameters, view, i % 3 == 0, i % 4 == 0, false, cullMode);
 				}
 				for (float depth : { -2.0f, 0.0f, 0.5f, 1.0f, 2.0f }) {
 					auto view = CullView();
 					for (auto& projection : view.projection)
 						projection[2] = { 0, 0, 0, depth };
 					parameters.quality = { 3, 8, 1, 0 };
-					const auto [before, after] = compare(parameters, view, true, false, false, false, cullMode);
+					const auto [before, after] = compare(parameters, view, false, false, false, cullMode);
 					Check(cullMode == 1 || (depth >= 0 && depth <= 1) ? before == after : after == 0, "Depth-only rejection did not match clipping");
-					compare(parameters, view, true, false, true, true, cullMode);
+					compare(parameters, view, false, true, true, cullMode);
 					view.shadow = 2;
-					compare(parameters, view, true, false, false, false, cullMode);
+					compare(parameters, view, false, false, false, cullMode);
 					view.shadow = 3;
-					compare(parameters, view, true, false, false, false, cullMode);
+					compare(parameters, view, false, false, false, cullMode);
 					view.shadow = 0;
 					if (cullMode > 1) {
-						const auto retained = compare(parameters, view, true, false, false, false, 3);
+						const auto retained = compare(parameters, view, false, false, false, 3);
 						Check(retained.first == retained.second, "Depth-clamp fallback removed depth-only patches");
 					}
 				}
@@ -787,7 +786,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 						for (uint32_t condition = 0; condition < 3; ++condition) {
 							const auto enabled = (condition + repeat) % 3;
 							parameters.origin[3] = enabled == 2 ? 7.0f : float(enabled);
-							CaptureNativeContract(root, parameters, true, false, false, false, false, 0, false, nullptr, &view);
+							CaptureNativeContract(root, parameters, false, false, false, false, 0, false, nullptr, &view);
 							const auto [ms, invocations] = MeasureCullingDraw();
 							timings[enabled].push_back(ms);
 							counts[enabled] = invocations;
@@ -883,7 +882,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 							const auto enabled = (condition + repeat) % conditions;
 							const auto chosen = selection[enabled];
 							parameters.origin[3] = chosen == 2 ? 7.0f : float(chosen);
-							CaptureNativeContract(root, parameters, true, false, false, false, false, 0, false, nullptr, &view);
+							CaptureNativeContract(root, parameters, false, false, false, false, 0, false, nullptr, &view);
 							auto* binding = grid.Get();
 							context->VSSetShaderResources(1, 1, &binding);
 							const auto [ms, invocations] = MeasureCullingDraw(256, 2, 256, 16);
@@ -916,22 +915,22 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			parameters.previousRange = { -32, -80, 0, 150 };
 			parameters.shape = { 1.65f, 192, 0.7f, 1 };
 			parameters.previousShape = { 0.6f, 384, 0.25f, 0 };
-			for (bool vr : { false, true }) {
-				std::cout << "Native Lighting/Utility contracts: " << (vr ? "VR" : "flat") << '\n';
-				const auto lighting = CaptureNativeContract(root, parameters, vr, true);
-				const auto utility = CaptureNativeContract(root, parameters, vr, false);
+			{
+				std::cout << "Native Lighting/Utility contracts: VR" << '\n';
+				const auto lighting = CaptureNativeContract(root, parameters, true);
+				const auto utility = CaptureNativeContract(root, parameters, false);
 				VerifyNormals(lighting, heights, parameters);
 				Check(lighting.size() == utility.size(), "Lighting and Utility tessellation differ");
 				std::array<bool, 2> eyes{};
 				for (size_t i = 0; i < lighting.size(); ++i) {
 					const auto& vertex = lighting[i];
 					const auto eye = static_cast<uint32_t>(vertex.native[3]);
-					Check(eye < (vr ? 2u : 1u), "Terrain domain stage changed the eye index");
+					Check(eye < 2u, "Terrain domain stage changed the eye index");
 					eyes[eye] = true;
 					Check(vertex.native == utility[i].native && vertex.position == utility[i].position,
 						"Material and depth passes produced different clip positions");
 					const float currentHeight = SurfaceHeight(heights, vertex.native, parameters, &texture);
-					const Vector expectedPosition{ (vertex.native[0] + eye * 3 + 1) * 0.002f * (vr ? 0.5f : 1.0f) + (vr ? (eye == 0 ? -0.5f : 0.5f) : 0.0f),
+					const Vector expectedPosition{ (vertex.native[0] + eye * 3 + 1) * 0.002f * 0.5f + (eye == 0 ? -0.5f : 0.5f),
 						(vertex.native[1] + eye * 2 - 2) * 0.003f, (currentHeight + 7) * 0.004f, 1 };
 					auto previous = parameters;
 					previous.range = parameters.previousRange;
@@ -954,10 +953,10 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 							  std::abs(utility[i].material[2] - material[3]) <= 0.0001f,
 						"Utility alpha-test coordinates or vertex alpha changed");
 				}
-				Check(eyes[0] && (!vr || eyes[1]), "Native contract test did not draw every eye");
+				Check(eyes[0] && (eyes[1]), "Native contract test did not draw every eye");
 				for (bool reversed : { false, true }) {
-					const auto depth = CaptureNativeContract(root, parameters, vr, false, false, reversed);
-					const auto offset = CaptureNativeContract(root, parameters, vr, false, true, reversed);
+					const auto depth = CaptureNativeContract(root, parameters, false, false, reversed);
+					const auto offset = CaptureNativeContract(root, parameters, false, true, reversed);
 					Check(depth.size() == offset.size(), "Offset depth changed the tessellated surface");
 					for (size_t i = 0; i < depth.size(); ++i) {
 						Check(depth[i].native == offset[i].native && depth[i].material == offset[i].material,
@@ -1014,7 +1013,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					settings.surface[0] *= maskAt(position, previous);
 					return SurfaceHeight(heights, position, settings, &texture);
 				};
-				const auto vertices = CaptureNativeContract(root, parameters, false, true, false, false, false, 0, false, &footprints);
+				const auto vertices = CaptureNativeContract(root, parameters, true, false, false, false, 0, false, &footprints);
 				size_t native = 0, fade = 0, normalChecks = 0;
 				for (const auto& vertex : vertices) {
 					const float mask = maskAt(vertex.native, false);
@@ -1051,63 +1050,62 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			const auto originalControls = controls;
 			const auto inputs = ControlVertices(heights, Columns, Rows, 14, 14);
 			const auto texture = TerrainTessellationSurface::BuildHeightTexture(heights);
-			for (bool vr : { false, true })
-				for (float mode : { 0.0f, 1.0f })
-					for (int history : { 0, 1, 2 }) {
-						const bool opening = history != 0;
-						std::cout << "Shared borders: VR=" << vr << ", mode=" << mode << ", history=" << history << '\n';
-						std::array<std::map<std::pair<float, float>, Vector>, 2> edges;
-						size_t moved = 0;
-						for (uint32_t side = 0; side < 2; ++side) {
-							Parameters parameters;
-							parameters.quality = { 3, 8, 0.5f, mode };
-							parameters.shape = parameters.previousShape = { 1.5f, 256, 0.5f, 1 };
-							parameters.previousSurface = parameters.surface;
-							const Vector nativeBounds{ side ? 0.0f : -2048.0f, -2048, side ? 2048.0f : 0.0f, 0 };
-							parameters.previousBounds = opening ? nativeBounds : parameters.bounds;
+			for (float mode : { 0.0f, 1.0f })
+				for (int history : { 0, 1, 2 }) {
+					const bool opening = history != 0;
+					std::cout << "Shared borders: , mode=" << mode << ", history=" << history << '\n';
+					std::array<std::map<std::pair<float, float>, Vector>, 2> edges;
+					size_t moved = 0;
+					for (uint32_t side = 0; side < 2; ++side) {
+						Parameters parameters;
+						parameters.quality = { 3, 8, 0.5f, mode };
+						parameters.shape = parameters.previousShape = { 1.5f, 256, 0.5f, 1 };
+						parameters.previousSurface = parameters.surface;
+						const Vector nativeBounds{ side ? 0.0f : -2048.0f, -2048, side ? 2048.0f : 0.0f, 0 };
+						parameters.previousBounds = opening ? nativeBounds : parameters.bounds;
+						if (!opening)
+							parameters.bounds = nativeBounds;
+						parameters.materialBlend[3] = opening ? 1.0f : 0.0f;
+						if (history == 2) {
+							parameters.surface[0] = 0.001f;
+							parameters.shape = { 0, 0, 0, 1 };
+							parameters.previousShape = { 2, 512, 1, 1 };
+							parameters.previousSurface[0] = side ? 0.0f : 1.0f;
+							parameters.previousBounds = side ? nativeBounds : parameters.bounds;
+						}
+						controls = CreateControls({ inputs.begin() + (side + 1) * 4, inputs.begin() + (side + 2) * 4 });
+						const auto vertices = CaptureNativeContract(root, parameters, true, false, false, false, 0, false, nullptr, nullptr, 1);
+						auto previous = parameters;
+						previous.bounds = parameters.previousBounds;
+						previous.surface = parameters.previousSurface;
+						previous.shape = parameters.previousShape;
+						previous.range = parameters.previousRange;
+						for (const auto& vertex : vertices) {
+							Check(std::abs(vertex.previous[2] - SurfaceHeight(heights, vertex.native, previous, &texture) - 11) < 0.003f,
+								"Joining or separating chunks lost the previous border surface");
+							if (vertex.native[0] != 0)
+								continue;
+							const auto key = std::pair{ vertex.native[1], vertex.native[3] };
+							const auto [found, inserted] = edges[side].try_emplace(key, vertex.position);
+							Check(inserted || found->second == vertex.position, "An edge contains inconsistent duplicate vertices");
+							const float difference = std::abs(vertex.position[2] - (vertex.native[2] + 7) * 0.004f);
+							moved += difference > 0.00002f;
 							if (!opening)
-								parameters.bounds = nativeBounds;
-							parameters.materialBlend[3] = opening ? 1.0f : 0.0f;
-							if (history == 2) {
-								parameters.surface[0] = 0.001f;
-								parameters.shape = { 0, 0, 0, 1 };
-								parameters.previousShape = { 2, 512, 1, 1 };
-								parameters.previousSurface[0] = side ? 0.0f : 1.0f;
-								parameters.previousBounds = side ? nativeBounds : parameters.bounds;
-							}
-							controls = CreateControls({ inputs.begin() + (side + 1) * 4, inputs.begin() + (side + 2) * 4 });
-							const auto vertices = CaptureNativeContract(root, parameters, vr, true, false, false, false, 0, false, nullptr, nullptr, 1);
-							auto previous = parameters;
-							previous.bounds = parameters.previousBounds;
-							previous.surface = parameters.previousSurface;
-							previous.shape = parameters.previousShape;
-							previous.range = parameters.previousRange;
-							for (const auto& vertex : vertices) {
-								Check(std::abs(vertex.previous[2] - SurfaceHeight(heights, vertex.native, previous, &texture) - 11) < 0.003f,
-									"Joining or separating chunks lost the previous border surface");
-								if (vertex.native[0] != 0)
-									continue;
-								const auto key = std::pair{ vertex.native[1], vertex.native[3] };
-								const auto [found, inserted] = edges[side].try_emplace(key, vertex.position);
-								Check(inserted || found->second == vertex.position, "An edge contains inconsistent duplicate vertices");
-								const float difference = std::abs(vertex.position[2] - (vertex.native[2] + 7) * 0.004f);
-								moved += difference > 0.00002f;
-								if (!opening)
-									Check(difference < 0.00002f, "Fallback borders must return to the native edge");
-							}
+								Check(difference < 0.00002f, "Fallback borders must return to the native edge");
 						}
-						if (edges[0] != edges[1]) {
-							std::cerr << "Edge counts " << edges[0].size() << ' ' << edges[1].size() << '\n';
-							for (const auto& [key, position] : edges[0]) {
-								const auto other = edges[1].find(key);
-								if (other == edges[1].end() || position != other->second)
-									std::cerr << "Edge mismatch y=" << key.first << " eye=" << key.second << " z=" << position[2] << " other=" << (other == edges[1].end() ? -999.0f : other->second[2]) << '\n';
-							}
-						}
-						Check(!edges[0].empty() && edges[0] == edges[1], "Adjacent chunks disagree on shared edge subdivision or positions");
-						Check(history != 1 || moved != 0, "Shared borders must actually displace the previously protected edge");
 					}
-			std::cout << "Shared borders: exact adjacent edges, fixed/adaptive, flat/VR, native fallback and motion history passed.\n";
+					if (edges[0] != edges[1]) {
+						std::cerr << "Edge counts " << edges[0].size() << ' ' << edges[1].size() << '\n';
+						for (const auto& [key, position] : edges[0]) {
+							const auto other = edges[1].find(key);
+							if (other == edges[1].end() || position != other->second)
+								std::cerr << "Edge mismatch y=" << key.first << " eye=" << key.second << " z=" << position[2] << " other=" << (other == edges[1].end() ? -999.0f : other->second[2]) << '\n';
+						}
+					}
+					Check(!edges[0].empty() && edges[0] == edges[1], "Adjacent chunks disagree on shared edge subdivision or positions");
+					Check(history != 1 || moved != 0, "Shared borders must actually displace the previously protected edge");
+				}
+			std::cout << "Shared borders: exact adjacent edges, fixed/adaptive, VR, native fallback and motion history passed.\n";
 			controls = originalControls;
 		}
 
@@ -1121,43 +1119,42 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			footprints.counts = { 1, 1, TerrainTessellationDecals::FootprintFade, 0 };
 			footprints.footprints[0] = { -300, -300, -200, -170 };
 			footprints.previousFootprints[0] = { -150, -300, -50, -170 };
-			for (bool vr : { false, true })
-				for (bool reversed : { false, true })
-					for (bool masked : { false, true })
-						for (float mode : { 0.0f, 1.0f }) {
-							parameters.quality[3] = mode;
-							const auto* masks = masked ? &footprints : nullptr;
-							const auto ground = CaptureNativeContract(root, parameters, vr, true, false, reversed, false, 0, false, masks);
-							const auto decal = CaptureNativeContract(root, parameters, vr, true, false, reversed, false, 0, true, masks);
-							const auto depth = CaptureNativeContract(root, parameters, vr, false, false, reversed, false, 0, true, masks);
-							Check(ground.size() == decal.size() && decal.size() == depth.size(), "Decals and ground must have identical tessellation sampling");
-							size_t inside = 0;
-							for (size_t i = 0; i < decal.size(); ++i) {
-								const auto& vertex = decal[i];
-								Check(vertex.native == ground[i].native && vertex.native == depth[i].native, "Projected patches differ from ground patches");
-								if (vertex.tangent[0] < -0.00001f || vertex.tangent[1] < -0.00001f || vertex.tangent[2] < -0.00001f)
-									continue;
-								++inside;
-								for (size_t component = 0; component < 4; ++component) {
-									const float clipOffset = component == 2 ? 0.004f : 0;
-									const float motionOffset = component == 2 ? 1.0f : 0;
-									Check(std::abs(vertex.position[component] - ground[i].position[component] - clipOffset) < 0.00003f,
-										"Decal projection detached from the tessellated ground");
-									Check(std::abs(vertex.position[component] - depth[i].position[component]) < 0.00003f,
-										"Decal material and depth passes disagree");
-									Check(std::abs(vertex.previous[component] - ground[i].previous[component] - motionOffset) < 0.003f,
-										"Decal motion lost the previous terrain surface");
-								}
-								Check(std::abs(vertex.material[0] - ground[i].material[0]) < 0.0001f &&
-										  std::abs(vertex.material[1] - ground[i].material[1]) < 0.0001f &&
-										  std::abs(vertex.material[3] - ground[i].material[3]) < 0.0001f,
-									"Clipped decal projection changed texture coordinates or alpha");
-								const float sum = vertex.tangent[0] + vertex.tangent[1] + vertex.tangent[2];
-								Check(std::abs(sum - 1) < 0.00001f, "Decal clipping barycentrics are not normalized");
+			for (bool reversed : { false, true })
+				for (bool masked : { false, true })
+					for (float mode : { 0.0f, 1.0f }) {
+						parameters.quality[3] = mode;
+						const auto* masks = masked ? &footprints : nullptr;
+						const auto ground = CaptureNativeContract(root, parameters, true, false, reversed, false, 0, false, masks);
+						const auto decal = CaptureNativeContract(root, parameters, true, false, reversed, false, 0, true, masks);
+						const auto depth = CaptureNativeContract(root, parameters, false, false, reversed, false, 0, true, masks);
+						Check(ground.size() == decal.size() && decal.size() == depth.size(), "Decals and ground must have identical tessellation sampling");
+						size_t inside = 0;
+						for (size_t i = 0; i < decal.size(); ++i) {
+							const auto& vertex = decal[i];
+							Check(vertex.native == ground[i].native && vertex.native == depth[i].native, "Projected patches differ from ground patches");
+							if (vertex.tangent[0] < -0.00001f || vertex.tangent[1] < -0.00001f || vertex.tangent[2] < -0.00001f)
+								continue;
+							++inside;
+							for (size_t component = 0; component < 4; ++component) {
+								const float clipOffset = component == 2 ? 0.004f : 0;
+								const float motionOffset = component == 2 ? 1.0f : 0;
+								Check(std::abs(vertex.position[component] - ground[i].position[component] - clipOffset) < 0.00003f,
+									"Decal projection detached from the tessellated ground");
+								Check(std::abs(vertex.position[component] - depth[i].position[component]) < 0.00003f,
+									"Decal material and depth passes disagree");
+								Check(std::abs(vertex.previous[component] - ground[i].previous[component] - motionOffset) < 0.003f,
+									"Decal motion lost the previous terrain surface");
 							}
-							Check(inside > 0, "Decal test did not cover any projected triangle interior");
+							Check(std::abs(vertex.material[0] - ground[i].material[0]) < 0.0001f &&
+									  std::abs(vertex.material[1] - ground[i].material[1]) < 0.0001f &&
+									  std::abs(vertex.material[3] - ground[i].material[3]) < 0.0001f,
+								"Clipped decal projection changed texture coordinates or alpha");
+							const float sum = vertex.tangent[0] + vertex.tangent[1] + vertex.tangent[2];
+							Check(std::abs(sum - 1) < 0.00001f, "Decal clipping barycentrics are not normalized");
 						}
-			std::cout << "Decal projection: flat/VR, depth directions, fixed/adaptive, footprints, material/depth, UVs and motion passed.\n";
+						Check(inside > 0, "Decal test did not cover any projected triangle interior");
+					}
+			std::cout << "Decal projection: VR, depth directions, fixed/adaptive, footprints, material/depth, UVs and motion passed.\n";
 		}
 
 		void VerifySurfaceNormalTransitions(const std::filesystem::path& root, const Heights& heights)
@@ -1169,10 +1166,10 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			parameters.previousSurface = { 0.5f, 7, 0.25f, 1024 };
 			parameters.range = { -64, -128, 0, 300 };
 			parameters.bounds = { -256, -256, 128, 0 };
-			for (bool vr : { false, true }) {
-				const auto original = CaptureNativeContract(root, parameters, vr, true);
+			{
+				const auto original = CaptureNativeContract(root, parameters, true);
 				parameters.shape[3] = 1;
-				const auto normal = CaptureNativeContract(root, parameters, vr, true);
+				const auto normal = CaptureNativeContract(root, parameters, true);
 				VerifyNormals(normal, heights, parameters);
 				Check(original.size() == normal.size(), "Surface normals changed tessellation density");
 				for (size_t i = 0; i < normal.size(); ++i)
@@ -1183,14 +1180,14 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			parameters.shape[3] = 1;
 			parameters.range[3] = 0;
 			parameters.bounds = { -2048, -2048, 2048, 2048 };
-			VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, true), heights, parameters, true);
+			VerifyNormals(CaptureNativeContract(root, parameters, true, false, false, true), heights, parameters, true);
 			for (uint32_t basis : { 2u, 3u })
-				VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, false, basis), heights, parameters, false, false);
+				VerifyNormals(CaptureNativeContract(root, parameters, true, false, false, false, basis), heights, parameters, false, false);
 			parameters.surface[0] = 0.000001f;
 			parameters.shape[3] = 0;
-			const auto boundary = CaptureNativeContract(root, parameters, false, true, false, false, false, 1);
+			const auto boundary = CaptureNativeContract(root, parameters, true, false, false, false, 1);
 			parameters.shape[3] = 1;
-			const auto nearBoundary = CaptureNativeContract(root, parameters, false, true, false, false, false, 1);
+			const auto nearBoundary = CaptureNativeContract(root, parameters, true, false, false, false, 1);
 			Check(boundary.size() == nearBoundary.size(), "Boundary basis test requires equal sampling");
 			for (size_t i = 0; i < boundary.size(); ++i) {
 				const std::array<Vector, 3> oldBasis{ boundary[i].tangent, boundary[i].bitangent, boundary[i].normal };
@@ -1208,7 +1205,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			parameters.shape = { 2, 512, 1, 1 };
 			parameters.quality[0] = 4;
 			parameters.range = { -128, -128, 0, 400 };
-			VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, false, 2), heights, parameters, false, false);
+			VerifyNormals(CaptureNativeContract(root, parameters, true, false, false, false, 2), heights, parameters, false, false);
 		}
 
 #include "terrain_tessellation_material_test.inl"
@@ -1231,86 +1228,84 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			float maximumError = 0;
 			const auto originalControls = controls;
 			controls = CreateControls(ControlVertices(heights, 1, 1, 0, 0));
-			for (bool vr : { false, true })
-				for (bool rangeExit : { false, true }) {
-					Parameters parameters;
-					parameters.bounds = parameters.previousBounds = { -4096, -4096, 4096, 4096 };
-					parameters.surface[0] = rangeExit ? 1.0f : 0.0f;
-					parameters.range = { 0, 0, 0, rangeExit ? 128.0f : 0.0f };
-					parameters.previousSurface = { 1, 5, .25f, 1024 };
-					parameters.previousShape = { 1.5f, 384, .6f, 0 };
-					reusePatchSurface = false;
-					const auto baseline = CaptureNativeContract(root, parameters, vr, true, false, false, false, 0, false, nullptr, nullptr, 1);
-					reusePatchSurface = true;
-					const auto reused = CaptureNativeContract(root, parameters, vr, true, false, false, false, 0, false, nullptr, nullptr, 1);
-					Check(!baseline.empty() && baseline.size() == reused.size(), "Previous-only first cell changed topology");
-					for (size_t i = 0; i < baseline.size(); ++i)
-						Check(baseline[i].position == reused[i].position && baseline[i].previous == reused[i].previous,
-							"Unprepared first-cell cache changed previous-frame geometry");
-					vertices += reused.size();
-				}
+			for (bool rangeExit : { false, true }) {
+				Parameters parameters;
+				parameters.bounds = parameters.previousBounds = { -4096, -4096, 4096, 4096 };
+				parameters.surface[0] = rangeExit ? 1.0f : 0.0f;
+				parameters.range = { 0, 0, 0, rangeExit ? 128.0f : 0.0f };
+				parameters.previousSurface = { 1, 5, .25f, 1024 };
+				parameters.previousShape = { 1.5f, 384, .6f, 0 };
+				reusePatchSurface = false;
+				const auto baseline = CaptureNativeContract(root, parameters, true, false, false, false, 0, false, nullptr, nullptr, 1);
+				reusePatchSurface = true;
+				const auto reused = CaptureNativeContract(root, parameters, true, false, false, false, 0, false, nullptr, nullptr, 1);
+				Check(!baseline.empty() && baseline.size() == reused.size(), "Previous-only first cell changed topology");
+				for (size_t i = 0; i < baseline.size(); ++i)
+					Check(baseline[i].position == reused[i].position && baseline[i].previous == reused[i].previous,
+						"Unprepared first-cell cache changed previous-frame geometry");
+				vertices += reused.size();
+			}
 			controls = originalControls;
-			for (bool vr : { false, true })
-				for (uint32_t pass = 0; pass < 6; ++pass)
-					for (float mode : { 0.0f, 1.0f })
-						for (uint32_t condition = 0; condition < 6; ++condition) {
-							Parameters parameters;
-							parameters.quality = { 8, 8, .5f, mode };
-							parameters.shape = { 1.5f, 75, .15f, 1 };
-							parameters.previousShape = { .75f, 384, .6f, 1 };
-							parameters.previousSurface = { .7f, 5, .25f, 1024 };
-							parameters.previousBounds = parameters.bounds;
-							if (condition == 0) {
-								parameters.shape[2] = parameters.previousShape[2] = 0;
-							} else if (condition == 1) {
-								parameters.previousShape = parameters.shape;
-								parameters.previousSurface = parameters.surface;
-							} else if (condition == 2) {
-								parameters.range = { -64, -128, 0, 170 };
-								parameters.previousRange = { -128, 64, 0, 220 };
-							} else if (condition == 3) {
-								parameters.surface[0] = 0;
-								parameters.shape = { 0, 0, 0, 0 };
-							} else if (condition == 4) {
-								parameters.material = parameters.previousMaterial = { 1, 8, .8f, 0 };
-							} else {
-								parameters.quality[0] = parameters.quality[1] = 1;
-							}
-							const bool lighting = pass == 0 || pass == 5;
-							const bool decal = pass == 5;
-							auto projection = CullView();
-							projection.shadow = pass >= 2 && pass <= 4 ? pass - 1 : 0;
-							reusePatchSurface = false;
-							const auto baseline = CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal, nullptr, &projection);
-							reusePatchSurface = true;
-							const auto reused = CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal, nullptr, &projection);
-							Check(!baseline.empty() && baseline.size() == reused.size(), "Patch reuse changed subdivision or visibility");
-							for (size_t i = 0; i < baseline.size(); ++i) {
-								const auto& a = baseline[i];
-								const auto& b = reused[i];
-								Check(a.native == b.native && a.material == b.material, "Patch reuse changed native attributes or material samples");
-								for (const auto& pair : { std::pair{ a.position, b.position }, std::pair{ a.previous, b.previous },
-										 std::pair{ a.tangent, b.tangent }, std::pair{ a.bitangent, b.bitangent }, std::pair{ a.normal, b.normal } })
-									for (size_t component = 0; component < 4; ++component) {
-										const float error = std::abs(pair.first[component] - pair.second[component]);
-										maximumError = std::max(maximumError, error);
-										if (!std::isfinite(error) || error > .001f)
-											std::cerr << "vr=" << vr << " pass=" << pass << " mode=" << mode << " condition=" << condition << " vertex=" << i
-													  << " xy=" << a.native[0] << ',' << a.native[1] << " component=" << component << " baseline=" << pair.first[component] << " reused=" << pair.second[component] << " error=" << error << " positionZ=" << a.position[2] << "," << b.position[2] << " previousZ=" << a.previous[2] << "," << b.previous[2] << " normalZ=" << a.normal[2] << "," << b.normal[2] << '\n';
-										Check(std::isfinite(error) && error <= .001f, "Patch reuse changed surface position, motion history or normals");
-									}
-							}
-							vertices += reused.size();
+			for (uint32_t pass = 0; pass < 6; ++pass)
+				for (float mode : { 0.0f, 1.0f })
+					for (uint32_t condition = 0; condition < 6; ++condition) {
+						Parameters parameters;
+						parameters.quality = { 8, 8, .5f, mode };
+						parameters.shape = { 1.5f, 75, .15f, 1 };
+						parameters.previousShape = { .75f, 384, .6f, 1 };
+						parameters.previousSurface = { .7f, 5, .25f, 1024 };
+						parameters.previousBounds = parameters.bounds;
+						if (condition == 0) {
+							parameters.shape[2] = parameters.previousShape[2] = 0;
+						} else if (condition == 1) {
+							parameters.previousShape = parameters.shape;
+							parameters.previousSurface = parameters.surface;
+						} else if (condition == 2) {
+							parameters.range = { -64, -128, 0, 170 };
+							parameters.previousRange = { -128, 64, 0, 220 };
+						} else if (condition == 3) {
+							parameters.surface[0] = 0;
+							parameters.shape = { 0, 0, 0, 0 };
+						} else if (condition == 4) {
+							parameters.material = parameters.previousMaterial = { 1, 8, .8f, 0 };
+						} else {
+							parameters.quality[0] = parameters.quality[1] = 1;
 						}
+						const bool lighting = pass == 0 || pass == 5;
+						const bool decal = pass == 5;
+						auto projection = CullView();
+						projection.shadow = pass >= 2 && pass <= 4 ? pass - 1 : 0;
+						reusePatchSurface = false;
+						const auto baseline = CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal, nullptr, &projection);
+						reusePatchSurface = true;
+						const auto reused = CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal, nullptr, &projection);
+						Check(!baseline.empty() && baseline.size() == reused.size(), "Patch reuse changed subdivision or visibility");
+						for (size_t i = 0; i < baseline.size(); ++i) {
+							const auto& a = baseline[i];
+							const auto& b = reused[i];
+							Check(a.native == b.native && a.material == b.material, "Patch reuse changed native attributes or material samples");
+							for (const auto& pair : { std::pair{ a.position, b.position }, std::pair{ a.previous, b.previous },
+									 std::pair{ a.tangent, b.tangent }, std::pair{ a.bitangent, b.bitangent }, std::pair{ a.normal, b.normal } })
+								for (size_t component = 0; component < 4; ++component) {
+									const float error = std::abs(pair.first[component] - pair.second[component]);
+									maximumError = std::max(maximumError, error);
+									if (!std::isfinite(error) || error > .001f)
+										std::cerr << "pass=" << pass << " mode=" << mode << " condition=" << condition << " vertex=" << i
+												  << " xy=" << a.native[0] << ',' << a.native[1] << " component=" << component << " baseline=" << pair.first[component] << " reused=" << pair.second[component] << " error=" << error << " positionZ=" << a.position[2] << "," << b.position[2] << " previousZ=" << a.previous[2] << "," << b.previous[2] << " normalZ=" << a.normal[2] << "," << b.normal[2] << '\n';
+									Check(std::isfinite(error) && error <= .001f, "Patch reuse changed surface position, motion history or normals");
+								}
+						}
+						vertices += reused.size();
+					}
 			reusePatchSurface = false;
 			std::cout << "Patch surface reuse: " << vertices << " vertices, maximum component error " << maximumError
-					  << "; flat/VR, fixed/adaptive, normals, history, material, shadows and decals passed\n";
+					  << "; VR, fixed/adaptive, normals, history, material, shadows and decals passed\n";
 		}
 
 	private:
-		const ContractPipeline& ContractShaders(const std::filesystem::path& root, bool vr, bool lighting, bool offsetDepth, bool reversed, bool mirrored, uint32_t nativeBasis, bool decal, bool footprints, uint32_t shadow = 0, uint32_t cullingMode = 0, bool material = false)
+		const ContractPipeline& ContractShaders(const std::filesystem::path& root, bool lighting, bool offsetDepth, bool reversed, bool mirrored, uint32_t nativeBasis, bool decal, bool footprints, uint32_t shadow = 0, uint32_t cullingMode = 0, bool material = false)
 		{
-			const uint32_t key = uint32_t(vr) | (uint32_t(lighting) << 1) | (uint32_t(offsetDepth) << 2) |
+			const uint32_t key = (uint32_t(lighting) << 1) | (uint32_t(offsetDepth) << 2) |
 			                     (uint32_t(reversed) << 3) | (uint32_t(mirrored) << 4) | (nativeBasis << 5) | (uint32_t(decal) << 8) | (uint32_t(footprints) << 9) | (shadow << 10) | (cullingMode << 12) | (uint32_t(material) << 14) | (uint32_t(reusePatchSurface) << 15);
 			if (const auto found = contractPipelines.find(key); found != contractPipelines.end())
 				return found->second;
@@ -1326,8 +1321,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 				defines.push_back({ "TEST_DECAL", "1" });
 			if (footprints)
 				defines.push_back({ "TERRAIN_DECAL_FOOTPRINTS", "1" });
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (lighting)
 				defines.push_back({ "TEST_LIGHTING", "1" });
 			if (offsetDepth)
@@ -1351,7 +1345,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 				return code;
 			};
 			if (cullingMode) {
-				const auto& base = ContractShaders(root, vr, lighting, offsetDepth, reversed, mirrored, nativeBasis, decal, footprints, shadow, 0, material);
+				const auto& base = ContractShaders(root, lighting, offsetDepth, reversed, mirrored, nativeBasis, decal, footprints, shadow, 0, material);
 				const auto code = compile("TerrainHS", "hs_5_0");
 				ComPtr<ID3D11HullShader> hull;
 				Check(device->CreateHullShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &hull));
@@ -1383,18 +1377,18 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			return contractPipelines.emplace(key, ContractPipeline{ vertex, hull, domain, geometry }).first->second;
 		}
 
-		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool vr, bool lighting, bool offsetDepth = false, bool reversed = false, bool mirrored = false, uint32_t nativeBasis = 0, bool decal = false, const TerrainTessellationDecals::SurfaceConstants* footprints = nullptr, const CullingCase* culling = nullptr, uint32_t patchCount = PatchCount)
+		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool lighting, bool offsetDepth = false, bool reversed = false, bool mirrored = false, uint32_t nativeBasis = 0, bool decal = false, const TerrainTessellationDecals::SurfaceConstants* footprints = nullptr, const CullingCase* culling = nullptr, uint32_t patchCount = PatchCount)
 		{
 			context->ClearState();
-			const auto& shaders = ContractShaders(root, vr, lighting, offsetDepth, reversed, mirrored, nativeBasis, decal, footprints != nullptr, culling ? culling->shadow : 0, parameters.origin[3] == 0 ? 0 : parameters.origin[3] > 1 ? 2 :
+			const auto& shaders = ContractShaders(root, lighting, offsetDepth, reversed, mirrored, nativeBasis, decal, footprints != nullptr, culling ? culling->shadow : 0, parameters.origin[3] == 0 ? 0 : parameters.origin[3] > 1 ? 2 :
 																																																											1,
 				parameters.material[0] != 0);
 			if (parameters.material[0] != 0)
 				BindMaterialFixture(parameters);
 			std::array<std::array<Vector, 96>, 5> values{};
 			values[1][lighting ? 2 : 0] = { 0.25f, -0.5f, 2, 3 };
-			for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
-				const auto cameraProjection = (vr ? 8u : 4u) + eye * 4;
+			for (uint32_t eye = 0; eye < 2u; ++eye) {
+				const auto cameraProjection = 8u + eye * 4;
 				values[3][cameraProjection + 2][2] = reversed ? -1.0f : 1.0f;
 				values[3][cameraProjection + 3][2] = 1.0f;
 				const auto current = lighting ? eye * 3 : 1 + eye * 4;
@@ -1406,14 +1400,14 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					values[2][current + 1][3] -= culling->worldOffset;
 				}
 				if (lighting) {
-					const auto previous = (vr ? 6u : 3u) + eye * 3;
+					const auto previous = 6u + eye * 3;
 					values[2][previous] = { 1, 0, 0, float(eye * 5 + 3) };
 					values[2][previous + 1] = { 0, 1, 0, float(eye) * 2 - 4 };
 					values[2][previous + 2] = { 0, 0, 1, 11 };
 				} else {
 					values[2][current + 3] = { 0, 0, 0, 1 };
 				}
-				const auto projection = (vr ? 16u : 8u) + eye * 4;
+				const auto projection = 16u + eye * 4;
 				values[3][projection] = { 0.002f, 0, 0, 0 };
 				values[3][projection + 1] = { 0, 0.003f, 0, 0 };
 				values[3][projection + 2] = { 0, 0, 0.004f, 0 };
@@ -1422,9 +1416,9 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			values[4][0] = { 0, 1, -0.5f, 0.5f };
 			values[4][1] = values[4][2] = { 0, 0, 0, 1 };
 			if (culling) {
-				for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye)
+				for (uint32_t eye = 0; eye < 2u; ++eye)
 					for (uint32_t row = 0; row < 4; ++row)
-						values[3][(vr ? 16u : 8u) + eye * 4 + row] = culling->projection[eye][row];
+						values[3][16u + eye * 4 + row] = culling->projection[eye][row];
 				values[4][0][1] = culling->stereo;
 				values[4][0][2] = culling->eyeOffset[0];
 				values[4][0][3] = culling->eyeOffset[1];
@@ -1499,7 +1493,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			const UINT offset = 0;
 			context->SOSetTargets(1, &buffer, &offset);
 			context->Begin(statistics.Get());
-			context->DrawInstanced(patchCount * 4, vr ? 2 : 1, 0, 0);
+			context->DrawInstanced(patchCount * 4, 2, 0, 0);
 			context->End(statistics.Get());
 			context->SOSetTargets(0, nullptr, nullptr);
 			context->CopyResource(staging.Get(), capture.Get());
@@ -1967,7 +1961,7 @@ int main(int argc, char** argv)
 		const auto centerVertices = std::ranges::count_if(lobes, [](const auto& vertex) { return vertex[3] == 4; });
 		Check(centerVertices > 6, "Adaptive detail missed an interior lobe with flat edges and center");
 		lobeRenderer.VerifyDebugMessages();
-		std::cout << "Passed native checkerboard, fixed/adaptive surfaces and joins, range/native transitions, interior lobes, flat/VR material-depth-motion contracts and D3D state restoration.\n";
+		std::cout << "Passed native checkerboard, fixed/adaptive surfaces and joins, range/native transitions, interior lobes, VR material-depth-motion contracts and D3D state restoration.\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

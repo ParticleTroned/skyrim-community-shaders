@@ -122,7 +122,6 @@ namespace
 		uint32_t lastFrameCount = 0;
 		std::uint64_t vrTimingEpoch = 0;
 		bool vrWindowInitialized = false;
-		std::deque<Util::FlatFrameTiming::PendingSample<kFeatureCostMeasurementBlockCount>> pendingFlatSamples;
 	};
 
 	struct FeatureCostMetricDelta
@@ -236,9 +235,6 @@ namespace
 		double phaseElapsedMs = 0.0;
 		std::uint32_t frameCount = 0;
 		std::uint32_t sampleFrameCount = 0;
-		std::uint64_t samplePresentId = 0;
-		bool flatTiming = false;
-		bool vrTiming = false;
 		bool openCompositeTiming = false;
 		std::uint64_t vrTimingEpoch = 0;
 		double compositorSystemTime = 0.0;
@@ -487,7 +483,6 @@ namespace
 	struct UpscalingCostSweepReadiness
 	{
 		bool idle = false;
-		bool vr = false;
 		bool inGame = false;
 		bool menuAvailable = false;
 		bool measurementSupported = false;
@@ -495,7 +490,7 @@ namespace
 
 		[[nodiscard]] bool Ready() const
 		{
-			return idle && vr && inGame && menuAvailable &&
+			return idle && inGame && menuAvailable &&
 			       measurementSupported && restartCooldownComplete;
 		}
 	};
@@ -504,7 +499,6 @@ namespace
 	{
 		return {
 			.idle = !PerformanceTuningRenderer::HasActiveMeasurements() && !MenuUI::ProfilerRecordingUI::HasPendingStart(),
-			.vr = globals::game::isVR,
 			.inGame = globals::state &&
 			          !globals::state->isMainMenuOpen &&
 			          !globals::state->isLoadingMenuOpen &&
@@ -519,8 +513,6 @@ namespace
 	{
 		if (!readiness.idle)
 			return "measurement_active";
-		if (!readiness.vr)
-			return "skyrim_vr_required";
 		if (!readiness.inGame)
 			return "in_game_state_required";
 		if (!readiness.menuAvailable)
@@ -587,13 +579,10 @@ namespace
 		sample.runElapsedMs = std::max(0.0, currentTime - runStartTime) * 1000.0;
 		sample.phaseElapsedMs = std::max(0.0, currentTime - phaseStartTime) * 1000.0;
 		sample.frameCount = summary.frameCount;
-		sample.sampleFrameCount = summary.flatTiming || summary.vrTiming ? summary.sampleFrameCount : summary.frameCount;
-		sample.samplePresentId = summary.samplePresentId;
-		sample.flatTiming = summary.flatTiming;
-		sample.vrTiming = summary.vrTiming;
+		sample.sampleFrameCount = summary.sampleFrameCount;
 		sample.openCompositeTiming = summary.openCompositeTiming;
 		sample.vrTimingEpoch = summary.vrTimingEpoch;
-		if (summary.vrTiming && !summary.vrSamples.empty()) {
+		if (!summary.vrSamples.empty()) {
 			const auto& source = summary.vrSamples.back();
 			sample.compositorSystemTime = source.systemTime;
 			sample.sceneGpuMs = source.sceneGpuMs;
@@ -776,27 +765,6 @@ namespace
 		return nullptr;
 	}
 
-	void ResolveFlatFeatureCostSamples(FeatureCostSample& sample, const ProfilingRenderer::PerformanceTimingSummary& summary, bool finalize = false)
-	{
-		Util::FlatFrameTiming::ResolvePending(sample.pendingFlatSamples, summary.flatSamples,
-			summary.flatPresentId, summary.flatTimingEpoch, finalize, [&](const auto& pending, const auto* match) {
-				const bool hasGpu = match && match->resolved && match->hasGpu;
-				const bool hasCpu = match && match->hasCpu;
-				if (!hasGpu)
-					RecordMissingFeatureCostSample(sample.gameGpu);
-				if (!hasCpu)
-					RecordMissingFeatureCostSample(sample.gameCpu);
-				for (std::size_t block = 0; block < pending.weights.size(); ++block) {
-					if (pending.weights[block] <= 0.0)
-						continue;
-					if (hasGpu)
-						AddFeatureCostMoment(sample.gameGpu, block, match->gpuMs, pending.weights[block]);
-					if (hasCpu)
-						AddFeatureCostMoment(sample.gameCpu, block, match->cpuMs, pending.weights[block]);
-				}
-			});
-	}
-
 	FeatureCostSampleResult AddFeatureCostFrame(
 		FeatureCostSample& sample,
 		const ProfilingRenderer::PerformanceTimingSummary& summary)
@@ -837,12 +805,10 @@ namespace
 			summary.hasGameGpuSample && IsValidFeatureCostTiming(summary.gameGpuSampleMs);
 		const bool validGameCpuSample =
 			summary.hasGameCpuSample && IsValidFeatureCostTiming(summary.gameCpuSampleMs);
-		if (!summary.flatTiming && !validGameGpuSample)
+		if (!validGameGpuSample)
 			RecordMissingFeatureCostSample(sample.gameGpu);
-		if (!summary.flatTiming && !validGameCpuSample)
+		if (!validGameCpuSample)
 			RecordMissingFeatureCostSample(sample.gameCpu);
-		if (summary.flatTiming)
-			sample.pendingFlatSamples.push_back({ summary.flatPresentId + 1, summary.flatTimingEpoch, {} });
 
 		double remainingSampleWeight = std::min(1.0, remainingDurationMs / frameMs);
 		while (remainingSampleWeight > 1.0e-9) {
@@ -860,11 +826,9 @@ namespace
 				break;
 
 			AddFeatureCostMoment(sample.frame, blockIndex, summary.frameSampleMs, chunkWeight);
-			if (summary.flatTiming)
-				sample.pendingFlatSamples.back().weights[blockIndex] += chunkWeight;
-			if (!summary.flatTiming && validGameGpuSample)
+			if (validGameGpuSample)
 				AddFeatureCostMoment(sample.gameGpu, blockIndex, summary.gameGpuSampleMs, chunkWeight);
-			if (!summary.flatTiming && validGameCpuSample)
+			if (validGameCpuSample)
 				AddFeatureCostMoment(sample.gameCpu, blockIndex, summary.gameCpuSampleMs, chunkWeight);
 
 			sample.sampledDurationMs = completesBlock ?
@@ -1002,16 +966,14 @@ namespace
 	{
 		sample = {};
 		// Exclude in-flight compositor frames which started before the measurement boundary.
-		sample.lastFrameCount = current.vrTiming ? current.vrLatestFrameIndex : current.frameCount;
+		sample.lastFrameCount = current.vrLatestFrameIndex;
 		sample.vrTimingEpoch = current.vrTimingEpoch;
-		sample.vrWindowInitialized = current.vrTiming && current.vrLatestFrameIndex != 0;
+		sample.vrWindowInitialized = current.vrLatestFrameIndex != 0;
 	}
 
 	FeatureCostSampleResult AddFeatureCostSample(
 		FeatureCostSample& sample, const ProfilingRenderer::PerformanceTimingSummary& summary)
 	{
-		if (!summary.vrTiming)
-			return AddFeatureCostFrame(sample, summary);
 		if (!sample.vrWindowInitialized) {
 			ResetFeatureCostSampleWindow(sample, summary);
 			return FeatureCostSampleResult::Pending;
@@ -1291,12 +1253,10 @@ namespace
 		g_savedRun["automaticCsv"] = batch || recordFpsVR;
 		g_savedRun["captures"] = json::array();
 		g_quickScan = std::move(pending);
-		if (recordFpsVR && globals::game::isVR) {
+		if (recordFpsVR) {
 			const auto documents = Util::GetDocumentsPath();
 			g_scanFpsVR = std::make_shared<PerformanceFpsVR::Session>(documents ? *documents / L"fpsVR" / L"CSV" : std::filesystem::path{});
 			g_savedRun["fpsVR"] = { { "status", "pending" }, { "scans", json::array() } };
-		} else if (recordFpsVR) {
-			g_savedRun["fpsVR"] = { { "status", "omitted" }, { "reason", "fpsVR requires the VR runtime." }, { "scans", json::array() } };
 		}
 		if (g_quickScan.reopenMenu)
 			globals::menu->CloseMenu();
@@ -1427,7 +1387,7 @@ namespace
 			scan.captureStarted = now;
 			scan.captureRequestedUtc = PerformanceResults::Timestamp();
 			scan.wholeFrame.Begin(timing);
-			if (timing.vrTiming && !timing.openCompositeTiming) {
+			if (!timing.openCompositeTiming) {
 				if (!timing.vrSamples.empty()) {
 					scan.startSteamVrSeconds = timing.vrSamples.back().systemTime;
 					scan.steamVrEpoch = timing.vrTimingEpoch;
@@ -1458,7 +1418,7 @@ namespace
 		}
 		if (progress.state == Profiler::CaptureSessionState::Completed) {
 			scan.captureResolvedUtc = PerformanceResults::Timestamp();
-			if (timing.vrTiming && !timing.openCompositeTiming) {
+			if (!timing.openCompositeTiming) {
 				if (timing.vrTimingEpoch == scan.steamVrEpoch && !timing.vrSamples.empty())
 					scan.endSteamVrSeconds = timing.vrSamples.back().systemTime;
 			}
@@ -1652,10 +1612,6 @@ namespace
 		}
 		if (state.phase == FeatureCostMeasurementPhase::AwaitingMenuClose)
 			return;
-		if (current.flatTiming) {
-			ResolveFlatFeatureCostSamples(state.currentSample, current);
-			ResolveFlatFeatureCostSamples(state.testSample, current);
-		}
 
 		if (state.phase == FeatureCostMeasurementPhase::PreparingCurrent) {
 			if (currentTime < state.phaseDeadlineTime || !feature->IsPerformanceCostMeasurementReady())
@@ -1687,10 +1643,6 @@ namespace
 			if (currentTime < state.phaseDeadlineTime || !feature->IsPerformanceCostMeasurementReady())
 				return;
 
-			if (current.flatTiming) {
-				ResolveFlatFeatureCostSamples(state.currentSample, current, true);
-				ResolveFlatFeatureCostSamples(state.testSample, current, true);
-			}
 			if (feature->CapturePerformanceCostMeasurementState() != state.originalState) {
 				state.delta = {};
 				if (!state.failureMessage.empty())
@@ -2385,9 +2337,7 @@ namespace
 		float displayCpuMs = 0.0f;
 		const bool hasDisplayCpu = TryGetDisplayCpuMs(summary, displayCpuMs);
 
-		const char* averagingDetails = summary.vrTiming ?
-		                                   "Live average over the last 1 second. Peak is the highest timing in that same window." :
-		                                   "Live average over up to 60 recent samples.";
+		const char* averagingDetails = "Live average over the last 1 second. Peak is the highest timing in that same window.";
 		const auto& stats = summary.vrDisplay;
 		const auto tooltip = [](auto&& details) {
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
@@ -2424,10 +2374,10 @@ namespace
 				"Application frames per second: 1000 divided by the average Frame interval in milliseconds. "
 				"This is application cadence, not the display refresh rate or a count of generated or reprojected frames.\n\n"
 				"{}\n-- means no valid frame timing is available.",
-				summary.vrTiming ? "Calculated from the last 1 second of frame timings." : "Calculated from up to 60 recent frame timings.");
+				"Calculated from the last 1 second of frame timings.");
 		});
 		counter(1, summary.frameMs, summary.frameMs > 0.0f,
-			summary.vrTiming && stats.frame.count ? stats.frame.peak : -1.0f);
+			stats.frame.count ? stats.frame.peak : -1.0f);
 		tooltip([&] {
 			return fmt::format(
 				"Application frame interval in milliseconds. CPU and GPU work can overlap; their timings are not added to obtain Frame.\n\n"
@@ -2435,28 +2385,26 @@ namespace
 				averagingDetails);
 		});
 		counter(2, displayGpuMs, hasDisplayGpu,
-			summary.vrTiming && stats.gpu.count ? stats.gpu.peak : -1.0f);
+			stats.gpu.count ? stats.gpu.peak : -1.0f);
 		tooltip([&] {
 			const std::string details = summary.openCompositeTiming ?
 			                                "OpenComposite application GPU interval measured with D3D11 timestamps, from poses ready to the final eye submission. Includes CSX rendering; excludes OpenXR compositor work. Invalid or pending queries are unavailable." :
-			                            summary.vrTiming ? fmt::format(
+			                            fmt::format(
 															   "SteamVR total GPU interval, including application and compositor work.\nScene GPU: {}\n"
 															   "Total GPU peak: {}\nfpsVR displays a peak over its refresh interval.",
 															   stats.sceneGpu.count ? fmt::format("{:.2f} ms average / {:.2f} ms peak", stats.sceneGpu.Average(), stats.sceneGpu.peak) : "unavailable",
-															   stats.gpu.count ? fmt::format("{:.2f} ms", stats.gpu.peak) : "unavailable") :
-			                                               "Whole-frame D3D11 GPU timing. Requires active profiling on SE/AE; unavailable with the D3D12 frame-generation path.";
+															   stats.gpu.count ? fmt::format("{:.2f} ms", stats.gpu.peak) : "unavailable");
 			return fmt::format("{}\n\n{}\n-- means no valid timing is available.", details, averagingDetails);
 		});
 		counter(3, displayCpuMs, hasDisplayCpu,
-			summary.vrTiming && stats.cpu.count ? stats.cpu.peak : -1.0f);
+			stats.cpu.count ? stats.cpu.peak : -1.0f);
 		tooltip([&] {
 			const std::string details = summary.openCompositeTiming ?
 			                                "OpenComposite elapsed CPU time from poses ready to the final eye submission. Excludes pose waiting and the final OpenXR submission wait; does not measure all CPU threads." :
-			                            summary.vrTiming ? fmt::format(
+			                            fmt::format(
 															   "Poses ready to submission, plus compositor CPU time. Excludes pose waiting; does not measure all CPU threads.\n"
 															   "Pose wait: {}\nfpsVR displays the peak over its refresh interval.",
-															   stats.poseWait.count ? fmt::format("{:.2f} ms average / {:.2f} ms peak", stats.poseWait.Average(), stats.poseWait.peak) : "unavailable") :
-			                                               "Elapsed CPU render-to-present interval. Requires active profiling on SE/AE; unavailable with the D3D12 frame-generation path.";
+															   stats.poseWait.count ? fmt::format("{:.2f} ms average / {:.2f} ms peak", stats.poseWait.Average(), stats.poseWait.peak) : "unavailable");
 			return fmt::format("{}\n\n{}\n-- means no valid timing is available.", details, averagingDetails);
 		});
 	}
@@ -2474,7 +2422,6 @@ namespace
 		MenuUI::LiveTimingFeedback feedback;
 		std::uint64_t epoch = 0;
 		int lastDrawFrame = -1;
-		bool vr = false;
 		bool openComposite = false;
 	};
 	FeatureTimingFeedbackState g_featureTimingFeedback;
@@ -2483,17 +2430,16 @@ namespace
 	{
 		auto& state = g_featureTimingFeedback;
 		const int frame = ImGui::GetFrameCount();
-		const auto epoch = summary.vrTiming ? summary.vrTimingEpoch : summary.flatTimingEpoch;
-		if (state.feature != feature || state.vr != summary.vrTiming || state.openComposite != summary.openCompositeTiming || state.epoch != epoch ||
+		const auto epoch = summary.vrTimingEpoch;
+		if (state.feature != feature || state.openComposite != summary.openCompositeTiming || state.epoch != epoch ||
 			(state.lastDrawFrame != frame && state.lastDrawFrame != frame - 1))
 			state = {};
 		state.feature = feature;
-		state.vr = summary.vrTiming;
 		state.openComposite = summary.openCompositeTiming;
 		state.epoch = epoch;
 		state.lastDrawFrame = frame;
-		const auto frameIdentity = summary.vrTiming ? summary.sampleFrameCount : summary.frameCount;
-		const auto renderIdentity = summary.vrTiming ? summary.sampleFrameCount : summary.samplePresentId;
+		const auto frameIdentity = summary.sampleFrameCount;
+		const auto renderIdentity = summary.sampleFrameCount;
 		state.feedback.Observe(ImGui::GetTime(), { { { summary.frameSampleMs, summary.hasFrameSample ? frameIdentity : 0 },
 													 { summary.gameGpuSampleMs, summary.hasGameGpuSample ? renderIdentity : 0 },
 													 { summary.gameCpuSampleMs, summary.hasGameCpuSample ? renderIdentity : 0 } } });
@@ -2698,7 +2644,7 @@ namespace
 					ImGuiTableFlags_PadOuterX |
 					ImGuiTableFlags_SizingStretchProp |
 					ImGuiTableFlags_NoSavedSettings)) {
-			ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthFixed, std::ceil(ImGui::CalcTextSize(globals::game::isVR ? "VR GPU total" : "Metric").x));
+			ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthFixed, std::ceil(ImGui::CalcTextSize("VR GPU total").x));
 			ImGui::TableSetupColumn(differenceHeader.c_str(), ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("Cost / FPS loss (%)", ImGuiTableColumnFlags_WidthStretch);
 			RenderMeasurementTableHeaders();
@@ -2713,12 +2659,12 @@ namespace
 				GetDirectionFromFeatureCostFpsDelta(state.delta.fps.value),
 				true);
 			RenderFeatureCostMetricRow(
-				globals::game::isVR ? "VR GPU total" : "GPU",
+				"VR GPU total",
 				state.delta.gameGpu,
 				GetDirectionFromFeatureCostFrameTimeDelta(state.delta.gameGpu.value),
 				false);
 			RenderFeatureCostMetricRow(
-				globals::game::isVR ? "VR CPU" : "CPU",
+				"VR CPU",
 				state.delta.gameCpu,
 				GetDirectionFromFeatureCostFrameTimeDelta(state.delta.gameCpu.value),
 				false);
@@ -3037,8 +2983,7 @@ namespace
 		return {
 			{ "feature", shortName },
 			{ "timingDefinitionVersion", Util::OpenCompositeTiming::IsRuntime() ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
-			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
-																														   "flat" },
+			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : "steamvr" },
 			{ "displayName", feature ? json(feature->GetDisplayName()) : json(nullptr) },
 			{ "owner", state.devBenchOwned ? "devbench_feature_cost" : "ui" },
 			{ "relativeTo", feature ? GetFeatureCostComparisonLabel(feature) : "Off" },
@@ -3083,8 +3028,7 @@ namespace
 			{ "profile", UpscalingCostSweepProfileJson(result) },
 			{ "relativeTo", "none" },
 			{ "timingDefinitionVersion", Util::OpenCompositeTiming::IsRuntime() ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
-			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
-																														   "flat" },
+			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : "steamvr" },
 			{ "game", FeatureCostMetricDeltaJson(result.delta.frame, "ms") },
 			{ "fps", FeatureCostMetricDeltaJson(result.delta.fps, "fps") },
 			{ "gpu", FeatureCostMetricDeltaJson(result.delta.gameGpu, "ms") },
@@ -3183,24 +3127,18 @@ namespace
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	void AppendTimingSource(json& timing, const FeatureCostTraceSample& sample)
 	{
-		if (sample.vrTiming) {
-			timing["timingSource"] = sample.openCompositeTiming ? "opencomposite_application" : "steamvr";
-			timing["timingClock"] = sample.openCompositeTiming ? "steady_clock" : "openvr_system_time";
-			timing["timingDefinitionVersion"] = sample.openCompositeTiming ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion;
-			timing["compositorFrameIndex"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
-			timing["compositorSystemTimeSeconds"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
-			if (sample.openCompositeTiming) {
-				timing["poseCycleIndex"] = sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
-				timing["steadyTimeSeconds"] = sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
-			}
-			timing["timingEpoch"] = sample.vrTimingEpoch;
-			timing["sceneGpuMs"] = sample.hasSceneGpu ? json(sample.sceneGpuMs) : json(nullptr);
-			timing["poseWaitMs"] = sample.hasPoseWait ? json(sample.poseWaitMs) : json(nullptr);
+		timing["timingSource"] = sample.openCompositeTiming ? "opencomposite_application" : "steamvr";
+		timing["timingClock"] = sample.openCompositeTiming ? "steady_clock" : "openvr_system_time";
+		timing["timingDefinitionVersion"] = sample.openCompositeTiming ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion;
+		timing["compositorFrameIndex"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
+		timing["compositorSystemTimeSeconds"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
+		if (sample.openCompositeTiming) {
+			timing["poseCycleIndex"] = sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
+			timing["steadyTimeSeconds"] = sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
 		}
-		if (!sample.flatTiming)
-			return;
-		timing["gpuCpuFrameCount"] = sample.samplePresentId != 0 ? json(sample.sampleFrameCount) : json(nullptr);
-		timing["gpuCpuPresentId"] = sample.samplePresentId != 0 ? json(sample.samplePresentId) : json(nullptr);
+		timing["timingEpoch"] = sample.vrTimingEpoch;
+		timing["sceneGpuMs"] = sample.hasSceneGpu ? json(sample.sceneGpuMs) : json(nullptr);
+		timing["poseWaitMs"] = sample.hasPoseWait ? json(sample.poseWaitMs) : json(nullptr);
 	}
 
 	json FeatureCostTraceJson(std::uint64_t afterSequence, std::size_t maximumSamples)
@@ -3526,7 +3464,7 @@ namespace
 		{
 			auto disabled = Util::DisableGuard(PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart() || MenuUI::PerformanceResultsPage::GetStore().Busy());
 			static bool recordFpsVR = false;
-			if (globals::game::isVR) {
+			{
 				ImGui::Checkbox("Include fpsVR when running", &recordFpsVR);
 				Util::AddTooltip("Uses the running fpsVR installation's recording command. A confirmed active recording is stopped first, then a fresh recording starts for this run and stops after the complete scan batch; fpsVR stays open. If recording cannot be verified, scans continue without fpsVR. Matched whole-frame timings and a combined HTML report are saved automatically; the fpsVR CSV is unchanged.");
 			}
@@ -3670,8 +3608,8 @@ namespace
 				ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_SizingStretchProp)) {
 			ImGui::TableSetupColumn("Feature (in game toggle)", ImGuiTableColumnFlags_WidthStretch, 2.0f);
 			ImGui::TableSetupColumn("Frame (%)");
-			ImGui::TableSetupColumn(globals::game::isVR ? "VR CPU (%)" : "CPU (%)");
-			ImGui::TableSetupColumn(globals::game::isVR ? "VR GPU (%)" : "GPU (%)");
+			ImGui::TableSetupColumn("VR CPU (%)");
+			ImGui::TableSetupColumn("VR GPU (%)");
 			ImGui::TableSetupColumn("FPS loss (%)");
 			RenderMeasurementTableHeaders();
 			for (auto* feature : features) {

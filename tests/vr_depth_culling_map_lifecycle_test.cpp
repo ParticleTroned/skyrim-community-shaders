@@ -146,7 +146,6 @@ namespace globals
 	State* state = &testState;
 	namespace game
 	{
-		bool isVR = true;
 		RE::UI* ui = nullptr;
 	}
 	namespace features
@@ -173,11 +172,30 @@ namespace globals
 	}
 }
 
+// The lifecycle fixture runs outside an active profiler capture.
+#define CS_GPU_PASS(label) static_cast<void>(label)
+namespace CSX::ProfilerRecording::CullingDetail
+{
+	enum class NativeStage
+	{
+		Submitted,
+		Readback,
+		Retained,
+		Final
+	};
+	constexpr bool Enabled() { return false; }
+}
+
 namespace VRDepthCullingTemporal
 {
 	namespace
 	{
 		namespace SubmissionPolicy = VRDepthCullingSubmissionPolicy;
+		void RecordNativeCulling(void*, CSX::ProfilerRecording::CullingDetail::NativeStage,
+			bool = true, const SubmissionPolicy::Submission& = {})
+		{
+			Require(false, "Idle culling entered profiler capture");
+		}
 		struct CheckedNativeDepthReadbackCopy
 		{
 			static inline std::int32_t lastResult = S_OK;
@@ -506,9 +524,6 @@ namespace
 			"Unrelated or null menu event invalidated culling state");
 		RE::UI ui;
 		globals::game::ui = &ui;
-		globals::game::isVR = false;
-		RegisterMapEvents();
-		globals::game::isVR = true;
 		REL::runtimeVersion = 0;
 		RegisterMapEvents();
 		Require(ui.subscriptions == 0, "Registration ignored the supported runtime gate");

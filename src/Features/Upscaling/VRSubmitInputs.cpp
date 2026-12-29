@@ -24,7 +24,7 @@ bool Upscaling::EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Res
 	if (encodedFoveatedRegions)
 		*encodedFoveatedRegions = false;
 	eyeMask &= 0x3u;
-	if (!globals::game::isVR || !colorSource || !motionVectors || !depthSource || !inputWidthPerEye || !inputHeight || !outputWidthPerEye || !outputHeight)
+	if (!colorSource || !motionVectors || !depthSource || !inputWidthPerEye || !inputHeight || !outputWidthPerEye || !outputHeight)
 		return false;
 	if (eyeMask == 0)
 		return false;

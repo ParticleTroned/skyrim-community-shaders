@@ -14,7 +14,6 @@ struct WaterHorizonRenderer : Feature
 	std::string GetShortName() override { return "WaterHorizon"; }
 	bool HasFeaturePackage() const override { return false; }
 	std::string_view GetCategory() const override { return FeatureCategories::kWater; }
-	bool SupportsVR() override { return true; }
 	bool IsCore() const override { return true; }
 	bool IsInMenu() const override { return false; }
 	static constexpr bool DefaultEnabled = false;

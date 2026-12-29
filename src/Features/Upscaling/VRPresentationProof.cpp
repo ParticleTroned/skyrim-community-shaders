@@ -88,8 +88,7 @@ namespace UpscalingDetail
 		uint32_t a_colorOffsetY,
 		VRSubmitMaskSurface a_surface)
 	{
-		if (!globals::game::isVR ||
-			!a_state ||
+		if (!a_state ||
 			a_eyeIndex >= 2 ||
 			!a_colorUAV ||
 			!a_depthSRV ||
@@ -351,8 +350,7 @@ namespace UpscalingDetail
 		// Keep both the save-load exception and settled-frame proof fail-closed:
 		// the live per-eye vendor path, current plan, dimensions, offsets, and
 		// exact color/depth resources must all agree.
-		if (!globals::game::isVR ||
-			!a_state ||
+		if (!a_state ||
 			!a_colorUAV ||
 			!a_depthSRV ||
 			IsSaveLoadTransitionContextActive(a_state) != a_saveLoadException ||
@@ -580,8 +578,7 @@ bool Upscaling::IsVRRenderScaleStablePresentationPacketCurrent(
 	const vr::Texture_t* a_texture,
 	const vr::VRTextureBounds_t* a_bounds) const
 {
-	if (!globals::game::isVR ||
-		!a_packet.IsValid() ||
+	if (!a_packet.IsValid() ||
 		(a_eye != vr::Eye_Left && a_eye != vr::Eye_Right) ||
 		!a_texture ||
 		!a_texture->handle ||
@@ -708,7 +705,7 @@ Upscaling::VRRenderScaleStereoPresentationPacket
 Upscaling::CaptureVRRenderScaleStereoPresentationPacket(
 	uint64_t a_compositorCycleToken) const
 {
-	if (!globals::game::isVR || a_compositorCycleToken == 0)
+	if (a_compositorCycleToken == 0)
 		return {};
 	const auto controllerState =
 		vrRenderScaleTransitionState.load(std::memory_order_acquire);
@@ -913,8 +910,6 @@ void Upscaling::InvalidateVRRenderScaleStereoPresentationPacket(
 
 uint64_t Upscaling::GetVRNativeRestorePresentationGuardActiveEpoch() const
 {
-	if (!globals::game::isVR)
-		return 0;
 
 	std::scoped_lock lock(
 		perfModeRenderTargetRecreateQueueMutex,
@@ -961,8 +956,7 @@ void Upscaling::RecordVRNativeRestorePresentationRejection(
 	uint64_t a_expectedGuardEpoch,
 	const char* a_reason)
 {
-	if (!globals::game::isVR ||
-		a_compositorCycleToken == 0 ||
+	if (a_compositorCycleToken == 0 ||
 		a_expectedGuardEpoch == 0) {
 		return;
 	}
@@ -1112,8 +1106,7 @@ void Upscaling::RecordVRNativeRestorePresentationRejection(
 void Upscaling::ServiceVRNativeRestorePresentationRecovery(
 	uint64_t a_compositorCycleToken)
 {
-	if (!globals::game::isVR ||
-		a_compositorCycleToken == 0) {
+	if (a_compositorCycleToken == 0) {
 		return;
 	}
 	const uint64_t guardEpoch =
@@ -1325,8 +1318,7 @@ bool Upscaling::PrepareVRNativeRestorePresentationObservation(
 #else
 	const auto reject = [](auto) { return false; };
 #endif
-	if (!globals::game::isVR ||
-		a_compositorCycleToken == 0 ||
+	if (a_compositorCycleToken == 0 ||
 		(a_eye != vr::Eye_Left && a_eye != vr::Eye_Right) ||
 		!a_inputTexture ||
 		!a_inputTexture->handle ||
@@ -1573,8 +1565,7 @@ bool Upscaling::RecordVRNativeRestorePresentationObservationIfUnprotected(
 	const VRRenderScalePresentationObservation& a_observation,
 	const VRRenderScaleStereoPresentationPacket* a_packet)
 {
-	if (!globals::game::isVR ||
-		!a_observation.valid ||
+	if (!a_observation.valid ||
 		a_observation.path !=
 			VRRenderScalePresentationPath::NativeOriginal ||
 		a_observation.compositorCycleToken == 0 ||
@@ -1643,8 +1634,7 @@ void Upscaling::RecordVRRenderScalePresentationObservation(
 	bool a_compositorHoldLockOwned,
 	const VRRenderScaleStereoPresentationPacket* a_packet)
 {
-	if (!globals::game::isVR ||
-		!a_observation.valid ||
+	if (!a_observation.valid ||
 		a_observation.eyeIndex >= 2 ||
 		a_observation.path == VRRenderScalePresentationPath::Unknown) {
 		return;

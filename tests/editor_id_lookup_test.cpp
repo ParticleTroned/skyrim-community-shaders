@@ -40,21 +40,6 @@ namespace RE
 		explicit BSReadLockGuard(int*) {}
 	};
 }
-namespace REL
-{
-	struct Module
-	{
-		static inline bool ae = false;
-		static bool IsAE() { return ae; }
-		static Module get() { return {}; }
-		int version() const { return 1170; }
-	};
-}
-namespace SKSE
-{
-	constexpr int RUNTIME_SSE_1_6_1170 = 1170;
-}
-
 #include "Utils/EditorIDCache.h"
 #include "Utils/Form.h"
 
@@ -111,9 +96,9 @@ static void CheckLookup()
 	Require(!GetKnownFormEditorID(&dynamic) && EditorIDCache::reads == reads, "dynamic IDs must not reuse static captures");
 	Require(GetFormEditorID(&dynamic, &index) == "dynamic alias", "dynamic forms must retain compatibility fallback");
 	Require(GetFormEditorID(&alias) == "alias only" && RE::TESForm::mapReads == 2, "unbatched callers must retain global fallback");
-	Require(GetFormEditorID(&weather) == (REL::Module::ae ? "winning weather" : "old weather"), "weather priority must match the runtime loader");
+	Require(GetFormEditorID(&weather) == "old weather", "weather priority must match the runtime loader");
 	EditorIDCache::captured[weather.id] = "";
-	Require(GetFormEditorID(&weather) == (REL::Module::ae ? "" : "old weather"), "AE empty overrides must not resurrect stale native names");
+	Require(GetFormEditorID(&weather) == "old weather", "An empty capture must preserve native weather names");
 	EditorIDCache::failed = true;
 	Require(GetFormEditorID(&captured, &index) == "stale alias", "cache failure must preserve compatibility fallback");
 	Require(GetFormEditorID(&weather) == "old weather", "cache failure must retain the native fallback");
@@ -136,14 +121,13 @@ static void CheckWidget()
 	Require(widget.GetEditorID() == "arrived" && Util::EditorIDCache::reads == reads, "resolved widgets must not keep probing");
 	Util::EditorIDCache::captured[weather.id] = "";
 	Widget weatherWidget(&weather);
-	Require(weatherWidget.GetEditorID() == (REL::Module::ae ? "fallback" : "stale weather"), "widget retries must preserve AE empty overrides");
+	Require(weatherWidget.GetEditorID() == "stale weather", "Widgets must retain native weather names");
 	Require(RE::TESForm::mapReads == mapReads, "all widget retries must stay bounded");
 }
 
-int main(int argc, char**)
+int main()
 {
 	try {
-		REL::Module::ae = argc > 1;
 		CheckLookup();
 		CheckWidget();
 		std::cout << "Editor-ID lookup precedence and bounded retry checks passed\n";

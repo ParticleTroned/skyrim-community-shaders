@@ -42,11 +42,6 @@ namespace UpscalingDetail
 
 	VRVendorRelatchPolicy::LoadingMenuClose TryReconcileMissedVRLoadingMenuClose(Upscaling& a_upscaling);
 
-	inline bool IsVRRuntimeActive()
-	{
-		return globals::game::isVR;
-	}
-
 	bool IsLoadingMenuContextActive();
 
 	bool IsLoadingMenuPhysicallyOpen();

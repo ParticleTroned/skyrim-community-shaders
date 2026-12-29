@@ -139,10 +139,6 @@ namespace globals::features
 {
 	Upscaling upscaling;
 }
-namespace globals::game
-{
-	bool isVR = true;
-}
 namespace Util
 {
 	bool interior = false;
@@ -372,8 +368,6 @@ int main()
 		upscaling.current.upscaleMethod = Upscaling::UpscaleMethod::kNONE;
 		Require(api.GetVRUpscalingTransitionProfileDecision(UpscaleMethod::kDLSS, false, UpscalePreset::kPerformance, DLSSProfile::kK) == Decision::kBlocked);
 		upscaling.syncActive = false;
-		Require(api.GetVRUpscalingTransitionProfileDecision(UpscaleMethod::kDLSS, false, UpscalePreset::kBalanced, DLSSProfile::kK) == Decision::kApply);
-		globals::game::isVR = false;
 		Require(api.GetVRUpscalingTransitionProfileDecision(UpscaleMethod::kDLSS, false, UpscalePreset::kBalanced, DLSSProfile::kK) == Decision::kApply);
 		std::cout << checks << " Stabilizer API assertions passed.\n";
 		return 0;

@@ -89,9 +89,7 @@ TerrainControlPoint CaptureVS(uint vertex : SV_VertexID, uint instance : SV_Inst
 	input.TexCoord = position.xy * 0.25;
 #	endif
 	input.Color = (position.x + 256.0) * 0.001;
-#	ifdef VR
 	input.InstanceID = instance;
-#	endif
 	return TerrainVS(input);
 #endif
 }
@@ -128,9 +126,7 @@ TerrainControlPoint CaptureVS(uint vertex : SV_VertexID, uint instance : SV_Inst
 #ifdef TEST_DECAL
 	result.Tangent = float4(native.TerrainDecalClip, 0.0);
 #endif
-#ifdef VR
 	result.Normal.w = native.ClipDistance;
-#endif
 #ifdef TERRAIN_MATERIAL_DISPLACEMENT
 	result.Tangent.w = factors.Inside[0];
 	result.Bitangent.w = primitive;

@@ -6,19 +6,11 @@ include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
 read_upscaling_sources(_upscaling)
 
 foreach(_required IN ITEMS
-    "DXGI_SWAP_CHAIN_DESC proxyDesc = *pSwapChainDesc"
-    "proxyDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD"
     "ptrD3D11CreateDeviceAndSwapChainUpscaling(pAdapter"
     "pFeatureLevels"
     "FeatureLevels"
     "if (FAILED(ret) || !ppDevice || !*ppDevice)"
     "ResolveCreatedAdapter(*ppDevice, pAdapter)"
-    "ResetProxyCreationState()"
-    "NvidiaComIdentity::IsSame"
-    "a_requireSameDeviceIdentity"
-    "IsFrameGenerationProxyContractSupported"
-    "TryBeginProxyCreation()"
-    ".usage = a_desc.BufferUsage"
 )
     string(FIND "${_upscaling}" "${_required}" _position)
     if(_position EQUAL -1)
@@ -45,8 +37,6 @@ foreach(_required IN ITEMS
     "sl.reflex.dll"
     "ComputeConstantsIdentity"
     "a_constants.minRelativeLinearDepthObjectSeparation"
-    "frameGenerationQuarantinedByReflex.store(true"
-    "EnsureReflexDisabledForFrameGeneration"
     "IsDLSSRuntimeReady"
     "runtimeHasDLSS"
     "runtimeHasReflex"
@@ -274,54 +264,25 @@ endforeach()
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/DX12SwapChain.h" _swapchain_header)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/DX12SwapChain.cpp" _swapchain)
 foreach(_required IN ITEMS
-    "DXGISwapChainProxy : IDXGISwapChain4"
-    "std::atomic_ulong referenceCount"
-    "if (!ppvObj)"
-    "AddRef();"
-    "return d3d11Device ? d3d11Device->QueryInterface"
-    "PresentInternal"
-    "runtimeQuarantined = true"
-    "EnsureReflexDisabledForFrameGeneration"
-    "const std::array beforeCopy"
-    "producerFenceValue = fenceSequence.Next()"
-    "ResolveBackendBufferCount"
-    "ProxyLifecycleGate lifecycle"
-    "lifecycle.BeginRetirement()"
-    "lifecycle.CompleteRetirement(false,"
-    "retaining every dependent D3D resource"
-    "DXGI_PRESENT_TEST"
-    "DXGI_ERROR_WAS_STILL_DRAWING"
-    "return owner.GetDesc(pDesc)"
-    "return 0;"
-    "ResetFrameGenerationContexts()"
-    "ResetFrameGenerationRenderContext()"
-    "SetupFrameGeneration()"
-    "publicFormat != publicSwapChainDesc.BufferDesc.Format"
+    "class WrappedResource"
+    "ID3D12CommandQueue> commandQueue"
+    "CreateD3D12Device"
+    "OpenSharedHandle"
 )
     string(FIND "${_swapchain_header}${_swapchain}" "${_required}" _position)
     if(_position EQUAL -1)
-        message(FATAL_ERROR "DXGI frame-generation proxy is missing contract behavior: ${_required}")
+        message(FATAL_ERROR "VR resource bridge is missing contract behavior: ${_required}")
     endif()
 endforeach()
 
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.cpp" _fidelityfx)
 foreach(_required IN ITEMS
     "completeLoaderInterface"
-    "frameGenerationSessionQuarantined.exchange(true"
-    "ConfigureFidelityFXProtected(&frameGenContext, &disable.header, crashed)"
-    "ConfigureFidelityFXProtected(&frameGenContext, &configParameters.header, crashed)"
-    "ConfigureFidelityFXProtected(&swapChainContext, &uiConfig.header, crashed)"
-    "DispatchFrameGenerationProtected"
-    "frameGenContextIndeterminate"
-    "swapChainContextIndeterminate"
     "IsRuntimeUpscalerDispatchProofUsable"
-    "ConfirmFrameGenerationDisabled"
-    "frameGenerationDisableConfirmed"
-    "ResetFrameGenerationRenderContext"
 )
     string(FIND "${_fidelityfx}" "${_required}" _position)
     if(_position EQUAL -1)
-        message(FATAL_ERROR "FidelityFX frame-generation boundary is missing contract behavior: ${_required}")
+        message(FATAL_ERROR "FidelityFX runtime boundary is missing contract behavior: ${_required}")
     endif()
 endforeach()
 

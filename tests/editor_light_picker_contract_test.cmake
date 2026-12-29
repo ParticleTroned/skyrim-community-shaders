@@ -155,7 +155,7 @@ endforeach()
 
 foreach(_picker_hover_contract IN ITEMS
     "kHoverRefreshSeconds = 0.05"
-    "ResolveNearestToCursor(false) : ResolveUnderCursor(false)"
+    "ResolveVRCollisionTarget(pointerSource, false)"
     "ResolveVRCollisionTarget(clickPointerSource, false)"
     "[LightPicker] Picked base"
 )

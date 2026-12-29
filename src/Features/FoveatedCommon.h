@@ -108,13 +108,11 @@ namespace FoveatedCommon
 	}
 
 	/** Resolves horizontal expansion exactly as the live VR mask, including offset saturation. */
-	inline float ResolveMaskOffsetX(float manualOffset, float centerScale, float horizontalScale, bool rightEye, bool vr)
+	inline float ResolveMaskOffsetX(float manualOffset, float centerScale, float horizontalScale, bool rightEye)
 	{
 		float offset = std::isfinite(manualOffset) ? std::clamp(manualOffset, kMaskOffsetMin, kMaskOffsetMax) : 0.0f;
-		if (vr) {
-			const float expansion = ClampCenterScale(centerScale) * 0.5f * (ClampCenterHorizontalScale(horizontalScale) - 1.0f);
-			offset += rightEye ? expansion : -expansion;
-		}
+		const float expansion = ClampCenterScale(centerScale) * 0.5f * (ClampCenterHorizontalScale(horizontalScale) - 1.0f);
+		offset += rightEye ? expansion : -expansion;
 		return std::clamp(offset, kMaskOffsetMin, kMaskOffsetMax);
 	}
 

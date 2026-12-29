@@ -1748,13 +1748,12 @@ void GpuSupportQuantizationCases(Harness& gpu)
 void DeferredMaskShaderOutputs(const std::filesystem::path& root)
 {
 	for (const auto* family : { "Sky", "DistantTree", "Effect", "Lighting", "RunGrass" }) {
-		for (const bool vr : { false, true }) {
+		{
 			for (const bool categories : { false, true }) {
 				std::vector<D3D_SHADER_MACRO> macros{ { "PSHADER", "1" }, { "DEFERRED", "1" } };
 				if (std::string_view(family) == "Sky")
 					macros.push_back({ "TEX", "1" });
-				if (vr)
-					macros.push_back({ "VR", "1" });
+				macros.push_back({ "VR", "1" });
 				if (categories)
 					macros.push_back({ "CHARACTER_CATEGORY", "1" });
 				macros.push_back({ nullptr, nullptr });
@@ -1780,7 +1779,7 @@ void DeferredMaskShaderOutputs(const std::filesystem::path& root)
 			}
 		}
 	}
-	std::cout << "Deferred mask outputs: 20 production shader permutations passed\\n";
+	std::cout << "Deferred mask outputs: 10 production shader permutations passed\\n";
 }
 
 int wmain(int argc, wchar_t** argv)

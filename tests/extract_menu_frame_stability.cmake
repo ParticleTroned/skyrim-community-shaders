@@ -18,19 +18,8 @@ extract_between("${_theme}"
     "void ThemeManager::ForceApplyDefaultTheme()"
     "menu_theme_style_under_test.h"
 )
-file(READ "${PROJECT_ROOT}/src/Menu/HomePageRenderer.cpp" _home)
-extract_between("${_home}"
-    "void HomePageRenderer::RenderFirstTimeSetupDialog()"
-    "\tauto menu = Menu::GetSingleton();"
-    "menu_welcome_layout_under_test.h"
-)
-extract_between("${_home}"
-    "bool HomePageRenderer::ShouldShowFirstTimeSetup()"
-    "bool HomePageRenderer::TryCompleteFirstTimeSetupFromInput("
-    "menu_welcome_admission_under_test.h"
-)
 file(READ "${PROJECT_ROOT}/src/Hooks.cpp" _hooks)
-extract_between("${_hooks}" "\tstruct Main_Update" "\tnamespace CSShadersSupport" "menu_game_update_under_test.h")
+extract_between("${_hooks}" "\t\tstatic void thunk(RE::Main* a_this, float a2)" "\n\t};" "menu_game_update_under_test.h")
 string(FIND "${_hooks}" "struct IDXGISwapChain_Present" _present_start)
 if(_present_start EQUAL -1)
     message(FATAL_ERROR "Source extraction cannot find IDXGISwapChain_Present")
@@ -41,7 +30,7 @@ extract_between("${_present}" "\tstatic HRESULT WINAPI thunk(" "\n};" "menu_pres
 file(READ "${PROJECT_ROOT}/src/Menu.cpp" _menu)
 extract_between("${_menu}" "\tconst ImGuiID mainDockSpaceId =" "\n\tauto baseTitle" "menu_main_dockspace_under_test.h")
 extract_between("${_menu}" "void Menu::UpdateIdleCameraSuppression()" "bool Menu::HasClosedMenuOverlay()" "menu_idle_camera_under_test.h")
-extract_between("${_menu}" "\tstatic bool menuWasOffsetForTopStatusWindow" "\tconst bool lockVRMenuToCanvas" "menu_status_layout_under_test.h")
+extract_between("${_menu}" "\tstatic bool vrTopStatusWindowLayoutWasActive" "\tconst bool lockVRMenuToCanvas" "menu_status_layout_under_test.h")
 extract_between("${_menu}" "void Menu::ApplyPendingLayoutReset()" "void Menu::DrawOverlay()" "menu_recovery_under_test.h")
 extract_between("${_menu}" "\tbool ClampSettingsWindowToCanvas(" "\tfloat GetVRSettingsWindowAspect()" "menu_canvas_bounds_under_test.h")
 extract_between("${_menu}" "\tconst bool lockVRMenuToCanvas" "\tif (contentsVisible)" "menu_window_geometry_under_test.h")
@@ -83,8 +72,7 @@ endif()
 file(READ "${PROJECT_ROOT}/src/Features/RenderDoc.cpp" _renderdoc)
 extract_between("${_renderdoc}" "std::string RenderDoc::GetOverlayWarningMessage() const" "void RenderDoc::ClearFailedDeletions()" "menu_renderdoc_warning_under_test.h")
 extract_between("${_overlay}" "\tbool IsHiddenDesktopOverlayDrawList(" "\tbool BuildScaledDesktopDrawData(" "menu_desktop_status_under_test.h")
-extract_between("${_overlay}" "float OverlayRenderer::GetTopStatusWindowBottom(" "bool OverlayRenderer::MoveWindowBelowShaderCompilationStatus(" "menu_status_reservation_under_test.h")
+extract_between("${_overlay}" "float OverlayRenderer::GetTopStatusWindowBottom(" "void OverlayRenderer::HandleVRSetup(" "menu_status_reservation_under_test.h")
 extract_between("${_overlay}" "\tconst float yPos = GetTopStatusWindowBottom(" "\tImGui::SetNextWindowPos(ImVec2(pos, yPos));" "menu_shader_status_stack_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/UnifiedWater.cpp" _water)
 extract_between("${_water}" "\tconst float yPos = OverlayRenderer::GetTopStatusWindowBottom(" "\tconst auto snapshot =" "menu_water_status_stack_under_test.h")
-extract_between("${_overlay}" "bool OverlayRenderer::MoveWindowBelowShaderCompilationStatus(" "void OverlayRenderer::HandleVRSetup()" "menu_status_overlap_under_test.h")

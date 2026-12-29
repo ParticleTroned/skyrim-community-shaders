@@ -163,7 +163,6 @@ namespace globals
 	}
 	namespace game
 	{
-		bool isVR = true;
 		float nearValue = 1, farValue = 10000;
 		float* cameraNear = &nearValue;
 		float* cameraFar = &farValue;
@@ -190,13 +189,6 @@ namespace globals
 			Profile GetActiveUpscalingFoveatedProfile() const { return profile; }
 		} upscaling;
 	}
-}
-namespace REL
-{
-	struct Module
-	{
-		static bool IsVR() { return globals::game::isVR; }
-	};
 }
 namespace Util
 {
@@ -279,15 +271,14 @@ void CheckContactShadowFoveation()
 	lighting.contactShadowFlags = 1;
 	lighting.contactShadowParams = 8u << 16;
 	globals::testState.screenSize = { 2048, 1024 };
-	for (unsigned condition = 0; condition < 9; ++condition) {
-		globals::game::isVR = condition != 1;
-		globals::testState.inWorld = condition != 2;
-		globals::testState.permutationData.ExtraShaderDescriptor = condition == 3 ? 2 : 0;
-		globals::features::vr.loaded = condition != 4;
-		globals::features::vr.settings.EnableLightingFoveation = condition != 5;
-		globals::features::upscaling.loaded = condition != 6;
-		globals::features::upscaling.profile.available = condition != 7;
-		lighting.contactShadowParams = condition == 8 ? 0 : 8u << 16;
+	for (unsigned condition = 0; condition < 8; ++condition) {
+		globals::testState.inWorld = condition != 1;
+		globals::testState.permutationData.ExtraShaderDescriptor = condition == 2 ? 2 : 0;
+		globals::features::vr.loaded = condition != 3;
+		globals::features::vr.settings.EnableLightingFoveation = condition != 4;
+		globals::features::upscaling.loaded = condition != 5;
+		globals::features::upscaling.profile.available = condition != 6;
+		lighting.contactShadowParams = condition == 7 ? 0 : 8u << 16;
 		lighting.Upload();
 		LightLimitFix::LightCullingCB data{};
 		Require(lighting.lightCullingCB->lastUpdate.size() == sizeof(data), "Culling upload lost its complete constant layout");
@@ -337,8 +328,7 @@ int main()
 		lighting.clusterCullingCS.ready = true;
 		lighting.Upload();
 		Require(lighting.clusteredLightsAvailable && context.builds == 4 && context.culls == 4 && !context.shader, "Shader recovery failed");
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
 			const auto width = globals::testState.screenSize.x;
 			const auto builds = context.builds, culls = context.culls;
 			globals::testState.screenSize.x = 0;
@@ -347,23 +337,20 @@ int main()
 			globals::testState.screenSize.x = width;
 			lighting.Upload();
 			Require(lighting.clusteredLightsAvailable && context.builds == builds + 1 && context.culls == culls + 1, "Valid-size recovery omitted a fresh build");
-			Require(lighting.clusterSize[0] == (vr ? 17u : 34u), "Runtime eye width was not respected");
+			Require(lighting.clusterSize[0] == 17u, "Runtime eye width was not respected");
 		}
 		const auto originalSize = globals::testState.screenSize;
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			for (const auto& test : {
-					 std::array<unsigned, 6>{ 1, 1, 1, 1, 1, 8 },
-					 { 65, 129, 3, 1, 1, 8 },
-					 { 2048, 2048, 512, 2, 2, 8 },
-					 { 2064, 2208, 578, 3, 3, 8 },
-					 { 2448, 2448, 761, 3, 3, 8 },
-					 { 8192, 8192, 8192, 8, 8, 8 } }) {
-				globals::testState.screenSize = { float(test[0] * (vr ? 2 : 1)), float(test[1]) };
-				lighting.Upload();
-				Require(context.buildGroups == std::array<unsigned, 3>{ test[2], 1, 1 }, "Cluster build dispatch disagrees with the flattened shader");
-				Require(context.cullGroups == std::array<unsigned, 3>{ test[3], test[4], test[5] }, "Cluster culling lost its 3D dispatch");
-			}
+		for (const auto& test : {
+				 std::array<unsigned, 6>{ 1, 1, 1, 1, 1, 8 },
+				 { 65, 129, 3, 1, 1, 8 },
+				 { 2048, 2048, 512, 2, 2, 8 },
+				 { 2064, 2208, 578, 3, 3, 8 },
+				 { 2448, 2448, 761, 3, 3, 8 },
+				 { 8192, 8192, 8192, 8, 8, 8 } }) {
+			globals::testState.screenSize = { float(test[0] * 2), float(test[1]) };
+			lighting.Upload();
+			Require(context.buildGroups == std::array<unsigned, 3>{ test[2], 1, 1 }, "Cluster build dispatch disagrees with the flattened shader");
+			Require(context.cullGroups == std::array<unsigned, 3>{ test[3], test[4], test[5] }, "Cluster culling lost its 3D dispatch");
 		}
 		globals::testState.screenSize = originalSize;
 		const auto builds = context.builds;

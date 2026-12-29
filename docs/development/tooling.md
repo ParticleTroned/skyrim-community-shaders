@@ -80,7 +80,7 @@ the existing deferred UI preference save path without saving graphics edits.
 
 The menu tool's `startup_memory_status` action reports the startup-only
 128 GiB commit-capacity check without querying Windows again. A pending
-warning captures game input and uses the desktop/VR menu canvas. Use
+warning captures game input and uses the VR menu canvas. Use
 `startup_memory_acknowledge` with an explicit `acknowledged` boolean, then
 `startup_memory_continue` to exercise the two separate user actions.
 `startup_memory_exit` requests normal game-window shutdown while pending.
@@ -113,13 +113,8 @@ renderer observation only closes any outstanding query interval, then idle
 hooks perform an atomic gate check without clocks, locks or query polling.
 Reopening starts fresh history. The performance
 status `metricDefinitions.source` and trace `timingSource` distinguish
-`opencomposite_application`, `steamvr` and flat timings; OpenComposite's
+`opencomposite_application` and `steamvr`; OpenComposite's
 completion lag is asynchronous, and its timestamps use the steady clock.
-SE/AE readers activate CSX's QPC render-to-present CPU counter and
-asynchronous D3D11 whole-frame GPU timestamps without enabling pass profiling.
-They share the existing query ring with explicit profiler captures and stop
-when no reader or capture remains. These values are unavailable with D3D12
-frame generation; missing values display `--`.
 Closing the menu or leaving the header out of view stops its polling. Measurements
 started separately retain their existing lifetime.
 
@@ -193,8 +188,8 @@ pwsh ./tools/pre-commit.ps1 run
 pwsh ./tools/pre-commit.ps1 run --from-ref origin/main-VR --to-ref HEAD
 
 # Configure or build with a sandbox-safe temporary directory
-pwsh ./tools/cmake.ps1 --preset ALL
-pwsh ./tools/cmake.ps1 --build build/ALL --config Release --target controller_tests
+pwsh ./tools/cmake.ps1 --preset VR
+pwsh ./tools/cmake.ps1 --build build/VR --config Release --target controller_tests
 
 # Record the complete DLL, controller, shader and preset validation
 pwsh ./tools/validate-local.ps1
@@ -289,17 +284,10 @@ Open Shaders. Confirm the installed files with `recordings action=list` and
 their metadata with `recordings action=describe` through the selected
 DevBench transport before choosing a route.
 
-| Recording                           | Recorded duration | Declared runtimes |
-| ----------------------------------- | ----------------- | ----------------- |
-| `DragonsreachTorchThirdPerson.json` | 61.5 seconds      | SE, AE, VR        |
-| `GuardianStonesToWhiterun.json`     | 90.6 seconds      | SE, AE            |
-
-Start with Dragonsreach for a short VR comparison. Its recording declares
-VR compatibility but contains no recorded headset tracking, so use the same
-fixed headset pose in both runs. Do not bypass the outdoor route's runtime
-restriction to claim a comparable VR result. Durations above describe the
-recorded path, excluding scene restoration and warm-up; check the installed
-recording rather than relying on its filename for the actual endpoint.
+Use `DragonsreachTorchThirdPerson.json` for a short VR comparison. It
+declares VR compatibility and records 61.5 seconds of movement without
+headset tracking. Use the same fixed headset pose for both runs. Check
+the installed recording for the actual endpoint.
 
 For a simple comparison using the existing controls and collectors:
 

@@ -19,9 +19,9 @@ from pathlib import Path
 
 from release_worker_support import (
     AlreadyRunning, cache_selection, checked_path, file_inventory, own_process_job,
-    package_selection, retain_interrupted, validate_config, worker_ownership,
+    retain_interrupted, validate_config, worker_ownership,
 )
-from release_worker_package import finish_package, package_runtime_options
+from release_worker_package import finish_package
 from shader_compile_checkpoints import Checkpoints, atomic_json
 
 
@@ -241,18 +241,9 @@ def captured_runtime_options(config: dict, builder, expected: dict | None = None
     return result
 
 
-def canonical_fomod(config: dict, selection: dict):
-    """Reject unsupported installer selections before starting compilation."""
-    fomod = load_module("release_fomod_validation", Path(config["repository"]) / "tools/build-fomod-package.py")
-    if "package" in config:
-        package_runtime_options(package_selection(config), fomod)
-    return fomod
-
-
 def validate_selected_cache(root: Path, runtime: str, abi: str, selection: dict, fomod) -> None:
     """Require the requested depth matrix on fresh output and completed-cache reuse."""
-    fomod.validate_cache_source(root / "ShaderCache", "SE-AE" if runtime == "SE" else runtime,
-                                abi)
+    fomod.validate_cache_source(root / "ShaderCache", runtime, abi)
     manifest = json.loads((root / "ShaderCache/PackManifest.json").read_bytes())
     depths = fomod.SHADER_CACHE_CONTRACT.validate_depth_variants(
         manifest.get("depthVariants"), manifest["compatibilityVariants"])
@@ -306,11 +297,6 @@ def immutable_inputs(config: dict) -> dict:
         identity["captureManifests"] = {
             runtime: {"path": str(checked_path(Path(path))), "sha256": sha256_file(Path(path))}
             for runtime, path in config["captureManifests"].items()}
-    additional = config.get("package", {}).get("additionalCaches", {})
-    if additional:
-        identity["additionalCaches"] = {
-            runtime: {"path": str(checked_path(Path(path))), "files": file_inventory(Path(path))}
-            for runtime, path in additional.items()}
     return identity
 
 
@@ -320,19 +306,18 @@ def assert_inputs_unchanged(config: dict, identity: dict) -> None:
 
 
 def production_core_abi(config: dict) -> str:
-    """Verify the universal production DLL against its exact producer manifest."""
-    from build_provenance import sha256_file, validate_manifest_identity
+    """Verify the VR production DLL against its exact producer manifest."""
+    from build_provenance import is_vr_build, sha256_file, validate_manifest_identity
     core = Path(config["core"])
     manifest = json.loads((core / "SKSE/Plugins/CSX.BuildManifest.json").read_bytes())
     validate_manifest_identity(manifest)
     build = manifest["identity"]["build"]
     expected_options = {"DEVBENCH_BRIDGE": "OFF", "TRACY_SUPPORT": "OFF", "NVPERF_SUPPORT": "OFF",
-                        "CSX_GPU_CRASH_LOGGING": "OFF", "ENABLE_SKYRIM_SE": "ON",
-                        "ENABLE_SKYRIM_AE": "ON", "ENABLE_SKYRIM_VR": "ON"}
-    if (build["configuration"] != "Release" or build["pluginVersion"] != config["pluginVersion"]
+                        "CSX_GPU_CRASH_LOGGING": "OFF"}
+    if (not is_vr_build(build) or build["configuration"] != "Release" or build["pluginVersion"] != config["pluginVersion"]
             or any(build["options"].get(name) != value for name, value in expected_options.items())
             or manifest["identity"]["source"]["dirty"] is not False):
-        raise ValueError("Release worker requires a clean universal production core")
+        raise ValueError("Release worker requires a clean VR production core")
     if manifest["identity"]["source"]["commit"] != config["sourceCommit"]:
         raise RuntimeError("Release core source identity changed")
     dll = core / "SKSE/Plugins/CommunityShaders.dll"
@@ -346,8 +331,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
     config = validate_config(config)
     builder = canonical_modules(config)
     selection = build_selection(config, builder)
-    fomod = canonical_fomod(config, selection)
-    profile = builder.CACHE_PROFILES[selection["cacheProfile"]]
+    fomod = load_module("release_fomod_validation", Path(config["repository"]) / "tools/build-fomod-package.py")
     state = Path(config["state"])
     workspace = Path(config["workspace"])
     output = Path(config["output"])
@@ -365,8 +349,6 @@ def worker_mode(config_path: Path, config: dict) -> int:
             status("validate-inputs")
             abi = production_core_abi(config)
             verify_compiler_pin(source)
-            for runtime, path in config.get("package", {}).get("additionalCaches", {}).items():
-                validate_selected_cache(Path(path), runtime, abi, selection, fomod)
             input_identity = {
                 "schema": 2, "sourceCommit": config["sourceCommit"],
                 "python": sys.version,
@@ -384,16 +366,12 @@ def worker_mode(config_path: Path, config: dict) -> int:
             if identity_path.exists() and json.loads(identity_path.read_bytes()) != input_identity:
                 raise RuntimeError("Build inputs changed; use a new task root for different inputs")
             atomic_json(identity_path, input_identity)
-            distribution = (builder.derive_distribution_profile(source)
-                            if profile.name == builder.SHIPPED_CACHE_PROFILE.name else None)
             snapshots = {}
             for runtime in selection["runtimes"]:
                 snapshot = state / f"source-{runtime}"
-                exclusions = (distribution.excluded_packages if runtime == "SE" and distribution is not None
-                              else frozenset(builder.NON_SHIPPED_PACKAGES))
                 # Always derive and verify a fresh candidate, even after interrupted snapshot creation.
                 candidate = state / f".source-{runtime}-{uuid.uuid4().hex}"
-                builder.stage_merged_shaders(source, candidate, exclusions)
+                builder.stage_merged_shaders(source, candidate, frozenset(builder.NON_SHIPPED_PACKAGES))
                 for relative in file_inventory(candidate):
                     shipped = core / "Shaders" / relative
                     if (not shipped.is_file() or (candidate / relative).read_bytes().replace(b"\r\n", b"\n")
@@ -432,7 +410,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
                     source_root=source, stage=stage, workspace=workspace, runtime=runtime,
                     config_path=builder.configs_for(source)[runtime], plugin_version=config["pluginVersion"],
                     jobs=config["jobs"], fxc=config["fxc"], compiler=compiler, yaml=yaml,
-                    write_manifest=write_manifest, distribution_profile=distribution,
+                    write_manifest=write_manifest,
                     **runtime_build_options(selection, builder), **terrain_options, **captured_options.get(runtime, {}))
                 if file_inventory(stage) != file_inventory(snapshot):
                     raise ValueError("Build inputs changed before cache publication")

@@ -63,7 +63,6 @@ namespace
 	constexpr DXGI_FORMAT kStandardDepthTypeless = DXGI_FORMAT_R24G8_TYPELESS;
 	constexpr DXGI_FORMAT kFloatDepthTypeless = DXGI_FORMAT_R32G8X24_TYPELESS;
 
-	using CameraStateEntry = Util::GraphicsCamera::FlatStateEntry;
 	using CameraStateEntryVR = Util::GraphicsCamera::StereoStateEntry;
 
 	std::shared_mutex g_viewMutex;
@@ -167,31 +166,10 @@ namespace
 	RE::BSGraphics::ViewData* PublishedViewData(uint32_t a_eye);
 	uint32_t PublishedDepthStencilTarget();
 
-	// A shared near-end reserve keeps native layers independent of primitive size and leaves the far endpoint unchanged.
-	constexpr float kFlatViewportHeadroom = 1e-3f;
-
-	std::optional<NativeViewportCorrection> ResolveFlatViewportCorrection(const D3D11_VIEWPORT& a_viewport)
-	{
-		if (!globals::features::reverseZ.IsActive())
-			return std::nullopt;
-		const auto& native = globals::game::shadowState->GetRuntimeData();
-		if (a_viewport.MinDepth != 0.0f || std::memcmp(&native.viewPort, &a_viewport, sizeof(a_viewport)) != 0)
-			return std::nullopt;
-		const auto* view = PublishedViewData(0);
-		if (!view || view->viewDepthRange.x != 0.0f || !std::isfinite(view->viewDepthRange.y) || view->viewDepthRange.y > 1.0f)
-			return std::nullopt;
-		const float offset = view->viewDepthRange.y - a_viewport.MaxDepth;
-		if (!(a_viewport.MaxDepth > kFlatViewportHeadroom && offset >= 0.0f && offset < kFlatViewportHeadroom))
-			return std::nullopt;
-		return NativeViewportCorrection{ view->viewDepthRange.y, kFlatViewportHeadroom - offset, 0.0f, false };
-	}
-
 	std::optional<NativeViewportCorrection> ResolveNativeViewportCorrection(const D3D11_VIEWPORT& a_viewport)
 	{
 		if (!globals::game::shadowState || g_isolatedContext || Util::IsAccessingPhysicalContextBindings())
 			return std::nullopt;
-		if (!globals::game::isVR)
-			return ResolveFlatViewportCorrection(a_viewport);
 		const auto& native = globals::game::shadowState->GetVRRuntimeData();
 		if (std::memcmp(&native.viewPort, &a_viewport, sizeof(a_viewport)) != 0)
 			return std::nullopt;
@@ -457,31 +435,23 @@ namespace
 		auto* shadowState = globals::game::shadowState;
 		if (!shadowState)
 			return nullptr;
-		if (globals::game::isVR) {
-			auto* eyes = reinterpret_cast<RE::BSGraphics::ViewData*>(std::addressof(shadowState->GetVRRuntimeData().cameraData));
-			return eyes + a_eye;
-		}
-		return a_eye == 0 ? reinterpret_cast<RE::BSGraphics::ViewData*>(std::addressof(shadowState->GetRuntimeData().cameraData)) : nullptr;
+		auto* eyes = reinterpret_cast<RE::BSGraphics::ViewData*>(std::addressof(shadowState->GetVRRuntimeData().cameraData));
+		return eyes + a_eye;
 	}
 
 	constexpr uint32_t kStereoEyeCount = 2;
-
-	uint32_t PublishedEyeCount()
-	{
-		return globals::game::isVR ? kStereoEyeCount : 1u;
-	}
 
 	uint32_t PublishedDepthStencilTarget()
 	{
 		auto* shadowState = globals::game::shadowState;
 		if (!shadowState)
 			return static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kNONE);
-		return globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
+		return shadowState->GetVRRuntimeData().depthStencil;
 	}
 
 	bool PublishedProjectionIsReversed()
 	{
-		for (uint32_t eye = 0; eye < PublishedEyeCount(); ++eye) {
+		for (uint32_t eye = 0; eye < kStereoEyeCount; ++eye) {
 			auto* viewData = PublishedViewData(eye);
 			if (!viewData)
 				return false;
@@ -517,13 +487,6 @@ namespace
 		Matrix& projInverse;
 		Matrix& previousViewProj;
 	};
-
-	UploadedEye FlatUploadedEye(globals::FrameBuffer& a_frameBuffer)
-	{
-		return { a_frameBuffer.CameraProj, a_frameBuffer.CameraViewProj, a_frameBuffer.CameraViewProjUnjittered,
-			a_frameBuffer.CameraProjUnjittered, a_frameBuffer.CameraProjUnjitteredInverse,
-			a_frameBuffer.CameraViewProjInverse, a_frameBuffer.CameraProjInverse, a_frameBuffer.CameraPreviousViewProjUnjittered };
-	}
 
 	UploadedEye VRUploadedEye(globals::FrameBufferVR& a_frameBuffer, uint32_t a_eye)
 	{
@@ -698,7 +661,7 @@ bool ReverseZ::PrepareDepthTargets()
 		return RejectDepthPreparation("Renderer, device or context unavailable during depth preparation");
 	if (FAILED(device->GetDeviceRemovedReason()))
 		return RejectDepthPreparation("D3D device lost during depth preparation");
-	if (globals::game::isVR && !globals::IsVRFrameBufferUploadHookReady())
+	if (!globals::IsVRFrameBufferUploadHookReady())
 		return RejectDepthPreparation("Validated VR framebuffer upload hook unavailable");
 	InstallRuntimeHooks();
 	if (!runtimeHooksInstalled || !cameraHooksInstalled)
@@ -729,7 +692,7 @@ bool ReverseZ::PrepareDepthTargets()
 		auto& data = renderer->GetDepthStencilData().depthStencils[target];
 		if (!data.texture) {
 			if (target == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN ||
-				(globals::game::isVR && target == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_DOWNSAMPLE))
+				target == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_DOWNSAMPLE)
 				return RejectDepthPreparation("Required scene depth target absent");
 			continue;
 		}
@@ -964,27 +927,20 @@ void ReverseZ::ApplyReverseProjection(void* a_cameraStateEntry, const RE::NiCame
 	if (a_camera != RE::Main::WorldRootCamera())
 		return;
 
-	std::span<RE::BSGraphics::ViewData> eyes;
-	const RE::NiFrustum* frusta = nullptr;
-	if (globals::game::isVR) {
-		const auto& cameraFrusta = a_camera->GetVRRuntimeData().eyeFrustums;
-		if (cameraFrusta.size() != kStereoEyeCount || !cameraFrusta.data()) {
-			RejectRendering("Missing stereo camera frusta");
-			ReapplyMappedStates(globals::d3d::context);
-			return;
-		}
-		auto& vrEyes = static_cast<CameraStateEntryVR*>(a_cameraStateEntry)->viewData;
-		if (vrEyes.size() != kStereoEyeCount || !vrEyes.data()) {
-			RejectRendering("Incomplete stereo camera state");
-			ReapplyMappedStates(globals::d3d::context);
-			return;
-		}
-		eyes = { vrEyes.data(), vrEyes.size() };
-		frusta = cameraFrusta.data();
-	} else {
-		eyes = { &static_cast<CameraStateEntry*>(a_cameraStateEntry)->viewData, 1 };
-		frusta = &a_camera->GetRuntimeData2().viewFrustum;
+	const auto& cameraFrusta = a_camera->GetVRRuntimeData().eyeFrustums;
+	if (cameraFrusta.size() != kStereoEyeCount || !cameraFrusta.data()) {
+		RejectRendering("Missing stereo camera frusta");
+		ReapplyMappedStates(globals::d3d::context);
+		return;
 	}
+	auto& vrEyes = static_cast<CameraStateEntryVR*>(a_cameraStateEntry)->viewData;
+	if (vrEyes.size() != kStereoEyeCount || !vrEyes.data()) {
+		RejectRendering("Incomplete stereo camera state");
+		ReapplyMappedStates(globals::d3d::context);
+		return;
+	}
+	const std::span eyes{ vrEyes.data(), vrEyes.size() };
+	const auto* frusta = cameraFrusta.data();
 
 	// Admit the complete camera before changing either eye's depth convention.
 	std::array<ZAxis, kStereoEyeCount> axes{};
@@ -1029,8 +985,7 @@ void ReverseZ::ReversePublishedProjection()
 
 	std::array<RE::BSGraphics::ViewData*, kStereoEyeCount> eyes{};
 	std::array<ZAxis, kStereoEyeCount> axes{};
-	const auto eyeCount = PublishedEyeCount();
-	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+	for (uint32_t eye = 0; eye < kStereoEyeCount; ++eye) {
 		eyes[eye] = PublishedViewData(eye);
 		if (!eyes[eye]) {
 			RejectRendering("Published scene camera unavailable");
@@ -1045,7 +1000,7 @@ void ReverseZ::ReversePublishedProjection()
 		}
 	}
 	uint32_t eyeIndex = 0;
-	for (auto* viewData : std::span{ eyes.data(), eyeCount }) {
+	for (auto* viewData : eyes) {
 		const auto axis = axes[eyeIndex++];
 		if (axis == ZAxis::kUnknown)
 			continue;
@@ -1068,15 +1023,6 @@ bool ReverseZ::ExpectPublishedReversal(const RE::NiCamera* a_camera, bool a_rend
 	return !a_camera->GetRuntimeData2().viewFrustum.bOrtho;
 }
 
-bool ReverseZ::FixupMappedFrameBuffer(globals::FrameBuffer& buffer)
-{
-	if (activeThisBoot && g_reversalActive.load(std::memory_order_acquire) && g_projectionReversed) {
-		static thread_local UploadedEyeInverseCache cache;
-		FixupUploadedEye(FlatUploadedEye(buffer), cache, GetGeneration());
-		return true;
-	}
-	return false;
-}
 bool ReverseZ::FixupMappedFrameBufferVR(globals::FrameBufferVR& buffer)
 {
 	if (!activeThisBoot || !g_reversalActive.load(std::memory_order_acquire) || !g_projectionReversed)
@@ -1295,7 +1241,7 @@ namespace
 		if (This != globals::d3d::context)
 			return;
 		// Custom passes can change the physical target without updating the engine's shadow state.
-		const bool standardBound = globals::game::isVR && !g_isolatedContext &&
+		const bool standardBound = !g_isolatedContext &&
 		                           !globals::features::reverseZ.IsActive() && IsNativeSceneDepthView(pDepthStencilView);
 		const bool standardChanged = std::exchange(g_standardSceneDepthBound, standardBound) != standardBound;
 		const bool reverseBound = globals::features::reverseZ.IsReverseDepthView(pDepthStencilView);
@@ -1624,7 +1570,7 @@ namespace
 void ReverseZ::InstallRuntimeHooks()
 {
 	LatchBootState();
-	if (runtimeHooksInstalled || (!requestedThisBoot && !globals::game::isVR))
+	if (runtimeHooksInstalled)
 		return;
 	// Frame-buffer observers must be ready before reversed depth targets are published.
 	auto* context = globals::d3d::context;
@@ -1656,12 +1602,10 @@ void ReverseZ::InstallRuntimeHooks()
 	stl::detour_vfunc<53, ID3D11DeviceContext_ClearDepthStencilView>(context);
 	stl::detour_vfunc<92, ID3D11DeviceContext_OMGetDepthStencilState>(context);
 	stl::detour_vfunc<94, ID3D11DeviceContext_RSGetState>(context);
-	if (globals::game::isVR) {
-		stl::detour_vfunc<9, ID3D11DeviceContext_PSSetShader>(context);
-		stl::detour_vfunc<11, ID3D11DeviceContext_VSSetShader>(context);
-		stl::detour_vfunc<12, ID3D11Device_CreateVertexShader>(globals::d3d::device);
-		stl::write_vfunc<0x1, BSImagespaceShaderDepthBuffer4xDownscale_Render>(RE::VTABLE_BSImagespaceShaderDepthBuffer4xDownscale[3]);
-	}
+	stl::detour_vfunc<9, ID3D11DeviceContext_PSSetShader>(context);
+	stl::detour_vfunc<11, ID3D11DeviceContext_VSSetShader>(context);
+	stl::detour_vfunc<12, ID3D11Device_CreateVertexShader>(globals::d3d::device);
+	stl::write_vfunc<0x1, BSImagespaceShaderDepthBuffer4xDownscale_Render>(RE::VTABLE_BSImagespaceShaderDepthBuffer4xDownscale[3]);
 
 	logger::info("ReverseZ: installed depth-state, depth-clear and state read-back hooks");
 }
@@ -1677,7 +1621,7 @@ namespace
 
 void ReverseZ::PrepareOcclusionDepthRange()
 {
-	if (IsActive() && globals::game::isVR) {
+	if (IsActive()) {
 		// Bounds carry no material IDs, so cover all twelve native world viewport-bias modes.
 		CaptureOcclusionDepthRange(NativeViewportDepthBiases());
 	}
@@ -1696,8 +1640,6 @@ void ReverseZ::RenderOcclusionBounds(RE::BSImagespaceShader* a_shader, uint32_t 
 
 bool ReverseZ::PrepareNativeShaders()
 {
-	if (!globals::game::isVR)
-		return true;
 	const std::vector<std::pair<const char*, const char*>> defines{ { "REVERSE_Z", "1" } };
 	return g_occluderDownscalePS.Get(L"Data/Shaders/ReverseZ/OccluderDepthDownscalePS.hlsl", defines, "ps_5_0") &&
 	       g_occluderBoxVS.Get(L"Data/Shaders/ReverseZ/OccluderBoxVS.hlsl", defines, "vs_5_0") &&
@@ -1709,8 +1651,8 @@ void ReverseZ::PostPostLoad()
 	LatchBootState();
 	if (!requestedThisBoot)
 		return;
-	stl::detour_thunk<BSGraphics_State_BuildCameraStateData>(REL::RelocationID(75711, 77520));
-	stl::detour_thunk<BSGraphics_State_SetCameraData>(REL::RelocationID(75694, 77503));
+	stl::detour_thunk<BSGraphics_State_BuildCameraStateData>(REL::ID(75711));
+	stl::detour_thunk<BSGraphics_State_SetCameraData>(REL::ID(75694));
 	cameraHooksInstalled = true;
 	logger::info("ReverseZ: installed camera state build and publish hooks");
 }

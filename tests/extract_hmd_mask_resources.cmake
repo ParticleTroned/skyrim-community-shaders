@@ -15,7 +15,7 @@ extract_between(
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
 extract_between(
     "${_source}" "void Upscaling::ClearUpscalingShaderCache()"
-    "void Upscaling::PrepareFrameGenerationInputs()"
+    "void UpdateCameraData()"
     hmd_mask_shader_cache_under_test.h
 )
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Detail/HMDMaskClear.h" _source)
@@ -39,6 +39,6 @@ extract_between(
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
 extract_between(
     "${_source}" "if (shaderDevice != device) {"
-    "\n\tQueryPerformanceFrequency(&qpf);"
+    "\n\tauto renderer = globals::game::renderer;"
     hmd_mask_device_change_under_test.h
 )

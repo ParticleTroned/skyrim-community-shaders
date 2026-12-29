@@ -39,8 +39,6 @@ namespace VRFpsStabilizer
 			const auto action = args.value("action", std::string("status"));
 			if (action == "status")
 				return { { "status", StatusJson() } };
-			if (!REL::Module::IsVR())
-				return { { "error", "Skyrim VR is required" } };
 			const auto fileName = args.value("file", std::string("main"));
 			if (fileName != "main" && fileName != "locations")
 				return { { "error", "file must be main or locations" } };

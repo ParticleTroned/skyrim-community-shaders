@@ -36,7 +36,7 @@ namespace CSX::ProfilerRecording
 		int64_t qpc = 0;
 		uint64_t nativeIndexGaps = 0, nativeUnavailableFrames = 0, engineEligibilityUnknown = 0, worldDetailSkipped = 0;
 		double intervalMs = 0;
-		bool loading = false, paused = false, menuOpen = false, compiling = false, nativeOverrun = false, engineOverrun = false, flatExpected = false;
+		bool loading = false, paused = false, menuOpen = false, compiling = false, nativeOverrun = false, engineOverrun = false;
 		std::array<float, 3> position{};
 		// Native timing observations retain their own identities; mirror frames are not HMD frames.
 		nlohmann::json native = nullptr;
@@ -84,7 +84,6 @@ namespace CSX::ProfilerRecording
 		void Boundary(uint32_t frame) noexcept override;
 		void Cpu(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool complete) noexcept override;
 		void Resolved(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept override;
-		void FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool update) noexcept override;
 		void ExternalGpu(uint64_t epoch, std::string_view name, uint32_t frame, float milliseconds) noexcept override;
 		void Stop(const char* reason) noexcept override;
 		/** Stops and joins the writer before engine/DLL teardown; does not access graphics state. */
@@ -103,7 +102,6 @@ namespace CSX::ProfilerRecording
 			Boundary,
 			Cpu,
 			Resolved,
-			Flat,
 			ExternalGpu
 		};
 		struct Packet
@@ -111,9 +109,6 @@ namespace CSX::ProfilerRecording
 			Kind kind = Kind::Boundary;
 			uint32_t frame = 0;
 			FrameContext context;
-			Util::FlatFrameTiming::Sample flat;
-			uint64_t flatEpoch = 0;
-			bool flatAccepted = false, flatUpdate = false;
 			Profiler::ExternalGpuSample externalGpu;
 			uint64_t completion = 0;
 			std::vector<Pass> passes;
@@ -131,7 +126,7 @@ namespace CSX::ProfilerRecording
 		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 };
 		std::atomic<uint64_t> externalGpuObserved{ 0 }, externalGpuDropped{ 0 };
 		std::atomic<uint32_t> reportsCompleted{ 0 };
-		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 }, incompleteFlatCpu{ 0 }, incompleteFlatGpu{ 0 };
+		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 };
 		std::atomic<uint64_t> nativeIndexGaps{ 0 }, nativeUnavailableFrames{ 0 }, engineEligibilityUnknown{ 0 };
 		std::shared_ptr<AsyncShaderDetail::Signal> signal = std::make_shared<AsyncShaderDetail::Signal>();
 		std::mutex& mutex = signal->mutex;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -50,8 +51,7 @@ namespace Util::ShaderCachePack
 		NotChecked,
 		None,
 		InvalidPack,
-		FlatCacheInVR,
-		VRCacheInFlat
+		WrongRuntime
 	};
 
 	/** @brief Whether the installed files must be repaired before disk caching can resume. */
@@ -130,10 +130,9 @@ namespace Util::ShaderCachePack
 	};
 
 	bool IsValidPackSetId(const PackSetId& a_packSetId);
-	/** @brief Validate installation metadata and distinguish a known opposite runtime from malformed data. */
+	/** @brief Validate installation metadata before admitting a Skyrim VR shader pack. */
 	std::optional<ManifestContract> ParseManifestContract(
 		const nlohmann::json& a_manifest,
-		std::string_view a_expectedRuntime,
 		std::string* a_error = nullptr,
 		InstallationIssue* a_issue = nullptr);
 	bool ValidateManifestFileStates(

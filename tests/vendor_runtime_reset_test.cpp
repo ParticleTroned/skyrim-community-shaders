@@ -9,7 +9,6 @@
 
 namespace globals::game
 {
-	bool isVR = true;
 }
 namespace FSRColorContractPolicy
 {
@@ -310,15 +309,14 @@ int main()
 		Require(up.ApplyPendingVendorRuntimeReset(Method::kDLSS, ""));
 		Require(up.resetPathCalls == 0 && up.keyReads == 1 && up.snapshotReads == 1);
 	}
-	for (unsigned defer = 0; defer < 4; ++defer) {
+	for (unsigned defer = 0; defer < 3; ++defer) {
 		Upscaling up;
 		up.pendingDLSSReset = true;
 		up.loading = defer == 0;
 		up.pendingPerfModeRenderTargetRecreate = defer == 1;
 		up.perfModeRenderTargetRecreateInProgress = defer == 2;
-		globals::game::isVR = defer != 3;
 		Require(up.ApplyPendingVendorRuntimeReset(Method::kDLSS, "") && up.resetPathCalls == 0);
-		Require(up.keyReads == (defer == 3 ? 0u : 1u));
+		Require(up.keyReads == 1u);
 	}
 	std::cout << "FSR retention admission: 576 state combinations and live rechecks passed\n";
 }

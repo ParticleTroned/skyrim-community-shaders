@@ -137,9 +137,7 @@ namespace ExtendedMaterials
 		textureDims /= 2.0;
 #endif
 
-#if defined(VR)
 		textureDims /= 2.0;
-#endif
 
 		float2 texCoordsPerSize = coords * textureDims;
 

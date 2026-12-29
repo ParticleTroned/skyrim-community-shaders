@@ -2,15 +2,15 @@
 unsigned VerifyZeroAttenuation(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	unsigned checked = 0, exceptionalDifferences = 0;
-	for (bool vr : { false, true }) {
+	{
 		for (const char* consumer : { "TEST_EFFECT", "TEST_PARTICLE", "TEST_WATER" }) {
 			for (bool isl : { false, true }) {
 				std::vector<const char*> defines{ consumer };
 				if (isl)
 					defines.push_back("ISL");
-				Fixture candidate(device, vr, ShaderMode::ZeroAttenuation, defines);
+				Fixture candidate(device, ShaderMode::ZeroAttenuation, defines);
 				defines.push_back("ZERO_ATTENUATION_REFERENCE");
-				Fixture reference(device, vr, ShaderMode::ZeroAttenuation, defines);
+				Fixture reference(device, ShaderMode::ZeroAttenuation, defines);
 				auto compare = [&](float distance, unsigned flags, bool ll, bool grading, unsigned eye, bool exceptional) {
 					Pixels results[2];
 					unsigned result = 0;
@@ -22,7 +22,7 @@ unsigned VerifyZeroAttenuation(ID3D11Device* device, ID3D11DeviceContext* contex
 							colors[7][0] = std::numeric_limits<float>::quiet_NaN();
 						}
 						fixture->inputs->SetVariable("colors", colors);
-						fixture->inputs->SetVariable("lightParameters", std::array<unsigned, 4>{ eye, flags, vr ? eye : 0, 3 });
+						fixture->inputs->SetVariable("lightParameters", std::array<unsigned, 4>{ eye, flags, eye, 3 });
 						fixture->inputs->SetVariable("geometryParameters", Pixel{ 1.0f, distance, grading ? 0.7f : 1.0f, exceptional ? 1.0f : -1.0f });
 						fixture->permutation->SetVariable("Permutation::ExtraShaderDescriptor", 1u);
 						fixture->feature->SetMember("SharedData::linearLightingSettings", "enableLinearLighting", unsigned(ll));

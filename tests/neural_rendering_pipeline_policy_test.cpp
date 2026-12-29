@@ -1,5 +1,4 @@
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
-#include "Features/Upscaling/NeuralRendering/PreDlssInputHistory.h"
 
 #include <limits>
 #include <string_view>
@@ -21,13 +20,13 @@ int main()
 		bool foveatedVendorDispatch, neuralRenderingFovOnly, neuralRenderingRenderscaleFov;
 		float foveatedCenterArea;
 	};
-	for (bool vr : { false, true }) {
+	{
 		for (bool enabled : { false, true }) {
 			for (float scale : { 0.25f, 0.8f, 1.0f, std::numeric_limits<float>::quiet_NaN() }) {
 				for (std::uint32_t mode : { 0u, 1u, 2u }) {
 					CoverageSettings settings{ mode, enabled, !enabled, !enabled, scale };
-					NeuralRendering::NormalizeRenderingCoverage(settings, vr);
-					const bool masked = vr && enabled && FoveatedCommon::IsActiveCoverage(scale);
+					NeuralRendering::NormalizeRenderingCoverage(settings);
+					const bool masked = enabled && FoveatedCommon::IsActiveCoverage(scale);
 					if (settings.neuralRenderingFovOnly != masked || settings.neuralRenderingRenderscaleFov != masked ||
 						settings.neuralRenderingMode != static_cast<std::uint32_t>(NeuralRendering::ConfiguredRenderingMode(mode)))
 						return 1;
@@ -35,10 +34,9 @@ int main()
 			}
 		}
 	}
-	static_assert(NeuralRendering::RequiresVRRenderScale(true, RenderingMode::ReducedResolution));
-	static_assert(!NeuralRendering::RequiresVRRenderScale(false, RenderingMode::ReducedResolution));
-	static_assert(!NeuralRendering::RequiresVRRenderScale(true, RenderingMode::FullResolution));
-	static_assert(!NeuralRendering::RequiresVRRenderScale(true, RenderingMode::Foveated));
+	static_assert(NeuralRendering::RequiresVRRenderScale(RenderingMode::ReducedResolution));
+	static_assert(!NeuralRendering::RequiresVRRenderScale(RenderingMode::FullResolution));
+	static_assert(!NeuralRendering::RequiresVRRenderScale(RenderingMode::Foveated));
 	static_assert(NeuralRendering::ParseRenderingModeName("full_resolution") == RenderingMode::FullResolution);
 	static_assert(NeuralRendering::ParseRenderingModeName("foveated") == RenderingMode::Foveated);
 	static_assert(NeuralRendering::ParseRenderingModeName("reduced_resolution") == RenderingMode::ReducedResolution);
@@ -60,61 +58,14 @@ int main()
 	}());
 	static_assert(NeuralRendering::ResolvePipelineArrangement(RenderingMode::ReducedResolution) == NeuralRendering::PipelineArrangement::NeuralThenDlss);
 	static_assert(NeuralRendering::ResolvePipelineArrangement(RenderingMode::FullResolution) == NeuralRendering::PipelineArrangement::DlssThenNeural);
-	static_assert(NeuralRendering::IsCompleteNeuralImageResult(1, 0, false));
-	static_assert(!NeuralRendering::IsCompleteNeuralImageResult(0, 1, false));
-	static_assert(!NeuralRendering::IsCompleteNeuralImageResult(1, 1, false));
-	static_assert(!NeuralRendering::IsCompleteNeuralImageResult(3, 0, false));
-	static_assert(!NeuralRendering::IsCompleteNeuralImageResult(1, 0, true));
-	static_assert(NeuralRendering::IsCompleteNeuralImageResult(1, 2, true));
-	static_assert(NeuralRendering::IsCompleteNeuralImageResult(3, 0, true));
-	static_assert(NeuralRendering::IsRenderingConfigurationSupported(true, RenderingMode::FullResolution));
-	static_assert(NeuralRendering::IsRenderingConfigurationSupported(true, RenderingMode::Foveated));
-	static_assert(NeuralRendering::IsRenderingConfigurationSupported(true, RenderingMode::ReducedResolution));
-	static_assert(NeuralRendering::IsRenderingConfigurationSupported(false, RenderingMode::FullResolution));
-	static_assert(!NeuralRendering::IsRenderingConfigurationSupported(false, RenderingMode::Foveated));
-	static_assert(NeuralRendering::IsRenderingConfigurationSupported(false, RenderingMode::ReducedResolution));
-	static_assert(NeuralRendering::IsRenderingModeSelectable(false, RenderingMode::FullResolution, false));
-	static_assert(NeuralRendering::IsRenderingModeSelectable(false, RenderingMode::ReducedResolution, false));
-	static_assert(!NeuralRendering::IsRenderingModeSelectable(false, RenderingMode::Foveated, true));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, false, false, false));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, true, false, false));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, false, true, false));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, true, true, false));
-	static_assert(NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, false, true, true));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, true, false, true));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, false, true, true));
-	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, false, true, false));
-	static_assert(NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, true, true, false));
-	static_assert(NeuralRendering::IsRenderingModeSelectable(true, RenderingMode::ReducedResolution, false));
-	static_assert(NeuralRendering::IsRenderingModeSelectable(true, RenderingMode::ReducedResolution, true));
-	constexpr auto preDlssInputTransitions = []() {
-		NeuralRendering::PreDlssInputHistory history;
-		if (history.NeedsReset(false) || !history.NeedsReset(true))
-			return false;
-		history.Complete(false, true);
-		if (history.NeedsReset(false))
-			return false;
-		history.Complete(true, false);
-		if (!history.NeedsReset(true) || history.NeedsReset(false))
-			return false;
-		history.Complete(true, true);
-		if (history.NeedsReset(true) || !history.NeedsReset(false))
-			return false;
-		history.Complete(true, true);
-		if (history.NeedsReset(true))
-			return false;
-		history.Complete(false, false);
-		if (!history.NeedsReset(false) || history.NeedsReset(true))
-			return false;
-		// Disable, NR failure and empty selection all use the original input.
-		history.Complete(false, true);
-		if (history.NeedsReset(false) || !history.NeedsReset(true))
-			return false;
-		history.Complete(true, true);
-		return !history.NeedsReset(true) && history.NeedsReset(false);
-	};
-	static_assert(preDlssInputTransitions());
-
+	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, false, false));
+	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, true, false));
+	static_assert(NeuralRendering::RequiresFoveatedMask(RenderingMode::ReducedResolution, false, true));
+	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, false, true));
+	static_assert(!NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, false, false));
+	static_assert(NeuralRendering::RequiresFoveatedMask(RenderingMode::FullResolution, true, false));
+	static_assert(NeuralRendering::IsRenderingModeSelectable(RenderingMode::ReducedResolution, false));
+	static_assert(NeuralRendering::IsRenderingModeSelectable(RenderingMode::ReducedResolution, true));
 	using NeuralRendering::FeatureSlotRoute;
 	using NeuralRendering::InsertionPoint;
 	using NeuralRendering::PipelineArrangement;

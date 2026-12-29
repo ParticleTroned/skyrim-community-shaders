@@ -4,7 +4,7 @@ inline constexpr std::array<std::uint32_t, 8> kNonFiniteBits{
 	0x7F800001u, 0xFF800001u, 0x7FFFFFFFu, 0xFFFFFFFFu
 };
 
-void CheckFiniteClassification(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+void CheckFiniteClassification(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	using Bits = std::array<std::uint32_t, 4>;
 	constexpr std::array finiteValues{
@@ -22,7 +22,7 @@ void CheckFiniteClassification(ID3D11Device* device, ID3D11DeviceContext* contex
 			inputs[x][c] = values[(x + c * 3) % values.size()];
 	Texture input(device, source, DXGI_FORMAT_R32G32B32A32_UINT, inputs);
 	Texture result(device, target, DXGI_FORMAT_R32G32B32A32_UINT, std::vector<Bits>(target[0] * target[1]));
-	Shader shader(device, L"tests/shaders/NeuralRenderingFiniteCS.hlsl", vr);
+	Shader shader(device, L"tests/shaders/NeuralRenderingFiniteCS.hlsl");
 	auto* srv = input.srv.Get();
 	auto* uav = result.uav.Get();
 	context->CSSetShader(shader.shader.Get(), nullptr, 0);
@@ -177,7 +177,7 @@ void CheckPreparationOverflow(ID3D11Device* device, ID3D11DeviceContext* context
 		Require(pixel == HalfMotion{}, "Finite normalized motion overflowed its physical half-float carrier");
 }
 
-void CheckFusedNonFiniteReconstruction(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+void CheckFusedNonFiniteReconstruction(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	constexpr Pixel source{ 0.25f, 0.5f, 0.75f, 0.375f }, prepared{ 0.125f, 0.25f, 0.5f, 1.0f };
 	constexpr Pixel neural{ 0.25f, 0.375f, 0.625f, 1.0f };
@@ -185,8 +185,7 @@ void CheckFusedNonFiniteReconstruction(ID3D11Device* device, ID3D11DeviceContext
 		std::vector<D3D_SHADER_MACRO> defines{ { "MODEL_OUTPUT_SELECTION", "1" } };
 		if (compressed)
 			defines.push_back({ "NR_PERIPHERAL_COMPRESSION", "1" });
-		Shader shader(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl",
-			vr, "features/Neural Rendering/Shaders", false, false, defines);
+		Shader shader(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", "features/Neural Rendering/Shaders", false, false, defines);
 		for (const auto bits : kNonFiniteBits) {
 			auto invalidSource = source, invalidNeural = neural;
 			invalidSource[3] = invalidNeural[0] = std::bit_cast<float>(bits);

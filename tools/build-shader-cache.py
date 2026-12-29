@@ -12,11 +12,11 @@ FOMOD assembler. They intentionally contain no installer or runtime detection.
 
 The default cache targets this repo's shipped distribution profile. Named
 profiles can preserve a maintainer-approved tester feature set without changing
-the default release behavior. Shipped SE and VR builds compile compatibility
+the default release behavior. Shipped VR builds compile compatibility
 variants into one pack; runtime selects them without an installer choice.
 
 Usage:
-  python tools/build-shader-cache.py --runtime both --package
+  python tools/build-shader-cache.py --runtime VR --package
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ PUBLICATION_REPLACE_RETRY_SECONDS = 0.5
 CAPTURED_VARIANT_COUNT_KEY = "captured_shader_variants"
 NORMALIZED_VARIANT_COUNT_KEY = "normalized_shader_variants"
 CSX_PLUGIN_VERSION_PATTERN = re.compile(
-    r"^CSX (?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?P<runtime>SE|VR)$"
+    r"^CSX (?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?P<runtime>VR)$"
 )
 HIDDEN_FEATURE_PATTERN = re.compile(
     r"IsHiddenFromUserView[^\{]*\{\s*return\s+true\s*;",
@@ -107,11 +107,6 @@ FEATURE_SHADER_ABI_PATTERN = re.compile(
     re.DOTALL,
 )
 
-
-RUNTIME_EXCLUDED_FEATURES = {
-    "SE": {"VR"},
-    "VR": set(),
-}
 
 # Distribution profile transforms. The source validation configs are still
 # useful as compile inventories, but cache profiles select the feature state
@@ -139,26 +134,7 @@ NON_SHIPPED_PACKAGES = {
     for feature in NON_SHIPPED_FEATURES.values()
 }
 
-# A clean SE capture records only the permutations exercised by that load
-# order. Keep separately observed SE-valid RunGrass permutations in a release
-# overlay so the distributed cache remains useful across modlists. These are
-# deliberately never added to the VR inventory.
-CROSS_MODLIST_SHADER_VARIANTS = {
-    "RunGrass.hlsl": {
-        "PSHADER": {
-            "Grass:Pixel:1": (),
-            "Grass:Pixel:10006": ("DO_ALPHA_TEST",),
-        },
-        "VSHADER": {
-            "Grass:Vertex:0": (),
-            "Grass:Vertex:5": (),
-            "Grass:Vertex:7": (),
-        },
-    },
-}
-
-
-# Lighting shares unskinned eye, hair and decal descriptors across SE/AE and VR.
+# Include unskinned eye, hair and decal descriptors across VR mod lists.
 SHARED_SHADER_VARIANTS = {
     "Lighting.hlsl": {
         "PSHADER": {
@@ -1197,7 +1173,7 @@ BASE_EXCLUDED_DEFINES = frozenset(
 SHIPPED_CACHE_PROFILE = CacheProfile(
     name="shipped",
     display_name="Shipped",
-    supported_runtimes=frozenset({"SE", "VR"}),
+    supported_runtimes=frozenset({"VR"}),
     disabled_features=frozenset(),
     excluded_defines=BASE_EXCLUDED_DEFINES,
     global_defines=("UNIFIED_WATER",),
@@ -1258,162 +1234,162 @@ CACHE_PROFILES = {
 }
 
 IMAGESPACE_DIRS = {
-    (0, 0): "WorldMap",
-    (1, 1): "Refraction",
-    (2, 2): "ISFXAA",
-    (3, 3): "DepthOfField",
-    (5, 5): "RadialBlur",
-    (6, 6): "FullScreenBlur",
-    (7, 7): "GetHit",
-    (8, 8): "Map",
-    (9, 9): "Blur3",
-    (10, 10): "Blur5",
-    (11, 11): "Blur7",
-    (12, 12): "Blur9",
-    (13, 13): "Blur11",
-    (14, 14): "Blur13",
-    (15, 15): "Blur15",
-    (16, 16): "BlurNonHDR3",
-    (17, 17): "BlurNonHDR5",
-    (18, 18): "BlurNonHDR7",
-    (19, 19): "BlurNonHDR9",
-    (20, 20): "BlurNonHDR11",
-    (21, 21): "BlurNonHDR13",
-    (22, 22): "BlurNonHDR15",
-    (23, 23): "BlurBrightPass3",
-    (24, 24): "BlurBrightPass5",
-    (25, 25): "BlurBrightPass7",
-    (26, 26): "BlurBrightPass9",
-    (27, 27): "BlurBrightPass11",
-    (28, 28): "BlurBrightPass13",
-    (29, 29): "BlurBrightPass15",
-    (30, 30): "HDR",
-    (31, 31): "WaterDisplacement",
-    (32, 32): "VolumetricLighting",
-    (33, 33): "Noise",
-    (34, 34): "ISCopy",
-    (35, 35): "ISCopyDynamicFetchDisabled",
-    (36, 36): "ISCopyScaleBias",
-    (37, 37): "ISCopyCustomViewport",
-    (38, 38): "ISCopyGrayScale",
-    (39, 39): "ISRefraction",
-    (40, 40): "ISDoubleVision",
-    (41, 41): "ISCopyTextureMask",
-    (42, 42): "ISMap",
-    (43, 43): "ISWorldMap",
-    (44, 44): "ISWorldMapNoSkyBlur",
-    (45, 45): "ISDepthOfField",
-    (46, 46): "ISDepthOfFieldFogged",
-    (47, 47): "ISDepthOfFieldMaskedFogged",
-    (49, 49): "ISDistantBlur",
-    (50, 50): "ISDistantBlurFogged",
-    (51, 51): "ISDistantBlurMaskedFogged",
-    (52, 52): "ISRadialBlur",
-    (53, 53): "ISRadialBlurMedium",
-    (54, 54): "ISRadialBlurHigh",
-    (55, 55): "ISHDRTonemapBlendCinematic",
-    (56, 56): "ISHDRTonemapBlendCinematicFade",
-    (57, 57): "ISHDRDownSample16",
-    (58, 58): "ISHDRDownSample4",
-    (59, 59): "ISHDRDownSample16Lum",
-    (60, 60): "ISHDRDownSample4RGB2Lum",
-    (61, 61): "ISHDRDownSample4LumClamp",
-    (62, 62): "ISHDRDownSample4LightAdapt",
-    (63, 63): "ISHDRDownSample16LumClamp",
-    (64, 64): "ISHDRDownSample16LightAdapt",
-    (65, 65): "ISBlur3",
-    (66, 66): "ISBlur5",
-    (67, 67): "ISBlur7",
-    (68, 68): "ISBlur9",
-    (69, 69): "ISBlur11",
-    (70, 70): "ISBlur13",
-    (71, 71): "ISBlur15",
-    (72, 72): "ISNonHDRBlur3",
-    (73, 73): "ISNonHDRBlur5",
-    (74, 74): "ISNonHDRBlur7",
-    (75, 75): "ISNonHDRBlur9",
-    (76, 76): "ISNonHDRBlur11",
-    (77, 77): "ISNonHDRBlur13",
-    (78, 78): "ISNonHDRBlur15",
-    (79, 79): "ISBrightPassBlur3",
-    (80, 80): "ISBrightPassBlur5",
-    (81, 81): "ISBrightPassBlur7",
-    (82, 82): "ISBrightPassBlur9",
-    (83, 83): "ISBrightPassBlur11",
-    (84, 84): "ISBrightPassBlur13",
-    (85, 85): "ISBrightPassBlur15",
-    (86, 86): "ISWaterDisplacementClearSimulation",
-    (87, 87): "ISWaterDisplacementTexOffset",
-    (88, 88): "ISWaterDisplacementWadingRipple",
-    (89, 89): "ISWaterDisplacementRainRipple",
-    (90, 90): "ISWaterWadingHeightmap",
-    (91, 91): "ISWaterRainHeightmap",
-    (92, 92): "ISWaterBlendHeightmaps",
-    (93, 93): "ISWaterSmoothHeightmap",
-    (94, 94): "ISWaterDisplacementNormals",
-    (95, 95): "ISNoiseScrollAndBlend",
-    (96, 96): "ISNoiseNormalmap",
-    (97, 97): "ISVolumetricLighting",
-    (98, 101): "ISLocalMap",
-    (99, 102): "ISAlphaBlend",
-    (100, 103): "ISLensFlare",
-    (101, 104): "ISLensFlareVisibility",
-    (102, 105): "ISApplyReflections",
-    (103, 106): "ISApplyVolumetricLighting",
-    (104, 107): "ISBasicCopy",
-    (105, 108): "ISBlur",
-    (106, 109): "ISVolumetricLightingBlurHCS",
-    (107, 110): "ISVolumetricLightingBlurVCS",
-    (108, 111): "ISReflectionBlurHCS",
-    (109, 112): "ISReflectionBlurVCS",
-    (110, 113): "ISParallaxMaskBlurHCS",
-    (111, 114): "ISParallaxMaskBlurVCS",
-    (112, 115): "ISDepthOfFieldBlurHCS",
-    (113, 116): "ISDepthOfFieldBlurVCS",
-    (114, 117): "ISCompositeVolumetricLighting",
-    (115, 118): "ISCompositeLensFlare",
-    (116, 119): "ISCompositeLensFlareVolumetricLighting",
-    (117, 120): "ISCopySubRegionCS",
-    (118, 121): "ISDebugSnow",
-    (119, 122): "ISDownsample",
-    (120, 123): "ISDownsampleIgnoreBrightest",
-    (121, 124): "ISDownsampleCS",
-    (122, 125): "ISDownsampleIgnoreBrightestCS",
-    (123, 128): "ISExp",
-    (124, 130): "ISIBLensFlares",
-    (125, 131): "ISLightingComposite",
-    (126, 132): "ISLightingCompositeNoDirectionalLight",
-    (127, 133): "ISLightingCompositeMenu",
-    (128, 134): "ISPerlinNoiseCS",
-    (129, 135): "ISPerlinNoise2DCS",
-    (130, 145): "ReflectionsRayTracing",
-    (131, 146): "ISReflectionsDebugSpecMask",
-    (132, 147): "ISSAOBlurH",
-    (133, 148): "ISSAOBlurV",
-    (134, 149): "ISSAOBlurHCS",
-    (135, 150): "ISSAOBlurVCS",
-    (136, 151): "ISSAOCameraZ",
-    (137, 152): "ISSAOCameraZAndMipsCS",
-    (138, 153): "ISSAOCompositeSAO",
-    (139, 154): "ISSAOCompositeFog",
-    (140, 155): "ISSAOCompositeSAOFog",
-    (141, 156): "ISMinify",
-    (142, 157): "ISMinifyContrast",
-    (143, 158): "ISSAORawAO",
-    (144, 159): "ISSAORawAONoTemporal",
-    (145, 160): "ISSAORawAOCS",
-    (146, 161): "ISSILComposite",
-    (147, 162): "ISSILRawInd",
-    (148, 163): "ISSimpleColor",
-    (149, 164): "ISDisplayDepth",
-    (150, 165): "ISSnowSSS",
-    (151, 166): "ISTemporalAA",
-    (152, 167): "ISTemporalAA_UI",
-    (153, 168): "ISTemporalAA_Water",
-    (154, 169): "ISUpsampleDynamicResolution",
-    (155, 170): "ISWaterBlend",
-    (156, 171): "ISUnderwaterMask",
-    (157, 172): "ISWaterFlow",
+    0: "WorldMap",
+    1: "Refraction",
+    2: "ISFXAA",
+    3: "DepthOfField",
+    5: "RadialBlur",
+    6: "FullScreenBlur",
+    7: "GetHit",
+    8: "Map",
+    9: "Blur3",
+    10: "Blur5",
+    11: "Blur7",
+    12: "Blur9",
+    13: "Blur11",
+    14: "Blur13",
+    15: "Blur15",
+    16: "BlurNonHDR3",
+    17: "BlurNonHDR5",
+    18: "BlurNonHDR7",
+    19: "BlurNonHDR9",
+    20: "BlurNonHDR11",
+    21: "BlurNonHDR13",
+    22: "BlurNonHDR15",
+    23: "BlurBrightPass3",
+    24: "BlurBrightPass5",
+    25: "BlurBrightPass7",
+    26: "BlurBrightPass9",
+    27: "BlurBrightPass11",
+    28: "BlurBrightPass13",
+    29: "BlurBrightPass15",
+    30: "HDR",
+    31: "WaterDisplacement",
+    32: "VolumetricLighting",
+    33: "Noise",
+    34: "ISCopy",
+    35: "ISCopyDynamicFetchDisabled",
+    36: "ISCopyScaleBias",
+    37: "ISCopyCustomViewport",
+    38: "ISCopyGrayScale",
+    39: "ISRefraction",
+    40: "ISDoubleVision",
+    41: "ISCopyTextureMask",
+    42: "ISMap",
+    43: "ISWorldMap",
+    44: "ISWorldMapNoSkyBlur",
+    45: "ISDepthOfField",
+    46: "ISDepthOfFieldFogged",
+    47: "ISDepthOfFieldMaskedFogged",
+    49: "ISDistantBlur",
+    50: "ISDistantBlurFogged",
+    51: "ISDistantBlurMaskedFogged",
+    52: "ISRadialBlur",
+    53: "ISRadialBlurMedium",
+    54: "ISRadialBlurHigh",
+    55: "ISHDRTonemapBlendCinematic",
+    56: "ISHDRTonemapBlendCinematicFade",
+    57: "ISHDRDownSample16",
+    58: "ISHDRDownSample4",
+    59: "ISHDRDownSample16Lum",
+    60: "ISHDRDownSample4RGB2Lum",
+    61: "ISHDRDownSample4LumClamp",
+    62: "ISHDRDownSample4LightAdapt",
+    63: "ISHDRDownSample16LumClamp",
+    64: "ISHDRDownSample16LightAdapt",
+    65: "ISBlur3",
+    66: "ISBlur5",
+    67: "ISBlur7",
+    68: "ISBlur9",
+    69: "ISBlur11",
+    70: "ISBlur13",
+    71: "ISBlur15",
+    72: "ISNonHDRBlur3",
+    73: "ISNonHDRBlur5",
+    74: "ISNonHDRBlur7",
+    75: "ISNonHDRBlur9",
+    76: "ISNonHDRBlur11",
+    77: "ISNonHDRBlur13",
+    78: "ISNonHDRBlur15",
+    79: "ISBrightPassBlur3",
+    80: "ISBrightPassBlur5",
+    81: "ISBrightPassBlur7",
+    82: "ISBrightPassBlur9",
+    83: "ISBrightPassBlur11",
+    84: "ISBrightPassBlur13",
+    85: "ISBrightPassBlur15",
+    86: "ISWaterDisplacementClearSimulation",
+    87: "ISWaterDisplacementTexOffset",
+    88: "ISWaterDisplacementWadingRipple",
+    89: "ISWaterDisplacementRainRipple",
+    90: "ISWaterWadingHeightmap",
+    91: "ISWaterRainHeightmap",
+    92: "ISWaterBlendHeightmaps",
+    93: "ISWaterSmoothHeightmap",
+    94: "ISWaterDisplacementNormals",
+    95: "ISNoiseScrollAndBlend",
+    96: "ISNoiseNormalmap",
+    97: "ISVolumetricLighting",
+    101: "ISLocalMap",
+    102: "ISAlphaBlend",
+    103: "ISLensFlare",
+    104: "ISLensFlareVisibility",
+    105: "ISApplyReflections",
+    106: "ISApplyVolumetricLighting",
+    107: "ISBasicCopy",
+    108: "ISBlur",
+    109: "ISVolumetricLightingBlurHCS",
+    110: "ISVolumetricLightingBlurVCS",
+    111: "ISReflectionBlurHCS",
+    112: "ISReflectionBlurVCS",
+    113: "ISParallaxMaskBlurHCS",
+    114: "ISParallaxMaskBlurVCS",
+    115: "ISDepthOfFieldBlurHCS",
+    116: "ISDepthOfFieldBlurVCS",
+    117: "ISCompositeVolumetricLighting",
+    118: "ISCompositeLensFlare",
+    119: "ISCompositeLensFlareVolumetricLighting",
+    120: "ISCopySubRegionCS",
+    121: "ISDebugSnow",
+    122: "ISDownsample",
+    123: "ISDownsampleIgnoreBrightest",
+    124: "ISDownsampleCS",
+    125: "ISDownsampleIgnoreBrightestCS",
+    128: "ISExp",
+    130: "ISIBLensFlares",
+    131: "ISLightingComposite",
+    132: "ISLightingCompositeNoDirectionalLight",
+    133: "ISLightingCompositeMenu",
+    134: "ISPerlinNoiseCS",
+    135: "ISPerlinNoise2DCS",
+    145: "ReflectionsRayTracing",
+    146: "ISReflectionsDebugSpecMask",
+    147: "ISSAOBlurH",
+    148: "ISSAOBlurV",
+    149: "ISSAOBlurHCS",
+    150: "ISSAOBlurVCS",
+    151: "ISSAOCameraZ",
+    152: "ISSAOCameraZAndMipsCS",
+    153: "ISSAOCompositeSAO",
+    154: "ISSAOCompositeFog",
+    155: "ISSAOCompositeSAOFog",
+    156: "ISMinify",
+    157: "ISMinifyContrast",
+    158: "ISSAORawAO",
+    159: "ISSAORawAONoTemporal",
+    160: "ISSAORawAOCS",
+    161: "ISSILComposite",
+    162: "ISSILRawInd",
+    163: "ISSimpleColor",
+    164: "ISDisplayDepth",
+    165: "ISSnowSSS",
+    166: "ISTemporalAA",
+    167: "ISTemporalAA_UI",
+    168: "ISTemporalAA_Water",
+    169: "ISUpsampleDynamicResolution",
+    170: "ISWaterBlend",
+    171: "ISUnderwaterMask",
+    172: "ISWaterFlow",
 }
 
 
@@ -1548,7 +1524,6 @@ def shader_source_roots(source_root: Path) -> tuple[Path, ...]:
 
 def configs_for(source_root: Path) -> dict[str, Path]:
     return {
-        "SE": source_root / ".github/configs/shader-validation.yaml",
         "VR": source_root / ".github/configs/shader-validation-vr.yaml",
     }
 
@@ -1690,18 +1665,12 @@ def append_declared_shader_variants(config: dict[str, object], variants: dict) -
                 entries_by_name[entry_name] = entry
 
 
-def append_cross_modlist_variants(config: dict[str, object]) -> None:
-    """Merge known SE permutations that are absent from a single capture."""
-    append_declared_shader_variants(config, CROSS_MODLIST_SHADER_VARIANTS)
-
-
 def apply_cache_profile_defines(
     config: object,
     profile: CacheProfile,
     *,
     additional_excluded_defines: frozenset[str] = frozenset(),
     additional_file_defines: dict[str, tuple[str, ...]] | None = None,
-    add_cross_modlist_variants: bool = False,
 ) -> object:
     profile_file_defines = dict(profile.file_defines)
     for file_name, defines in (additional_file_defines or {}).items():
@@ -1738,9 +1707,6 @@ def apply_cache_profile_defines(
     config = scrub(config)
     if not isinstance(config, dict):
         return config
-
-    if add_cross_modlist_variants:
-        append_cross_modlist_variants(config)
 
     common_defines = config.get("common_defines")
     if not isinstance(common_defines, list):
@@ -2164,7 +2130,6 @@ def filter_profile_defines(
     reverse_z_enabled: bool = False,
     additional_excluded_defines: frozenset[str] = frozenset(),
     additional_file_defines: dict[str, tuple[str, ...]] | None = None,
-    add_cross_modlist_variants: bool = False,
     source_root: Path = REPO,
 ) -> Path:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -2187,7 +2152,6 @@ def filter_profile_defines(
         profile,
         additional_excluded_defines=additional_excluded_defines | {"REVERSE_Z"},
         additional_file_defines=additional_file_defines,
-        add_cross_modlist_variants=add_cross_modlist_variants,
     )
     append_declared_shader_variants(config, SHARED_SHADER_VARIANTS)
     normalize_water_pixel_variants(config)
@@ -2209,11 +2173,6 @@ def remap_imagespace_dirs(cache_dir: Path, runtime: str) -> dict[str, str]:
 
     Return the destination-to-source mapping required when hashing those blobs.
     """
-    index = 1 if runtime == "VR" else 0
-    by_descriptor = {
-        descriptor_pair[index]: name
-        for descriptor_pair, name in IMAGESPACE_DIRS.items()
-    }
     renamed: dict[str, str] = {}
 
     for directory in sorted(cache_dir.iterdir()):
@@ -2229,7 +2188,7 @@ def remap_imagespace_dirs(cache_dir: Path, runtime: str) -> dict[str, str]:
             except ValueError:
                 continue
 
-            target_dir_name = by_descriptor.get(descriptor)
+            target_dir_name = IMAGESPACE_DIRS.get(descriptor)
             if not target_dir_name or target_dir_name == directory.name:
                 continue
 
@@ -2258,9 +2217,7 @@ def remap_imagespace_dirs(cache_dir: Path, runtime: str) -> dict[str, str]:
 
 def shader_cache_global_state(cache_dir: Path, runtime: str, shader_cache_abi: str) -> str:
     """Share the exact global digest input between engine and helper tasks."""
-    global_defines_state = ("VR;" if runtime == "VR" else "") + (
-        f"ShaderCacheABI={shader_cache_abi};"
-    )
+    global_defines_state = f"VR;ShaderCacheABI={shader_cache_abi};"
     info = configparser.ConfigParser(interpolation=None)
     try:
         with (cache_dir / INFO_FILE_NAME).open("r", encoding="utf-8-sig") as stream:
@@ -2359,7 +2316,7 @@ def write_info_ini(
 
     for ini_path in sorted((stage / "Features").glob("*.ini")):
         stem = ini_path.stem
-        if stem in RUNTIME_EXCLUDED_FEATURES[runtime] or stem in excluded_features:
+        if stem in excluded_features:
             continue
         seen_features.add(stem)
 
@@ -2438,51 +2395,32 @@ def default_plugin_version(source_root: Path, runtime: str) -> str:
             f"cannot parse {presets_path}; pass --plugin-version"
         ) from exc
 
-    candidates = {
-        # Official releases ship one ALL core binary for every supported
-        # runtime, so every cache must default to that binary's identity.
-        # Runtime-specific core builds remain available through the explicit
-        # --plugin-version overrides.
-        "SE": ["ALL", "ALL-VS2022", "AIO-Release", "FLATRIM", "SE"],
-        "VR": ["ALL", "ALL-VS2022", "VR"],
-    }
-
-    by_name = {
-        preset.get("name"): preset
-        for preset in presets.get("configurePresets", [])
-        if isinstance(preset, dict)
-    }
-
-    for preset_name in candidates[runtime]:
-        preset = by_name.get(preset_name)
-        if not preset:
-            continue
-        cache_variables = preset.get("cacheVariables", {})
-        version = cache_variables.get("CSX_VERSION")
-        if isinstance(version, str) and version:
-            match = re.fullmatch(r"([0-9]+)\.([0-9]+)-(SE|VR)", version)
-            if not match:
-                raise SystemExit(f"invalid CSX_VERSION in preset {preset_name}: {version!r}")
-            major, minor, suffix = match.groups()
-            manifest_path = source_root / "version/local-build.json"
-            try:
-                local_versions = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if not isinstance(local_versions, dict):
-                    raise ValueError("Local build versions must be a JSON object")
-                versions = [local_versions.get(version, f"{major}.{minor}.0")]
-                release_version = cache_variables.get("CSX_RELEASE_VERSION", "")
-                if release_version != "":
-                    versions.append(release_version)
-                for numeric_version in versions:
-                    if not isinstance(numeric_version, str) or parse_version(numeric_version)[:2] != (int(major), int(minor)):
-                        raise ValueError("Numeric version must match the core compatibility line")
-            except (OSError, ValueError) as exc:
-                raise SystemExit(f"invalid plugin version for preset {preset_name}: {exc}") from exc
-            return f"CSX {numeric_version}-{suffix}"
-
-    raise SystemExit(
-        f"cannot derive {runtime} plugin version from CMakePresets.json; pass --plugin-version"
-    )
+    if runtime != "VR":
+        raise SystemExit(f"unsupported runtime: {runtime}")
+    preset = next((p for p in presets.get("configurePresets", []) if isinstance(p, dict) and p.get("name") == runtime), {})
+    cache_variables = preset.get("cacheVariables", {})
+    version = cache_variables.get("CSX_VERSION")
+    if not isinstance(version, str) or not version:
+        raise SystemExit(f"cannot derive {runtime} plugin version from CMakePresets.json; pass --plugin-version")
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)-VR", version)
+    if not match:
+        raise SystemExit(f"invalid CSX_VERSION in preset {runtime}: {version!r}")
+    major, minor = match.groups()
+    manifest_path = source_root / "version/local-build.json"
+    try:
+        local_versions = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(local_versions, dict):
+            raise ValueError("Local build versions must be a JSON object")
+        versions = [local_versions.get(version, f"{major}.{minor}.0")]
+        release_version = cache_variables.get("CSX_RELEASE_VERSION", "")
+        if release_version != "":
+            versions.append(release_version)
+        for numeric_version in versions:
+            if not isinstance(numeric_version, str) or parse_version(numeric_version)[:2] != (int(major), int(minor)):
+                raise ValueError("Numeric version must match the core compatibility line")
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"invalid plugin version for preset {runtime}: {exc}") from exc
+    return f"CSX {numeric_version}-VR"
 
 
 def locate_fxc(explicit: str | None) -> str:
@@ -3221,7 +3159,6 @@ def compile_runtime_depth(
     write_manifest: Callable[..., int],
     profile: CacheProfile,
     shader_cache_abi: str,
-    distribution_profile: DistributionProfile | None = None,
     reverse_z_enabled: bool = False,
     cache_suffix: str = "",
     terrain_permutations=(),
@@ -3235,13 +3172,6 @@ def compile_runtime_depth(
         cache_dir = runtime_root / (variant.directory + cache_suffix)
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-        additional_excluded_defines = frozenset()
-        excluded_features: frozenset[str] | None = None
-        add_cross_modlist = False
-        if distribution_profile is not None and runtime == "SE":
-            additional_excluded_defines = distribution_profile.excluded_defines
-            excluded_features = distribution_profile.excluded_short_names
-            add_cross_modlist = True
         section_count = write_info_ini(
             cache_dir,
             stage,
@@ -3250,7 +3180,6 @@ def compile_runtime_depth(
             runtime,
             profile,
             shader_cache_abi,
-            excluded_features=excluded_features,
         )
         feature_states = read_feature_states(cache_dir)
         if reverse_z_enabled and not feature_states.get("ReverseZ", False):
@@ -3262,8 +3191,6 @@ def compile_runtime_depth(
             profile,
             feature_states=feature_states,
             reverse_z_enabled=reverse_z_enabled,
-            additional_excluded_defines=additional_excluded_defines,
-            add_cross_modlist_variants=add_cross_modlist,
             source_root=source_root,
         )
         from hlslkit.compile_shaders import parse_shader_configs
@@ -3312,7 +3239,7 @@ def compile_runtime_depth(
             extra_cache = runtime_root / (name + cache_suffix)
             extra_cache.mkdir(parents=True, exist_ok=True)
             write_info_ini(extra_cache, stage, source_root, plugin_version, runtime, profile,
-                           shader_cache_abi, excluded_features=excluded_features)
+                           shader_cache_abi)
             extra_config = workspace / f"config-{runtime}-{name}{cache_suffix}.yaml"
             extra_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
             extra_tasks = parse_shader_configs(str(extra_config))
@@ -3342,7 +3269,6 @@ def build_runtime(
     yaml: Any,
     write_manifest: Callable[..., int],
     profile: CacheProfile,
-    distribution_profile: DistributionProfile | None = None,
     reverse_z_enabled: bool = False,
     both_depth_conventions: bool = False,
     terrain_permutations=(),
@@ -3363,7 +3289,7 @@ def build_runtime(
         results = compile_runtime_depth(
             source_root, stage, workspace, runtime, config_path, plugin_version,
             jobs, fxc, compiler, yaml, write_manifest, profile, shader_cache_abi,
-            distribution_profile, reverse,
+            reverse_z_enabled=reverse,
             cache_suffix="-ReverseZ" if both_depth_conventions and reverse else "",
             terrain_permutations=terrain_permutations,
             additional_depth_modes=(True,) if both_depth_conventions and not reverse else (),
@@ -3398,9 +3324,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--runtime",
-        choices=["SE", "VR", "both"],
-        default="both",
-        help="Target runtime(s).",
+        choices=["VR"],
+        default="VR",
+        help="Target Skyrim VR.",
     )
     parser.add_argument(
         "--profile",
@@ -3443,14 +3369,6 @@ def main() -> int:
         help="Override the Info.ini plugin version for one selected runtime.",
     )
     parser.add_argument(
-        "--plugin-version-se",
-        help="Override the SE Info.ini plugin version when building both runtimes.",
-    )
-    parser.add_argument(
-        "--plugin-version-vr",
-        help="Override the VR Info.ini plugin version when building both runtimes.",
-    )
-    parser.add_argument(
         "--fxc",
         help="Path to fxc.exe (default: locate it in PATH or the Windows SDK).",
     )
@@ -3478,64 +3396,21 @@ def main() -> int:
         captured_inputs = captured_shader_cache.load_manifest(args.capture_manifest)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    if args.plugin_version and (
-        args.plugin_version_se or args.plugin_version_vr
-    ):
-        raise SystemExit(
-            "--plugin-version cannot be combined with runtime-specific overrides"
-        )
-    if args.runtime == "both" and args.plugin_version:
-        raise SystemExit(
-            "--plugin-version is only valid for one runtime; use "
-            "--plugin-version-se and --plugin-version-vr instead"
-        )
-    if args.runtime == "SE" and args.plugin_version_vr:
-        raise SystemExit("--plugin-version-vr requires --runtime VR or both")
-    if args.runtime == "VR" and args.plugin_version_se:
-        raise SystemExit("--plugin-version-se requires --runtime SE or both")
-
     source_root = Path(args.source_root).resolve() if args.source_root else REPO
     if not source_root.is_dir():
         raise SystemExit(f"source root does not exist: {source_root}")
-    runtimes = ["SE", "VR"] if args.runtime == "both" else [args.runtime]
+    runtime = args.runtime
     profile = CACHE_PROFILES[args.profile]
-    validate_cache_profile(profile, runtimes)
+    validate_cache_profile(profile, [runtime])
     print(f"cache profile: {profile.display_name} ({profile.name})")
     print(f"Reverse Z compile setting: {'off and on' if args.both_depth_conventions else 'on' if args.reverse_z else 'off'}")
-    configs = configs_for(source_root)
-    for runtime in runtimes:
-        config_path = configs[runtime]
-        if not config_path.is_file():
-            raise SystemExit(f"missing validation config for {runtime}: {config_path}")
-
-    distribution_profiles: dict[str, DistributionProfile] = {}
-    if profile.name == SHIPPED_CACHE_PROFILE.name:
-        shipped_distribution_profile = derive_distribution_profile(source_root)
-        distribution_profiles = {
-            runtime: shipped_distribution_profile for runtime in runtimes
-        }
-    if "SE" in distribution_profiles:
-        hidden_features = sorted(
-            distribution_profiles["SE"].excluded_short_names
-        )
-        print(
-            "SE AIO profile: excluding hidden features "
-            + (", ".join(hidden_features) if hidden_features else "(none)")
-        )
-
-    version_overrides = {
-        "SE": args.plugin_version_se,
-        "VR": args.plugin_version_vr,
-    }
-    plugin_versions: dict[str, str] = {}
-    for runtime in runtimes:
-        plugin_version = (
-            args.plugin_version
-            or version_overrides[runtime]
-            or default_plugin_version(source_root, runtime)
-        )
-        validate_ini_value(plugin_version, f"{runtime} plugin version")
-        plugin_versions[runtime] = plugin_version
+    config_path = configs_for(source_root)[runtime]
+    if not config_path.is_file():
+        raise SystemExit(f"missing validation config for {runtime}: {config_path}")
+    plugin_version = args.plugin_version or default_plugin_version(source_root, runtime)
+    validate_ini_value(plugin_version, f"{runtime} plugin version")
+    if not CSX_PLUGIN_VERSION_PATTERN.fullmatch(plugin_version):
+        raise SystemExit("expected a CSX plugin version ending in -VR")
 
     out_root = Path(args.out).resolve()
     if source_root == out_root or source_root.is_relative_to(out_root):
@@ -3561,90 +3436,63 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix=".shader-cache-build-", dir=out_root) as temporary:
         workspace = Path(temporary)
-        prepared: list[tuple[str, Path, dict[str, int], int, Path | None]] = []
-        for runtime in runtimes:
-            plugin_version = plugin_versions[runtime]
-            distribution_profile = distribution_profiles.get(runtime)
-            stage = workspace / f"staged-shaders-{runtime}"
-            stage_merged_shaders(
-                source_root,
-                stage,
-                (
-                    distribution_profile.excluded_packages
-                    if runtime == "SE" and distribution_profile is not None
-                    else frozenset(NON_SHIPPED_PACKAGES)
-                ),
-            )
-            print(f"{runtime}: staged merged shader tree")
+        stage = workspace / f"staged-shaders-{runtime}"
+        stage_merged_shaders(source_root, stage, frozenset(NON_SHIPPED_PACKAGES))
+        print(f"{runtime}: staged merged shader tree")
 
-            candidate_root, blob_counts, section_count = build_runtime(
-                source_root=source_root,
-                stage=stage,
-                workspace=workspace,
-                runtime=runtime,
-                config_path=configs[runtime],
-                plugin_version=plugin_version,
-                jobs=jobs,
-                fxc=fxc,
-                compiler=compiler,
-                yaml=yaml,
-                write_manifest=write_manifest,
+        candidate_root, blob_counts, section_count = build_runtime(
+            source_root=source_root,
+            stage=stage,
+            workspace=workspace,
+            runtime=runtime,
+            config_path=config_path,
+            plugin_version=plugin_version,
+            jobs=jobs,
+            fxc=fxc,
+            compiler=compiler,
+            yaml=yaml,
+            write_manifest=write_manifest,
+            profile=profile,
+            reverse_z_enabled=args.reverse_z,
+            both_depth_conventions=args.both_depth_conventions,
+            terrain_permutations=terrain_permutations,
+            captured_inputs=captured_inputs,
+        )
+        archive_candidate = None
+        if args.package:
+            archive_candidate = prepare_cache_archive(
+                candidate_root,
+                workspace,
+                runtime,
+                args.package_label
+                or default_package_label(profile, plugin_version),
+                plugin_version,
+                cmake,
                 profile=profile,
-                distribution_profile=distribution_profile,
-                reverse_z_enabled=args.reverse_z,
-                both_depth_conventions=args.both_depth_conventions,
-                terrain_permutations=terrain_permutations,
-                captured_inputs=captured_inputs,
+                source_root=source_root,
+                required_depth_modes=("off", "on") if args.both_depth_conventions else ("on" if args.reverse_z else "off",),
             )
-            archive_candidate = None
-            if args.package:
-                archive_candidate = prepare_cache_archive(
-                    candidate_root,
-                    workspace,
-                    runtime,
-                    args.package_label
-                    or default_package_label(profile, plugin_version),
-                    plugin_version,
-                    cmake,
-                    profile=profile,
-                    source_root=source_root,
-                    required_depth_modes=("off", "on") if args.both_depth_conventions else ("on" if args.reverse_z else "off",),
-                )
-            prepared.append(
-                (
-                    runtime,
-                    candidate_root,
-                    blob_counts,
-                    section_count,
-                    archive_candidate,
-                )
-            )
+        # Check both destinations before publishing either artifact.
+        runtime_output_destination(out_root, runtime)
+        if archive_candidate:
+            archive_output_destination(out_root, archive_candidate)
 
-        # Do not replace any prior output until every requested runtime has
-        # compiled, validated, and (when requested) packaged successfully.
-        for runtime, *_ in prepared:
-            runtime_output_destination(out_root, runtime)
-        for _, _, _, _, archive_candidate in prepared:
-            if archive_candidate:
-                archive_output_destination(out_root, archive_candidate)
-
-        for runtime, candidate_root, blob_counts, section_count, archive_candidate in prepared:
-            runtime_root = publish_runtime_cache(candidate_root, out_root, runtime)
-            print(
-                f"{runtime}: "
-                + ", ".join(
-                    f"{variant_name}={blob_count} cache blobs"
-                    for variant_name, blob_count in blob_counts.items()
-                )
-                + f", each Info.ini has {section_count} feature sections -> "
-                + str(runtime_root)
+        runtime_root = publish_runtime_cache(candidate_root, out_root, runtime)
+        print(
+            f"{runtime}: "
+            + ", ".join(
+                f"{variant_name}={blob_count} cache blobs"
+                for variant_name, blob_count in blob_counts.items()
             )
-            if archive_candidate:
-                publish_cache_archive(
-                    archive_candidate,
-                    out_root,
-                    runtime,
-                )
+            + f", each Info.ini has {section_count} feature sections -> "
+            + str(runtime_root)
+        )
+        if archive_candidate:
+            publish_cache_archive(
+                archive_candidate,
+                out_root,
+                runtime,
+            )
 
     return 0
 

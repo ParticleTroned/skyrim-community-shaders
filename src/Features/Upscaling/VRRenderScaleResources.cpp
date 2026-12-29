@@ -354,7 +354,7 @@ namespace UpscalingDetail
 		float2 a_displaySize,
 		bool a_requireViews)
 	{
-		if (!globals::game::isVR || !globals::game::renderer)
+		if (!globals::game::renderer)
 			return false;
 
 		if (a_displaySize.x <= 0.0f || a_displaySize.y <= 0.0f)
@@ -424,7 +424,7 @@ namespace UpscalingDetail
 	{
 		VRRenderScaleRenderTargetDimensionProbe probe{};
 		auto renderer = globals::game::renderer;
-		if (!globals::game::isVR || !renderer ||
+		if (!renderer ||
 			a_engineSize.x <= 0.0f || a_engineSize.y <= 0.0f ||
 			a_displaySize.x <= 0.0f || a_displaySize.y <= 0.0f) {
 			probe.requiredMissingMask = std::numeric_limits<uint64_t>::max();
@@ -722,8 +722,7 @@ namespace UpscalingDetail
 		// without releasing these table fields, and that the leaf creators pass
 		// them directly to D3D11 Create* output parameters. Other runtimes remain
 		// fail-closed until their complete ownership route is proven.
-		return REL::Module::IsVR() &&
-		       REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+		return REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
 	}
 
 	template <class T>
@@ -1510,7 +1509,7 @@ bool Upscaling::IsVRRenderScaleOwnedDrainConsumable() const
 bool Upscaling::CanUseVRRenderScaleOwnedRelease(const VRRenderScaleOwnedReleaseReceipt& a_receipt)
 {
 	const auto& drain = a_receipt.drain;
-	if (!globals::game::isVR || !a_receipt.consumed || !a_receipt.targetPrepared ||
+	if (!a_receipt.consumed || !a_receipt.targetPrepared ||
 		drain.epoch == 0 || vrRenderScaleOwnedReleaseRejectedEpoch == drain.epoch ||
 		!drain.device || drain.device.get() != globals::d3d::device ||
 		!drain.contextOwner || drain.contextOwner.get() != globals::d3d::context ||
@@ -1639,8 +1638,6 @@ void Upscaling::ClearVRRenderScaleMemoryRelief()
 
 bool Upscaling::IsVRRenderScaleMemoryReliefActive()
 {
-	if (!globals::game::isVR)
-		return false;
 
 	const uint32_t reliefEndFrame = vrRenderScaleMemoryReliefEndFrame.load(std::memory_order_acquire);
 	if (reliefEndFrame == 0)
@@ -1996,7 +1993,7 @@ Upscaling::PrepareVRRenderScaleCommonTargetResidencyDrain(
 	VRRenderScaleMemoryTrimReason a_reason)
 {
 	VRRenderScaleCommonTargetOffer offer{};
-	if (!globals::game::isVR || !globals::d3d::context ||
+	if (!globals::d3d::context ||
 		a_ownerEpoch == 0) {
 		return offer;
 	}
@@ -2022,7 +2019,7 @@ Upscaling::PrepareVRRenderScaleCommonTargetResidencyDrain(
 		PSResourceModifiedBits = std::numeric_limits<uint32_t>::max();
 		CSResourceModifiedBits = std::numeric_limits<uint32_t>::max();
 		CSUAVModifiedBits = std::numeric_limits<uint32_t>::max();
-		if (REL::Module::IsVR()) {
+		{
 			auto& runtimeData = globals::game::shadowState->GetVRRuntimeData();
 			runtimeData.OMUAVModifiedBits = std::numeric_limits<uint32_t>::max();
 			runtimeData.SRVModifiedBits = std::numeric_limits<uint32_t>::max();
@@ -2117,7 +2114,7 @@ void Upscaling::RecordVRRenderScaleCommonTargetResidencyDrain(
 
 bool Upscaling::ArmVRRenderScaleMemoryTrim(uint64_t a_ownerEpoch, VRRenderScaleMemoryTrimReason a_reason)
 {
-	if (!globals::game::isVR || !globals::d3d::device || !globals::d3d::context ||
+	if (!globals::d3d::device || !globals::d3d::context ||
 		a_ownerEpoch == 0 || a_reason == VRRenderScaleMemoryTrimReason::None) {
 		return false;
 	}
@@ -2281,7 +2278,7 @@ bool Upscaling::HasPendingVRRenderScaleMemoryTrim() const
 
 bool Upscaling::SampleVRRenderScaleMemory(bool a_force, const char* a_reason)
 {
-	if (!globals::game::isVR || !globals::d3d::device)
+	if (!globals::d3d::device)
 		return false;
 
 	const uint32_t currentFrame = globals::state ? std::max(globals::state->frameCount, 1u) : 0u;

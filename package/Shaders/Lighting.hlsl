@@ -78,9 +78,7 @@ struct VS_INPUT
 #	if defined(EYE)
 	float EyeParameter: TEXCOORD2;
 #	endif  // EYE
-#	if defined(VR) || defined(FUR_SHELLS)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR || FUR_SHELLS
 };
 #endif
 
@@ -123,10 +121,8 @@ struct VS_OUTPUT
 	float4 Color: COLOR0;
 	float4 FogParam: COLOR1;
 
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
-#endif
 
 	float3 ModelPosition: TEXCOORD12;
 #if defined(FUR_SHELLS)
@@ -139,17 +135,10 @@ struct VS_OUTPUT
 
 cbuffer PerTechnique : register(b0)
 {
-#	if !defined(VR)
-	float4 HighDetailRange[1] : packoffset(c0);  // loaded cells center in xy, size in zw
-	float4 FogParam : packoffset(c1);
-	float4 FogNearColor : packoffset(c2);
-	float4 FogFarColor : packoffset(c3);
-#	else
 	float4 HighDetailRange[2] : packoffset(c0);  // loaded cells center in xy, size in zw
 	float4 FogParam : packoffset(c2);
 	float4 FogNearColor : packoffset(c3);
 	float4 FogFarColor : packoffset(c4);
-#	endif  // VR
 };
 
 cbuffer PerMaterial : register(b1)
@@ -161,17 +150,6 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	row_major float3x4 World[1] : packoffset(c0);
-	row_major float3x4 PreviousWorld[1] : packoffset(c3);
-	float4 EyePosition[1] : packoffset(c6);
-	float4 LandBlendParams : packoffset(c7);  // offset in xy, gridPosition in yw
-	float4 TreeParams : packoffset(c8);       // wind magnitude in y, amplitude in z, leaf frequency in w
-	float2 WindTimers : packoffset(c9);
-	row_major float3x4 TextureProj[1] : packoffset(c10);
-	float IndexScale : packoffset(c13);
-	float4 WorldMapOverlayParameters : packoffset(c14);
-#	else   // VR has 49 vs 30 entries
 	row_major float3x4 World[2] : packoffset(c0);
 	row_major float3x4 PreviousWorld[2] : packoffset(c6);
 	float4 EyePosition[2] : packoffset(c12);
@@ -181,28 +159,17 @@ cbuffer PerGeometry : register(b2)
 	row_major float3x4 TextureProj[2] : packoffset(c17);
 	float IndexScale : packoffset(c23);
 	float4 WorldMapOverlayParameters : packoffset(c24);
-#	endif  // VR
 };
 
 cbuffer VS_PerFrame : register(b12)
 {
-#	if !defined(VR)
-	row_major float3x3 ScreenProj[1] : packoffset(c0);
-	row_major float4x4 Proj[1] : packoffset(c4);
-	row_major float4x4 ViewProj[1] : packoffset(c8);
-#		if defined(SKINNED)
-	float3 BonesPivot[1] : packoffset(c40);
-	float3 PreviousBonesPivot[1] : packoffset(c41);
-#		endif  // SKINNED
-#	else
 	row_major float3x3 ScreenProj[2] : packoffset(c0);
 	row_major float4x4 Proj[2] : packoffset(c8);
 	row_major float4x4 ViewProj[2] : packoffset(c16);
-#		if defined(SKINNED)
+#	if defined(SKINNED)
 	float3 BonesPivot[2] : packoffset(c80);
 	float3 PreviousBonesPivot[2] : packoffset(c82);
-#		endif  // SKINNED
-#	endif      // VR
+#	endif  // SKINNED
 };
 
 #	if defined(TREE_ANIM)
@@ -223,9 +190,7 @@ VS_OUTPUT main(VS_INPUT input)
 	precise float4 inputPosition = float4(input.Position.xyz, 1.0);
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
 		input.InstanceID
-#	endif
 	);
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
 	inputPosition = LodLandscape::AdjustLodLandscapeVertexPositionMS(inputPosition, float4x4(World[eyeIndex], float4(0, 0, 0, 1)), HighDetailRange[eyeIndex]);
@@ -392,12 +357,10 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.FogParam.xyz = lerp(FogNearColor.xyz, FogFarColor.xyz, fogColorParam);
 	vsout.FogParam.w = fogColorParam;
 
-#	if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.Position, eyeIndex);
 	vsout.Position = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 
 	vsout.ModelPosition = input.Position.xyz;
 
@@ -700,24 +663,6 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	float3 DirLightDirection : packoffset(c0);
-	float3 DirLightColor : packoffset(c1);
-	float4 ShadowLightMaskSelect : packoffset(c2);
-	float4 MaterialData : packoffset(c3);  // envmapLODFade in x, specularLODFade in y, alpha in z
-	float AlphaTestRef : packoffset(c4);
-	float3 EmitColor : packoffset(c4.y);
-	float4 ProjectedUVParams : packoffset(c6);
-	float4 SSRParams : packoffset(c7);
-	float4 WorldMapOverlayParametersPS : packoffset(c8);
-	float4 ProjectedUVParams2 : packoffset(c9);
-	float4 ProjectedUVParams3 : packoffset(c10);  // fProjectedUVDiffuseNormalTilingScale in x, fProjectedUVNormalDetailTilingScale in y, EnableProjectedNormals in w
-	row_major float3x4 DirectionalAmbient : packoffset(c11);
-	float4 AmbientSpecularTintAndFresnelPower : packoffset(c14);  // Fresnel power in z, color in xyz
-	float4 PointLightPosition[7] : packoffset(c15);               // point light radius in w
-	float4 PointLightColor[7] : packoffset(c22);
-	float2 NumLightNumShadowLight : packoffset(c29);
-#	else
 	// VR is [49] instead of [30]
 	float3 DirLightDirection : packoffset(c0);
 	float4 UnknownPerGeometry[12] : packoffset(c1);
@@ -736,15 +681,7 @@ cbuffer PerGeometry : register(b2)
 	float4 PointLightPosition[14] : packoffset(c27);              // point light radius in w
 	float4 PointLightColor[7] : packoffset(c41);
 	float2 NumLightNumShadowLight : packoffset(c48);
-#	endif  // VR
 };
-
-#	if !defined(VR)
-cbuffer AlphaTestRefBuffer : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif
 
 #	include "Common/LightingFlags.hlsli"
 
@@ -1094,9 +1031,7 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #		include "Wetterness/SnowMelt.hlsli"
 #	endif
 
-#	if defined(VR)
-#		include "Common/FoveatedShaderDetail.hlsli"
-#	endif
+#	include "Common/FoveatedShaderDetail.hlsli"
 
 #	if defined(CS_SKIN)
 #		include "Skin/Skin.hlsli"
@@ -1157,7 +1092,6 @@ float3 SafeNormalize3(float3 v, float3 fallback)
 	return (lenSq > EPSILON_DIVISION && lenSq == lenSq && lenSq < 1.0e16) ? v * rsqrt(lenSq) : fallback;
 }
 
-#	if defined(VR)  // shader detail foveation
 float GetVRFoveatedDetailWeight(float mode, float2 eyeUv, uint eyeIndex)
 {
 	float2 centerOffset = eyeIndex == 0 ? SharedData::VRFoveationCenterOffsets.xy : SharedData::VRFoveationCenterOffsets.zw;
@@ -1183,46 +1117,33 @@ float GetVRLightingAuxiliaryDetailWeight(float2 eyeUv, uint eyeIndex)
 	return GetVRFoveatedDetailWeight(SharedData::VRFoveationData0.w, eyeUv, eyeIndex);
 }
 
-#		if defined(WETTERNESS)
+#	if defined(WETTERNESS)
 float GetVRWetternessDynamicDetailWeight(float2 eyeUv, uint eyeIndex)
 {
 	return GetVRFoveatedDetailWeight(SharedData::VRFoveationModes.z, eyeUv, eyeIndex);
 }
-#		endif
-#	endif  // defined(VR)
+#	endif
 
 float ApplyVRLightingAuxiliaryShadowWeight(float shadow, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	const float unshadowed = 1.0f;
 	return lerp(unshadowed, shadow, detailWeight);
-#	else   // !defined(VR)
-	float passthroughShadow = shadow;
-	return passthroughShadow;
-#	endif  // defined(VR)
 }
 
 float GetVRLightingAuxiliaryQuality(float fullQuality, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	float scaledQuality = fullQuality * detailWeight;
 	return scaledQuality;
-#	else   // !defined(VR)
-	float unchangedQuality = fullQuality;
-	return unchangedQuality;
-#	endif  // defined(VR)
 }
 
 void ApplyVRLightingAuxiliaryOutputWeight(inout DirectLightingOutput lightingOutput, DirectLightingOutput baseOutput, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	lightingOutput.diffuse = lerp(baseOutput.diffuse, lightingOutput.diffuse, detailWeight);
 	lightingOutput.specular = lerp(baseOutput.specular, lightingOutput.specular, detailWeight);
 	lightingOutput.transmission = lerp(baseOutput.transmission, lightingOutput.transmission, detailWeight);
-#		if defined(TRUE_PBR)
+#	if defined(TRUE_PBR)
 	lightingOutput.coatDiffuse = lerp(baseOutput.coatDiffuse, lightingOutput.coatDiffuse, detailWeight);
-#		endif
-#	endif  // defined(VR)
+#	endif
 }
 
 #	if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
@@ -2363,25 +2284,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
 	float screenNoise = Random::InterleavedGradientNoise(Stereo::EyeStableNoiseCoord(input.Position.xy, SharedData::BufferDim.xy), SharedData::FrameCount);
-#	if defined(VR)  // shader detail foveation
 	float vrAuxDetailWeight = GetVRLightingAuxiliaryDetailWeight(screenUV, eyeIndex);
 	bool vrAuxDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrAuxDetailWeight);
-#		if defined(WETTERNESS)
+#	if defined(WETTERNESS)
 	float vrWetternessDynamicDetailWeight = GetVRWetternessDynamicDetailWeight(screenUV, eyeIndex);
 	bool vrWetternessDynamicDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrWetternessDynamicDetailWeight);
 	float vrWetnessDirectDetailWeight = min(vrAuxDetailWeight, vrWetternessDynamicDetailWeight);
 	bool vrWetnessDirectDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrWetnessDirectDetailWeight);
-#		endif
-#	else  // !defined(VR)
-	const float vrAuxDetailWeight = 1.0f;
-	const bool vrAuxDetailEnabled = vrAuxDetailWeight > 0.0f;
-#		if defined(WETTERNESS)
-	const float vrWetternessDynamicDetailWeight = 1.0;
-	const bool vrWetternessDynamicDetailEnabled = true;
-	const float vrWetnessDirectDetailWeight = 1.0;
-	const bool vrWetnessDirectDetailEnabled = true;
-#		endif
-#	endif  // defined(VR)
+#	endif
 
 #	if defined(DEFERRED)
 	const bool inWorld = true;
@@ -2679,10 +2589,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (SharedData::extendedMaterialSettings.EnableParallax && (PBRFlags & PBR::Flags::HasDisplacement) != 0)
 	{
 		PBRParallax = parallaxDepthEnabled;
-#				if defined(VR)
 		// Size-based retention is applied per light; interlayer shadows retain full strength.
 		pbrParallaxShadowFade = ExtendedMaterials::GetVRParallaxShadowFade(viewPosition.z, (PBRFlags & PBR::Flags::InterlayerParallax) != 0);
-#				endif
 		[branch] if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
 		{
 			displacementParams.HeightScale *= PBRParams1.y;
@@ -2983,11 +2891,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(DETAIL_MAPS) && !defined(MODELSPACENORMALS) && !defined(LANDSCAPE) && !defined(FUR_SHELLS)
 	float3 detailPosition = input.WorldPosition.xyz;
-#		if defined(VR)
 	// Both eyes use the head center so distance fading agrees across stereo views.
 	detailPosition += FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
 	                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
-#		endif
 	DetailMaps::Detail detailSample = DetailMaps::GetDetail(uv, length(detailPosition));
 	baseColor.xyz *= detailSample.Albedo;
 	normal.xyz = DetailMaps::ApplyNormal(normal.xyz, detailSample);
@@ -3166,16 +3072,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3x3 tbnTr = ReconstructTBN(input.WorldPosition.xyz, worldNormal, screenUV);
 #	else
 	float3 worldNormal = SafeNormalize3(mul(tbn, normal.xyz), float3(0.0, 0.0, 1.0));
-#		if defined(TREE_ANIM) && !defined(VR)
-#			if defined(SNOW_COVER)
-#				define TREE_SNOW_COVERAGE_NORMAL
-	// Snow coverage must not inherit the camera-facing lighting adjustment.
-	float3 treeSnowCoverageNormal = worldNormal;
-#			endif
-	float3 viewNormal = SafeNormalize3(FrameBuffer::WorldToView(worldNormal, false, eyeIndex), float3(0.0, 0.0, 1.0));
-	viewNormal = float3(viewNormal.xy, -abs(viewNormal.z));
-	worldNormal = SafeNormalize3(FrameBuffer::ViewToWorld(viewNormal, false, eyeIndex), worldNormal);
-#		elif defined(TREE_ANIM)
+#		if defined(TREE_ANIM)
 	// VR must keep tree normals eye/view independent. If foliage is too dark,
 	// tune foliage SSS in world/light space instead, e.g. controlled -NdotL/abs(NdotL).
 #		endif
@@ -3681,11 +3578,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float porosity = 1.0;
 
 #	if defined(SKYLIGHTING)
-#		if defined(VR)
 	float3 positionMSSkylight = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#		else
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#		endif
 #		if !defined(DEFERRED) && defined(DYNAMIC_CUBEMAPS)
 	// Later snow and hair shading can change the normal; both probe heights must use the same bias.
 	const float3 skylightingSampleNormal = worldNormal;
@@ -4165,7 +4058,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
-#		if defined(VR) && defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(FACEGEN) && !defined(PARALLAX) && !defined(EMAT_ENVMAP)
+#		if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(FACEGEN) && !defined(PARALLAX) && !defined(EMAT_ENVMAP)
 	float shadowDistanceFade = inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0 && PBRParallax ? pbrParallaxShadowFade : 1.0;
 	ExtendedMaterials::VRParallaxShadowContext pbrParallaxShadowContext = ExtendedMaterials::PrepareVRParallaxShadowContext(shadowDistanceFade, displacementParams, uvOriginal_ddx, uvOriginal_ddy);
 #		endif
@@ -4200,9 +4093,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
 			float shadowFade = pbrParallaxShadowFade;
-#			if defined(VR)
 			shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, dirLightDirectionTS);
-#			endif
 			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
 		}
 #		endif  // LANDSCAPE
@@ -4585,9 +4476,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			{
 				float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
 				float shadowFade = pbrParallaxShadowFade;
-#					if defined(VR)
 				shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, lightDirectionTS);
-#					endif
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
 			}
 #				endif
@@ -4744,15 +4633,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(TREE_ANIM)
 	[branch] if (SharedData::foliageLightingSettings.EnableFoliageAmbientFlip != 0)
 	{
-#		if defined(VR)
 		// Use the left-eye model-space reference for both eyes. This preserves the
 		// intended backface response without introducing stereo-dependent tree normals.
 		float3 foliageAmbientViewDirection = -SafeNormalize3(
 			input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz,
 			float3(0.0, 0.0, 1.0));
-#		else
-		float3 foliageAmbientViewDirection = viewDirection;
-#		endif
 		if (dot(ambientNormal, foliageAmbientViewDirection) < 0.0)
 			ambientNormal = -ambientNormal;
 	}

@@ -63,9 +63,7 @@ RWTexture2D<float4> Results : register(u0);
 	vsmVisibility = (id.x & 128) != 0 ? 0.8 : 0.2;
 	vsmSamples = 0;
 	uint eyeIndex = 0;
-#if defined(VR)
 	eyeIndex = (id.x >> 8) & 1;
-#endif
 	Input input = (Input)0;
 	float screenNoise = 0.5;
 @ENGINE_MASK@

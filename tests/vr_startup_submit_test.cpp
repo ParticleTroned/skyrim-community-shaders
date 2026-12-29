@@ -24,7 +24,6 @@ namespace
 		{
 			globals::state = &state;
 			globals::game::renderer = &renderer;
-			globals::game::isVR = true;
 			physicalMenu = otherMenu = unresolvedStabilizer = false;
 			deferMask = true;
 			g_vrMenuPresentationTailEndFrame = 0;

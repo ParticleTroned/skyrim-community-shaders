@@ -70,7 +70,7 @@ struct Menu
 	std::vector<KeyEvent> _keyEventQueue;
 	std::shared_mutex _inputEventMutex;
 	std::atomic<std::int64_t> _directInputWheelDelta = 0;
-	std::vector<KeyEvent> nonVREventsHandled;
+	std::vector<KeyEvent> desktopEventsHandled;
 	void ProcessInputEventQueue();
 	void addToEventQueue(KeyEvent);
 	bool escapeConsumed = false;
@@ -117,7 +117,7 @@ namespace globals
 constexpr int WHEEL_DELTA = 120;
 // Keep the production batch boundary and VR callback; unrelated hotkeys are substituted.
 #include "ui_input_queue.h"
-nonVREventsHandled.insert(nonVREventsHandled.end(), nonVREvents.begin(), nonVREvents.end());
+desktopEventsHandled.insert(desktopEventsHandled.end(), desktopEvents.begin(), desktopEvents.end());
 #include "ui_input_queue_finish.h"
 #include "ui_input_queue_push.h"
 
@@ -145,7 +145,7 @@ static void CheckInputQueue()
 	menu.ProcessInputEventQueue();
 	Require(producerWasUnblocked, "runtime callbacks must not hold the input producer's mutex");
 	Require(dispatched == std::vector<int>{ 1, 3 }, "the captured VR batch retains event order");
-	Require(menu.nonVREventsHandled.size() == 1 && menu.nonVREventsHandled[0].sequence == 2,
+	Require(menu.desktopEventsHandled.size() == 1 && menu.desktopEventsHandled[0].sequence == 2,
 		"desktop input remains in its captured batch");
 	Require(menu._keyEventQueue.size() == 1 && menu._keyEventQueue[0].sequence == 4,
 		"input arriving during dispatch must survive for the next frame");
@@ -160,8 +160,8 @@ static void CheckInputQueue()
 	globals::features::vr.compatible = false;
 	menu.addToEventQueue({ RE::INPUT_DEVICE::kVivePrimary, 5 });
 	menu.ProcessInputEventQueue();
-	Require(dispatched.size() == 3 && menu.nonVREventsHandled.back().sequence == 5,
-		"flat runtimes must not dispatch OpenVR callbacks");
+	Require(dispatched.size() == 3 && menu.desktopEventsHandled.back().sequence == 5,
+		"Incompatible VR backends must not dispatch OpenVR callbacks");
 	globals::features::vr.compatible = true;
 	globals::features::vr.onInput = {};
 }
@@ -401,6 +401,8 @@ static void CheckStableHeaderLayout()
 							for (const auto& icon : icons)
 								Require(!line.Overlaps(icon.bounds), "branding cannot overlap navigation or actions");
 						}
+						// The production menu places its first body item at the header's final cursor position.
+						ImGui::Dummy({ 0.0f, 0.0f });
 						ImGui::End();
 						ImGui::Render();
 					}

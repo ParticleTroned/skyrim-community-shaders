@@ -163,7 +163,7 @@ namespace
 				.core = feature->IsCore() ? 1u : 0u,
 				.visibleInMenu = feature->IsInMenu() ? 1u : 0u,
 				.hiddenFromUser = feature->IsHiddenFromUserView() ? 1u : 0u,
-				.supportsVR = feature->SupportsVR() ? 1u : 0u,
+				.supportsVR = 1u,
 				.contributesShaderDefines = strings.shaderDefine.empty() ? 0u : 1u,
 			};
 			return Status::kSuccess;

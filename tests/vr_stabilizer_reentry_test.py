@@ -118,7 +118,6 @@ namespace globals {
 State* state = &fixtureState;
 namespace game {
     struct UI { bool IsMenuOpen(int) const { return fixtureState.isLoadingMenuOpen; } };
-    bool isVR = true;
     UI* ui = nullptr;
 }
 }
@@ -414,7 +413,7 @@ void Reset() {
     raceMenuOpen = raceMenuTail = otherMenu = doorHandoff = false;
     injectedRenderDoc = false;
     globals::features::renderDoc = {};
-    globals::game::isVR = VRFpsStabilizer::loaded = true;
+    VRFpsStabilizer::loaded = true;
     duringProviderCheck = {};
     duringHistoryReset = {};
     playerCell = 1;
@@ -772,10 +771,9 @@ void CheckRenderDocRecovery() {
         }
         RequireRecoveryReleased();
     }
-    for (unsigned blocker = 0; blocker != 4; ++blocker) {
+    for (unsigned blocker = 1; blocker != 4; ++blocker) {
         Reset();
         auto& u = globals::features::upscaling;
-        if (blocker == 0) globals::game::isVR = false;
         if (blocker == 1) VRFpsStabilizer::loaded = false;
         if (blocker == 2) u.vrFpsStabilizerSessionConfig.fileReadable = false;
         if (blocker == 3) u.vrFpsStabilizerSessionConfig.hasProfiles = false;
@@ -1052,8 +1050,6 @@ class VRStabilizerReentryTests(unittest.TestCase):
         driver = r'''
 #include <cstdint>
 #include <iostream>
-bool isVR = true;
-namespace REL { struct Module { static bool IsVR() { return isVR; } }; }
 namespace globals::features { struct RenderDoc {
     bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;
     BLOCK_POLICY
@@ -1072,21 +1068,18 @@ struct Upscaling {
         unsigned renderEyeWidth = 100, renderEyeHeight = 100;
         UpscaleMethod method = UpscaleMethod::kDLSS; unsigned qualityMode = 1; };
     struct { Boot boot; const Boot& GetBootSnapshot() const { return boot; } } perfMode;
-    struct { bool IsFrameGenerationRuntimeReady() const { return true; } } fidelityFX;
     bool IsSubmitStageDeviceLost() const { return false; }
     bool IsRenderScaleMethodEligible(UpscaleMethod method) const { return method == UpscaleMethod::kDLSS; }
     bool IsRenderScaleQualityMode(unsigned quality) const { return quality != 0; }
     UpscaleMethod GetUpscaleMethod() const;
     bool IsVRRenderScaleModeLatched() const;
     bool SupportsPerformanceCostMeasurement() const;
-    bool HasFrameGenModule() const;
 };
 METHODS
 int main() {
     Upscaling upscaling;
-    for (unsigned flags = 0; flags != 16; ++flags) for (unsigned runtime = 0; runtime != 2; ++runtime) {
+    for (unsigned flags = 0; flags != 16; ++flags) {
         auto& capture = globals::features::renderDoc;
-        isVR = runtime != 0;
         capture.enableRenderDocCapture = (flags & 1) != 0;
         capture.renderDocModule = (flags & 2) != 0;
         injected = (flags & 4) != 0;
@@ -1097,14 +1090,13 @@ int main() {
             upscaling.settings.upscaleMethod = static_cast<int>(method);
             const auto expected = allowed ? method : Upscaling::UpscaleMethod::kNONE;
             if (upscaling.GetUpscaleMethod() != expected) {
-                std::cerr << "Upscaler changed: flags=" << flags << " runtime=" << runtime << '\n';
+                std::cerr << "Upscaler changed: flags=" << flags << '\n';
                 return 1;
             }
         }
-        if (upscaling.IsVRRenderScaleModeLatched() != (allowed && isVR) ||
-            upscaling.SupportsPerformanceCostMeasurement() == loaded ||
-            upscaling.HasFrameGenModule() == loaded) {
-            std::cerr << "Latch or availability changed: flags=" << flags << " runtime=" << runtime << '\n';
+        if (upscaling.IsVRRenderScaleModeLatched() != allowed ||
+            upscaling.SupportsPerformanceCostMeasurement() == loaded) {
+            std::cerr << "Latch or availability changed: flags=" << flags << '\n';
             return 1;
         }
     }
@@ -1114,8 +1106,7 @@ int main() {
         methods = "\n".join(definition(policy if signature in policy else source, signature) for signature in (
             "Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod()",
             "bool Upscaling::IsVRRenderScaleModeLatched()",
-            "bool Upscaling::SupportsPerformanceCostMeasurement()",
-            "bool Upscaling::HasFrameGenModule()"))
+            "bool Upscaling::SupportsPerformanceCostMeasurement()"))
         driver = (driver.replace("BLOCK_POLICY", definition(renderdoc, "bool ShouldBlockUpscaling()"))
                   .replace("COMPATIBILITY", definition(renderdoc, "bool IsUpscalingCompatible()"))
                   .replace("BLOCK_CHECK", renderdoc_check(source))

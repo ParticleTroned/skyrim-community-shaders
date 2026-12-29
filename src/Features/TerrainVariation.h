@@ -29,7 +29,6 @@ public:
 		return loaded && shaderType == RE::BSShader::Type::Lighting;
 	}
 	virtual bool IsCore() const override { return false; };
-	virtual bool SupportsVR() override { return true; }
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 
 	/** @brief Returns a description and list of key features for the UI summary. */

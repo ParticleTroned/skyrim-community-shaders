@@ -69,11 +69,9 @@ namespace RE
 		{
 			std::array<Descriptor<Camera>, 2> shadowmapDescriptors;
 		};
-		Data<NiPointer<NiCamera>> flat;
 		Data<std::array<NiPointer<NiCamera>, 2>> vr;
 		NiPointer<NiLight> light = make_nismart<NiLight>();
 		NiPoint3 worldTranslate;
-		auto& GetRuntimeData() { return flat; }
 		auto& GetVRRuntimeData() { return vr; }
 	};
 	unsigned sunsDestroyed = 0, scenesDestroyed = 0;
@@ -109,7 +107,6 @@ namespace globals
 	auto* state = &stateStorage;
 	namespace game
 	{
-		bool isVR = false;
 		struct ShaderManager
 		{
 			std::array<RE::ShadowSceneNode*, 1> shadowSceneNode{};
@@ -154,9 +151,8 @@ namespace LightLimitFixDetail::ShadowCulling
 }
 namespace C = LightLimitFixDetail::ShadowCulling;
 
-void CheckLifetime(bool vr, bool smallActorParts)
+void CheckLifetime(bool smallActorParts)
 {
-	globals::game::isVR = vr;
 	const auto destroyed = RE::sunsDestroyed;
 	const auto scenesDestroyed = RE::scenesDestroyed;
 	auto scene = RE::make_nismart<RE::ShadowSceneNode>();
@@ -165,8 +161,6 @@ void CheckLifetime(bool vr, bool smallActorParts)
 	auto camera = RE::make_nismart<RE::NiCamera>();
 	auto point = RE::make_nismart<RE::BSShadowLight>();
 	for (auto* light : { static_cast<RE::BSShadowLight*>(sun), point.get() }) {
-		for (auto& descriptor : light->flat.shadowmapDescriptors)
-			descriptor.camera = camera;
 		for (auto& descriptor : light->vr.shadowmapDescriptors)
 			descriptor.camera.fill(camera);
 	}
@@ -203,7 +197,7 @@ void CheckLifetime(bool vr, bool smallActorParts)
 			const auto captured = C::snapshot.Read();
 			Require(C::active && captured);
 			Require(captured->scene.get() == scene.get() && captured->sunIdentity == sun);
-			Require(captured->cameraCount == (vr ? 8u : 4u) && captured->eyeCount == (vr ? 2u : 1u));
+			Require(captured->cameraCount == 8u && captured->eyeCount == 2u);
 		}
 		Require(scene->references == 2 && point->references > 2);
 		// The engine's direct sun owner must never participate in intrusive retention.
@@ -236,21 +230,17 @@ void CheckLifetime(bool vr, bool smallActorParts)
 	for (const bool sunPresent : { false, true }) {
 		C::Update(enabled, true);
 		scene->sunShadowDirLight = sunPresent ? sun : nullptr;
-		for (auto& descriptor : sun->flat.shadowmapDescriptors)
-			descriptor.isEnabled = false;
 		for (auto& descriptor : sun->vr.shadowmapDescriptors)
 			descriptor.isEnabled = false;
 		C::Update(enabled, true);
 		{
 			const auto captured = C::snapshot.Read();
 			Require(C::active && captured && !captured->sunIdentity);
-			Require(captured->cameraCount == (vr ? 4u : 2u));
+			Require(captured->cameraCount == 4u);
 		}
 		C::Update(disabled, true);
 		verifyRetired();
 		scene->sunShadowDirLight = sun;
-		for (auto& descriptor : sun->flat.shadowmapDescriptors)
-			descriptor.isEnabled = true;
 		for (auto& descriptor : sun->vr.shadowmapDescriptors)
 			descriptor.isEnabled = true;
 	}
@@ -274,8 +264,7 @@ void CheckLifetime(bool vr, bool smallActorParts)
 
 int main()
 {
-	for (const bool vr : { false, true })
-		for (const bool smallActorParts : { false, true })
-			CheckLifetime(vr, smallActorParts);
+	for (const bool smallActorParts : { false, true })
+		CheckLifetime(smallActorParts);
 	std::cout << "Sun lifetime survives snapshot replacement, retirement and delayed readers\n";
 }

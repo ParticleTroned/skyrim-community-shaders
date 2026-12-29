@@ -19,13 +19,12 @@ namespace
 	constexpr UINT width = 8;
 
 	void Verify(ID3D11Device* device, ID3D11DeviceContext* context, const wchar_t* path,
-		bool vr, bool reversed, bool stereo, float scale, bool optimized)
+		bool reversed, bool stereo, float scale, bool optimized)
 	{
 		context->ClearState();
 		auto includes = PackageIncludes::AllFeatures(".");
 		std::vector<D3D_SHADER_MACRO> macros{ { "PSHADER", "1" }, { "STENCIL", "1" } };
-		if (vr)
-			macros.push_back({ "VR", "1" });
+		macros.push_back({ "VR", "1" });
 		if (reversed)
 			macros.push_back({ "REVERSE_Z", "1" });
 		macros.push_back({ nullptr, nullptr });
@@ -49,17 +48,14 @@ namespace
 		current[1][0][3] = -.375f;
 		previous[0][1][3] = .25f;
 		previous[1][1][3] = -.5f;
-		if (vr) {
+		{
 			frame.SetVariable("FrameBuffer::CameraViewProjUnjittered", current);
 			frame.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", previous);
-		} else {
-			frame.SetVariable("FrameBuffer::CameraViewProjUnjittered", current[0]);
-			frame.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", previous[0]);
 		}
 		frame.SetVariable("FrameBuffer::DynamicResolutionParams2", Vector{ 1 / scale, 1, 1, 1 });
 		frame.Bind(context, D3D11ShaderTest::Stage::Pixel);
 		D3D11_SHADER_INPUT_BIND_DESC binding{};
-		if (vr && SUCCEEDED(reflection->GetResourceBindingDescByName("PerTechnique", &binding))) {
+		if (SUCCEEDED(reflection->GetResourceBindingDescByName("PerTechnique", &binding))) {
 			ConstantBuffer technique(device, reflection.Get(), "PerTechnique");
 			technique.SetVariable("VPOSOffset", Vector{ 1.0f / width, 1, 0, 0 });
 			technique.Bind(context, D3D11ShaderTest::Stage::Pixel);
@@ -121,7 +117,7 @@ Output main(uint id : SV_VertexID) {
 		std::memcpy(actual.data(), mapped.pData, sizeof(actual));
 		context->Unmap(staging.Get(), 0);
 		for (UINT x = 0; x < UINT(width * scale); ++x) {
-			const UINT eye = vr && stereo && x >= width * scale / 2 ? 1 : 0;
+			const UINT eye = stereo && x >= width * scale / 2 ? 1 : 0;
 			const std::array expected{ -.5f * (current[eye][0][3] - .25f), .5f * (.125f - previous[eye][1][3]) };
 			for (UINT c = 0; c < 2; ++c)
 				if (!std::isfinite(actual[x][c]) || std::abs(actual[x][c] - expected[c]) > 1e-6f)
@@ -138,15 +134,14 @@ int wmain(int argc, wchar_t** argv)
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool reversed : { false, true })
-				for (bool stereo : { false, true })
-					for (float scale : { 1.0f, .5f })
-						for (bool optimized : { false, true }) {
-							Verify(device.Get(), context.Get(), argc > 1 ? argv[1] : L"package/Shaders/Water.hlsl", vr, reversed, stereo, scale, optimized);
-							++cases;
-						}
-		std::cout << "PASS: " << cases << " native water motion cases (flat/VR, depth, stereo, render scale, Od/O3)\n";
+		for (bool reversed : { false, true })
+			for (bool stereo : { false, true })
+				for (float scale : { 1.0f, .5f })
+					for (bool optimized : { false, true }) {
+						Verify(device.Get(), context.Get(), argc > 1 ? argv[1] : L"package/Shaders/Water.hlsl", reversed, stereo, scale, optimized);
+						++cases;
+					}
+		std::cout << "PASS: " << cases << " native water motion cases (VR, depth, stereo, render scale, Od/O3)\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

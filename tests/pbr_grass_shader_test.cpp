@@ -58,13 +58,12 @@ namespace
 		return bytecode;
 	}
 
-	std::vector<D3D_SHADER_MACRO> GrassDefines(bool vertex, bool vr, bool enhanced, bool pbr, bool depth, bool alpha, bool features, bool optimized, bool category = false)
+	std::vector<D3D_SHADER_MACRO> GrassDefines(bool vertex, bool enhanced, bool pbr, bool depth, bool alpha, bool features, bool optimized, bool category = false)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { vertex ? "VSHADER" : "PSHADER", "1" } };
 		if (optimized)
 			defines.push_back({ "GRASS_OPTIMIZATIONS", "1" });
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (enhanced)
 			defines.push_back({ "GRASS_LIGHTING", "1" });
 		if (pbr)
@@ -84,9 +83,9 @@ namespace
 		return defines;
 	}
 
-	ComPtr<ID3D11ShaderReflection> Compile(bool vertex, bool vr, bool enhanced, bool pbr, bool depth, bool alpha, bool features, bool optimized)
+	ComPtr<ID3D11ShaderReflection> Compile(bool vertex, bool enhanced, bool pbr, bool depth, bool alpha, bool features, bool optimized)
 	{
-		auto defines = GrassDefines(vertex, vr, enhanced, pbr, depth, alpha, features, optimized);
+		auto defines = GrassDefines(vertex, enhanced, pbr, depth, alpha, features, optimized);
 		auto bytecode = CompileProgram(defines.data(), vertex);
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
@@ -120,16 +119,16 @@ namespace
 			CheckBinding(shader, name, slot);
 	}
 
-	void CheckGeometry(ID3D11ShaderReflection* shader, bool vr)
+	void CheckGeometry(ID3D11ShaderReflection* shader)
 	{
 		CheckBinding(shader, "PerGeometry", 2);
 		auto* geometry = shader->GetConstantBufferByName("PerGeometry");
 		D3D11_SHADER_VARIABLE_DESC world{};
 		Check(geometry->GetVariableByName("World")->GetDesc(&world));
-		Require(world.StartOffset == (vr ? 256u : 128u), "Grass World geometry offset changed");
+		Require(world.StartOffset == 256u, "Grass World geometry offset changed");
 		D3D11_SHADER_VARIABLE_DESC previous{};
 		Check(geometry->GetVariableByName("PreviousWorld")->GetDesc(&previous));
-		Require(previous.StartOffset == (vr ? 384u : 192u), "Grass previous-world offset changed");
+		Require(previous.StartOffset == 384u, "Grass previous-world offset changed");
 	}
 
 	void CheckOutputs(ID3D11ShaderReflection* shader, bool pbr, bool depth)
@@ -150,12 +149,11 @@ namespace
 		}
 	}
 
-	void CheckSimplifiedPBR(bool vr)
+	void CheckSimplifiedPBR()
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "GRASS_LIGHTING", "1" }, { "PBR_GRASS", "1" },
 			{ "GRASS_OPTIMIZATIONS", "1" }, { "LIGHT_LIMIT_FIX", "1" }, { "SCREEN_SPACE_SHADOWS", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		defines.push_back({ nullptr, nullptr });
 		for (bool detailed : { false, true }) {
 			const auto source = std::string("#include \"RunGrass.hlsl\"\nPS_OUTPUT VerifyLegacyColor(PS_INPUT input, bool frontFace : SV_IsFrontFace) { input.VertexMult = ") +
@@ -171,7 +169,7 @@ namespace
 		}
 	}
 
-	void CheckLegacyColor(bool vr)
+	void CheckLegacyColor()
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -181,8 +179,7 @@ float4 VerifyLegacyColor(float4 input : COLOR0) : SV_Target0 {
 }
 )";
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "GRASS_LIGHTING", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		defines.push_back({ nullptr, nullptr });
 		auto legacy = CompileProgram(defines.data(), false, source);
 		defines.back() = { "PBR_GRASS", "1" };
@@ -193,7 +190,7 @@ float4 VerifyLegacyColor(float4 input : COLOR0) : SV_Target0 {
 			"Combined PBR grass changed legacy color conversion or light scaling");
 	}
 
-	void CheckBillboardResources(bool vr)
+	void CheckBillboardResources()
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -202,7 +199,7 @@ PS_OUTPUT VerifyLegacyColor(PS_INPUT input, bool frontFace : SV_IsFrontFace) {
     return main(input, frontFace);
 }
 )";
-		auto defines = GrassDefines(false, vr, true, true, false, true, true, true);
+		auto defines = GrassDefines(false, true, true, false, true, true, true);
 		auto bytecode = CompileProgram(defines.data(), false, source);
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
@@ -217,26 +214,25 @@ PS_OUTPUT VerifyLegacyColor(PS_INPUT input, bool frontFace : SV_IsFrontFace) {
 	unsigned CheckRetainedShaderPairs()
 	{
 		unsigned compiled = 0;
-		for (bool vr : { false, true })
-			for (unsigned mode = 0; mode < 3; ++mode)
-				for (bool depth : { false, true }) {
-					auto defines = GrassDefines(true, vr, mode != 0, mode == 2, depth, false, false, true);
-					auto vertex = CompileProgram(defines.data(), true);
-					defines = GrassDefines(true, vr, mode != 0, mode == 2, depth, true, false, true);
-					auto alphaVertex = CompileProgram(defines.data(), true);
-					Require(vertex->GetBufferSize() == alphaVertex->GetBufferSize() &&
-								std::memcmp(vertex->GetBufferPointer(), alphaVertex->GetBufferPointer(), vertex->GetBufferSize()) == 0,
-						"Retained grass vertices must preserve the alpha-tested variant's geometry");
-					for (bool alpha : { false, true })
-						for (bool category : { false, true }) {
-							defines = GrassDefines(false, vr, mode != 0, mode == 2, depth, alpha, false, true, category);
-							auto pixel = CompileProgram(defines.data(), false);
-							ComPtr<ID3D11ShaderReflection> reflection;
-							Check(D3DReflect(pixel->GetBufferPointer(), pixel->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
-							CheckOutputs(reflection.Get(), mode == 2, depth);
-							++compiled;
-						}
-				}
+		for (unsigned mode = 0; mode < 3; ++mode)
+			for (bool depth : { false, true }) {
+				auto defines = GrassDefines(true, mode != 0, mode == 2, depth, false, false, true);
+				auto vertex = CompileProgram(defines.data(), true);
+				defines = GrassDefines(true, mode != 0, mode == 2, depth, true, false, true);
+				auto alphaVertex = CompileProgram(defines.data(), true);
+				Require(vertex->GetBufferSize() == alphaVertex->GetBufferSize() &&
+							std::memcmp(vertex->GetBufferPointer(), alphaVertex->GetBufferPointer(), vertex->GetBufferSize()) == 0,
+					"Retained grass vertices must preserve the alpha-tested variant's geometry");
+				for (bool alpha : { false, true })
+					for (bool category : { false, true }) {
+						defines = GrassDefines(false, mode != 0, mode == 2, depth, alpha, false, true, category);
+						auto pixel = CompileProgram(defines.data(), false);
+						ComPtr<ID3D11ShaderReflection> reflection;
+						Check(D3DReflect(pixel->GetBufferPointer(), pixel->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
+						CheckOutputs(reflection.Get(), mode == 2, depth);
+						++compiled;
+					}
+			}
 		return compiled;
 	}
 
@@ -261,23 +257,21 @@ int main(int argc, char** argv)
 		const auto retainedVariants = CheckRetainedShaderPairs();
 		std::cout << retainedVariants << " retained-pair variants passed" << std::endl;
 		unsigned compiled = 0;
-		CheckSimplifiedPBR(false);
-		CheckSimplifiedPBR(true);
-		CheckBillboardResources(false);
-		CheckBillboardResources(true);
+		CheckSimplifiedPBR();
+		CheckBillboardResources();
 		for (bool optimized : { false, true }) {
-			for (bool vr : { false, true }) {
-				CheckLegacyColor(vr);
+			{
+				CheckLegacyColor();
 				for (bool enhanced : { false, true }) {
 					for (bool pbr : { false, true }) {
 						if (pbr && !enhanced)
 							continue;
 						for (bool vertex : { false, true }) {
 							for (bool depth : { false, true }) {
-								auto shader = Compile(vertex, vr, enhanced, pbr, depth, true, false, optimized);
+								auto shader = Compile(vertex, enhanced, pbr, depth, true, false, optimized);
 								++compiled;
 								if (vertex) {
-									CheckGeometry(shader.Get(), vr);
+									CheckGeometry(shader.Get());
 									if (optimized) {
 										CheckBinding(shader.Get(), "GrassBatch", 9);
 										CheckBinding(shader.Get(), "GrassInstanceExtras", 2);
@@ -294,10 +288,10 @@ int main(int argc, char** argv)
 				for (bool vertex : { false, true }) {
 					for (bool alpha : { false, true }) {
 						for (bool pbr : { false, true }) {
-							auto shader = Compile(vertex, vr, true, pbr, false, alpha, true, optimized);
+							auto shader = Compile(vertex, true, pbr, false, alpha, true, optimized);
 							++compiled;
 							if (vertex)
-								CheckGeometry(shader.Get(), vr);
+								CheckGeometry(shader.Get());
 							else if (pbr) {
 								CheckMaterial(shader.Get());
 								D3D11_SHADER_INPUT_BIND_DESC prepared{};

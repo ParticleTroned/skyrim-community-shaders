@@ -15,15 +15,6 @@
 #include <functional>
 #include <map>
 
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
-
 struct Feature
 {
 	std::string name;

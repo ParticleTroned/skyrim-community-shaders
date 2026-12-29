@@ -131,12 +131,12 @@ namespace
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
 
-		ComputeShader(ID3D11Device* device, const wchar_t* path, bool vr, const char* resourceName)
+		ComputeShader(ID3D11Device* device, const wchar_t* path, const char* resourceName)
 		{
 			ShaderIncludes includes;
 			const D3D_SHADER_MACRO defines[]{ { "VR", "1" }, { nullptr, nullptr } };
 			ComPtr<ID3DBlob> code, errors;
-			const auto result = D3DCompileFromFile(path, vr ? defines : defines + 1, &includes, "main", "cs_5_0",
+			const auto result = D3DCompileFromFile(path, defines, &includes, "main", "cs_5_0",
 				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
 				0, code.GetAddressOf(), errors.GetAddressOf());
 			if (errors)
@@ -148,9 +148,9 @@ namespace
 		}
 	};
 
-	void CheckExteriorBands(Fixture& f, bool vr)
+	void CheckExteriorBands(Fixture& f)
 	{
-		ComputeShader shader(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
+		ComputeShader shader(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
 			"FovExteriorTest::CS");
 		ConstantBuffer cb(f.device.Get(), shader.reflection.Get(), "FoveatedPeripheryCB");
 		Require(cb.bytes.size() == 304 && cb.Offset("ExteriorRects") == 192 && cb.Offset("ExteriorSupport") == 288,
@@ -220,13 +220,13 @@ namespace
 		constants.SetVariable("ExteriorPolicy", Pixel{});
 	}
 
-	void CheckPreparedSpatialComposite(Fixture& f, bool vr)
+	void CheckPreparedSpatialComposite(Fixture& f)
 	{
-		ComputeShader periphery(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
+		ComputeShader periphery(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
 			"FovCompositeTest::Periphery CS");
-		ComputeShader blend(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr,
+		ComputeShader blend(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl",
 			"FovCompositeTest::Blend CS");
-		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", vr,
+		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl",
 			"FovCompositeTest::Fused CS");
 		ConstantBuffer peripheryCB(f.device.Get(), periphery.reflection.Get(), "FoveatedPeripheryCB");
 		ConstantBuffer blendCB(f.device.Get(), blend.reflection.Get(), "FoveatedCenterBlendCB");
@@ -309,9 +309,9 @@ namespace
 		}
 	}
 
-	void CheckClippedExteriorSupport(Fixture& f, bool vr)
+	void CheckClippedExteriorSupport(Fixture& f)
 	{
-		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", vr,
+		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl",
 			"FovExteriorTest::Fused CS");
 		ConstantBuffer constants(f.device.Get(), fused.reflection.Get(), "FoveatedSpatialCompositeCB");
 		std::vector<Pixel> scene(kWidth * kHeight, kScene);
@@ -334,10 +334,10 @@ namespace
 		}
 	}
 
-	void CheckCalibratedBlend(Fixture& f, bool vr)
+	void CheckCalibratedBlend(Fixture& f)
 	{
 		using namespace FoveatedMaskCalibration;
-		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr,
+		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl",
 			"FovCalibrationTest::Blend CS");
 		ConstantBuffer cb(f.device.Get(), program.reflection.Get(), "FoveatedCenterBlendCB");
 		cb.SetVariable("InvOutputDim", Pair{ 1.0f / kWidth, 1.0f / kHeight });
@@ -395,9 +395,9 @@ namespace
 		}
 	}
 
-	void CheckPreview(Fixture& f, bool vr)
+	void CheckPreview(Fixture& f)
 	{
-		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
+		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
 			"FovOverlayTest::CS");
 		ConstantBuffer cb(f.device.Get(), program.reflection.Get(), "FoveatedPeripheryCB");
 		Require(cb.bytes.size() == 304 && cb.Offset("Preview") == 96 && cb.Offset("PreviewClipToOtherEye") == 112 && cb.Offset("PreviewArea") == 176,
@@ -647,17 +647,12 @@ int main()
 {
 	try {
 		Fixture fixture;
-		CheckExteriorBands(fixture, false);
-		CheckExteriorBands(fixture, true);
-		CheckPreview(fixture, false);
-		CheckPreview(fixture, true);
-		CheckCalibratedBlend(fixture, false);
-		CheckCalibratedBlend(fixture, true);
-		CheckPreparedSpatialComposite(fixture, false);
-		CheckPreparedSpatialComposite(fixture, true);
-		CheckClippedExteriorSupport(fixture, false);
-		CheckClippedExteriorSupport(fixture, true);
-		std::cout << "PASS: production VR/flat overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds, calibrated blend stability and protected exterior sampling\n";
+		CheckExteriorBands(fixture);
+		CheckPreview(fixture);
+		CheckCalibratedBlend(fixture);
+		CheckPreparedSpatialComposite(fixture);
+		CheckClippedExteriorSupport(fixture);
+		std::cout << "PASS: production VR overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds, calibrated blend stability and protected exterior sampling\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

@@ -24,8 +24,8 @@ namespace
 
 void ShadowmapRasterizerFix::Install()
 {
-	gRasterStates = reinterpret_cast<RasterStatePtr*>(REL::RelocationID(524748, 411363).address());
-	depthDim = REL::Module::IsVR() ? kVRDepth : kFlatDepth;
+	gRasterStates = reinterpret_cast<RasterStatePtr*>(REL::ID(524748).address());
+	depthDim = kVRDepth;
 
 	auto configuredCascades = Util::GetGameSettingValue<std::int32_t>("iNumSplits:Display", Settings.at("iNumSplits:Display"));
 	numCascades = static_cast<std::uint32_t>(std::clamp(configuredCascades, 1, static_cast<std::int32_t>(maxCascades)));
@@ -34,7 +34,7 @@ void ShadowmapRasterizerFix::Install()
 	initialized = false;
 
 	// This function is called once per cascade to begin the updating and rendering process.
-	stl::write_thunk_call<BSShadowDirectionalLight_RenderShadowmaps_RenderCascade>(REL::RelocationID(101495, 108489).address() + REL::Relocate(0xC6, 0xC6, 0xF6));
+	stl::write_thunk_call<BSShadowDirectionalLight_RenderShadowmaps_RenderCascade>(REL::ID(101495).address() + 0xF6);
 }
 
 void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCascade::thunk(RE::BSShadowDirectionalLight* light, void* arg1, void* arg2, std::uint32_t flags)

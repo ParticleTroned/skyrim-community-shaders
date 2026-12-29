@@ -26,10 +26,6 @@ namespace globals
 		bool IsMenuSessionOpen() const { return open; }
 	} menuValue;
 	Menu* menu = &menuValue;
-	namespace game
-	{
-		bool isVR = true;
-	}
 }
 namespace logger
 {

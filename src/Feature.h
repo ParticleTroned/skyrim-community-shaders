@@ -31,7 +31,7 @@ struct Feature
 	// Override in features to expose settings for search
 	virtual std::vector<SettingSearchEntry> GetSettingsSearchEntries() { return {}; }
 
-	// Nexus Mods base URL for Skyrim Special Edition
+	// Nexus Mods hosts Skyrim VR mods in the shared Skyrim category
 	static constexpr std::string_view NEXUS_BASE_URL = "https://www.nexusmods.com/skyrimspecialedition/mods/";
 	bool loaded = false;
 	std::string version;
@@ -60,13 +60,6 @@ protected:
 
 public:
 	virtual bool HasShaderDefine(RE::BSShader::Type) { return false; }
-	/**
-	 * Whether the feature supports VR.
-	 *
-	 * \return true if VR supported; else false
-	 */
-	virtual bool SupportsVR() { return false; }
-
 	/** Built-in systems load with CSX and have no separate feature INI or cache metadata. */
 	virtual bool HasFeaturePackage() const { return true; }
 

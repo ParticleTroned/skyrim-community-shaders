@@ -55,7 +55,7 @@ namespace
 
 bool VRTaskQueueFix::TryInstall()
 {
-	if (!REL::Module::IsVR() || REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 		return false;
 	if (installed)
 		return true;

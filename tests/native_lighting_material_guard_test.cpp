@@ -18,7 +18,6 @@
 
 namespace
 {
-	bool vrRuntime = true;
 	int nativeCalls = 0;
 	int particleCalls = 0;
 	int terrainCalls = 0;
@@ -36,7 +35,6 @@ namespace
 	};
 	std::array<WarningSnapshot, 7> warningSnapshots;
 	int failures = 0;
-	DWORD injectedRuntimeException = 0;
 	DWORD injectedShaderException = 0;
 	DWORD injectedWarningException = 0;
 	DWORD injectedNativeException = 0;
@@ -68,15 +66,6 @@ namespace
 
 namespace REL
 {
-	struct Module
-	{
-		static bool IsVR()
-		{
-			if (injectedRuntimeException)
-				RaiseException(injectedRuntimeException, 0, 0, nullptr);
-			return vrRuntime;
-		}
-	};
 	template <class Signature>
 	struct Relocation
 	{
@@ -94,7 +83,6 @@ namespace RE
 {
 	struct RENDER_TARGETS
 	{
-		static constexpr int kTOTAL = 114;
 		static constexpr int kVRTOTAL = 125;
 	};
 	struct alignas(8) BSShaderMaterial
@@ -213,11 +201,6 @@ struct TerrainBlending
 	}
 };
 
-namespace globals::game
-{
-	bool& isVR = vrRuntime;
-}
-
 namespace VRShadowBatch
 {
 	int treeChecks{}, treeOwners{};
@@ -335,7 +318,7 @@ void NativeDraw(RE::BSRenderPass* pass, uint32_t currentTechnique, bool alphaTes
 		RaiseException(injectedNativeException, 0, 0, nullptr);
 	++nativeCalls;
 	if (currentTechnique == 0x400C0C6U)
-		Check(VRShadowBatch::treeOwners == int(vrRuntime), "The current tree node must stay alive through the VR draw");
+		Check(VRShadowBatch::treeOwners == 1, "The current tree node must stay alive through the VR draw");
 	argumentsPreserved &= pass == expectedPass && currentTechnique == expectedTechnique && alphaTest && currentFlags == renderFlags;
 	if (invalidateAfterNativeDraw)
 		static_cast<RE::BSLightingShaderMaterialBase*>(pass->shaderProperty->material)->diffuseRenderTargetSourceIndex = 1861746551;
@@ -387,22 +370,17 @@ int main()
 	Hooks::BSBatchRenderer_RenderPassImmediately1::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately2::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately3::func.callback = NativeDraw;
-	Hooks::BSBatchRenderer_RenderPassImmediately4::func.callback = NativeDraw;
 	constexpr std::array entries{
 		Hooks::BSBatchRenderer_RenderPassImmediately1::thunk,
 		Hooks::BSBatchRenderer_RenderPassImmediately2::thunk,
 		Hooks::BSBatchRenderer_RenderPassImmediately3::thunk,
-		Hooks::DrawRenderPassImmediately,
-		Hooks::BSBatchRenderer_RenderPassImmediately4::thunk
+		Hooks::DrawRenderPassImmediately
 	};
 	RE::BSLightingShaderMaterialBase material;
 	RE::BSLightingShader shader;
 	RE::BSShaderProperty property;
 	property.material = &material;
 	RE::BSRenderPass pass{ &shader, &property };
-	injectedRuntimeException = EXCEPTION_ACCESS_VIOLATION;
-	Check(ProbeExceptionReachesCaller(&pass, injectedRuntimeException), "Runtime selection faults must propagate outside the protected material reads");
-	injectedRuntimeException = 0;
 
 	auto run = [&](RE::BSRenderPass* currentPass, bool allowed, uint32_t drawTechnique = technique) {
 		expectedTechnique = drawTechnique;
@@ -416,10 +394,8 @@ int main()
 			Check(interiorCalls == (allowed && (entry == 1 || entry == 3) ? 1 : 0), "Material rejection must precede raster-state mutation");
 			Check(shadowCalls == (allowed ? 1 : 0), "Material rejection must precede point-shadow policy reads");
 			Check(argumentsPreserved, "Accepted draws must preserve all native call arguments");
-			if (allowed && vrRuntime)
+			if (allowed)
 				Check(materialProbeReads == 1, "Ordinary VR admission must probe material validity exactly once per entry");
-			if (!vrRuntime)
-				Check(materialFeatureReads == 0, "SE and AE admission must never call the VR material virtual method");
 		}
 	};
 	auto runIndex = [&](int32_t index, bool allowed, uint32_t drawTechnique = technique) {
@@ -469,12 +445,6 @@ int main()
 		runIndex(-1, true);
 	}
 	Check(warnings == 2, "Repeated invalid indices must add only one bounded reason warning");
-
-	vrRuntime = false;
-	for (const auto index : { -2, 114, 115, 125, 1861746551 })
-		runIndex(index, true);
-	run(nullptr, true);
-	vrRuntime = true;
 
 	shader.shaderType.value = RE::BSShader::Type::Effect;
 	property.material = nullptr;
@@ -570,9 +540,6 @@ int main()
 		Check(ProbeExceptionReachesCaller(&pass, injectedFeatureException, environmentTechnique),
 			"Non-AV exceptions from material virtual methods must propagate");
 		injectedFeatureException = 0;
-		vrRuntime = false;
-		runIndex(-1, true, environmentTechnique);
-		vrRuntime = true;
 		shader.currentRawTechnique = (environmentTechnique - technique);
 		runIndex(-1, true);
 		shader.currentRawTechnique = 0;
@@ -580,17 +547,13 @@ int main()
 	}
 
 	shadowRejected = true;
-	for (const bool runtime : { false, true }) {
-		vrRuntime = runtime;
-		for (auto entry : entries) {
-			ResetCalls();
-			entry(&pass, technique, true, renderFlags);
-			Check(nativeCalls == 0 && interiorCalls == 0 && shadowCalls == 1 && argumentsPreserved,
-				"Every draw route must apply point-shadow rejection before native drawing or raster-state mutation");
-		}
+	for (auto entry : entries) {
+		ResetCalls();
+		entry(&pass, technique, true, renderFlags);
+		Check(nativeCalls == 0 && interiorCalls == 0 && shadowCalls == 1 && argumentsPreserved,
+			"Every draw route must apply point-shadow rejection before native drawing or raster-state mutation");
 	}
 	shadowRejected = false;
-	vrRuntime = true;
 
 	ResetCalls();
 	expectedPass = &pass;
@@ -746,32 +709,20 @@ int main()
 		Check(nativeCalls == 1 && materialProbeReads == 1,
 			"Unloaded features and read-only routing must both retain one validated draw");
 	}
-	vrRuntime = false;
-	material.diffuseRenderTargetSourceIndex = 1861746551;
-	for (auto entry : entries) {
-		ResetCalls();
-		entry(&pass, technique, true, renderFlags);
-		Check(nativeCalls == 1 && materialProbeReads == 0 && argumentsPreserved,
-			"SE and AE dispatch must preserve native behavior without VR material checks");
-	}
-	vrRuntime = true;
 	material.diffuseRenderTargetSourceIndex = -1;
 
-	for (const bool vr : { false, true }) {
-		vrRuntime = vr;
-		for (auto entry : entries) {
-			for (auto current : { 0xC0C6U, 0x400C0C6U }) {
-				for (const bool reject : { false, true }) {
-					ResetCalls();
-					VRShadowBatch::treeChecks = 0;
-					VRShadowBatch::rejectTree = reject;
-					expectedTechnique = current;
-					entry(&pass, current, true, renderFlags);
-					const bool guarded = vr && current == 0x400C0C6U;
-					Check(VRShadowBatch::treeChecks == int(guarded) && nativeCalls == int(!guarded || !reject) &&
-							  VRShadowBatch::treeOwners == 0 && argumentsPreserved,
-						"Only animated VR tree shadows require a scoped node check at each draw entry");
-				}
+	for (auto entry : entries) {
+		for (auto current : { 0xC0C6U, 0x400C0C6U }) {
+			for (const bool reject : { false, true }) {
+				ResetCalls();
+				VRShadowBatch::treeChecks = 0;
+				VRShadowBatch::rejectTree = reject;
+				expectedTechnique = current;
+				entry(&pass, current, true, renderFlags);
+				const bool guarded = current == 0x400C0C6U;
+				Check(VRShadowBatch::treeChecks == int(guarded) && nativeCalls == int(!guarded || !reject) &&
+						  VRShadowBatch::treeOwners == 0 && argumentsPreserved,
+					"Only animated VR tree shadows require a scoped node check at each draw entry");
 			}
 		}
 	}

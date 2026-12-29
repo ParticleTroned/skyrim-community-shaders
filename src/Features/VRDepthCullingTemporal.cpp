@@ -1026,8 +1026,6 @@ namespace VRDepthCullingTemporal
 	{
 		if (g_installed.load(std::memory_order_acquire))
 			return;
-		if (!REL::Module::IsVR())
-			return;
 		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 			logger::error(
 				"VR: temporal depth-culling recovery not installed for unsupported runtime {}",
@@ -1038,8 +1036,8 @@ namespace VRDepthCullingTemporal
 		CheckedNativeDepthReadbackCopy::Install();
 		const auto readbackCallsite = REL::Offset(0x132208B).address();
 		const auto renderCallsite =
-			REL::RelocationID(100421, 107139).address() + REL::Relocate(0x3B1, 0);
-		const auto downscaleCallsite = REL::RelocationID(100421, 107139).address() + REL::Relocate(0x37F, 0);
+			REL::ID(100421).address() + 0x3B1;
+		const auto downscaleCallsite = REL::ID(100421).address() + 0x37F;
 		if (!IsCallInstruction(readbackCallsite) || !IsCallInstruction(renderCallsite) || !IsCallInstruction(downscaleCallsite)) {
 			logger::error("VR: temporal depth-culling recovery not installed because a hook callsite was not recognized");
 			return;
@@ -1076,7 +1074,7 @@ namespace VRDepthCullingTemporal
 
 	void RegisterMapEvents()
 	{
-		if (!globals::game::isVR || REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 			return;
 		auto* ui = globals::game::ui;
 		if (!ui) {

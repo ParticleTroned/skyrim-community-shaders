@@ -26,13 +26,12 @@ public:
 		};
 	}
 	virtual inline bool HasShaderDefine(RE::BSShader::Type) override { return true; }
-	virtual bool SupportsVR() override { return true; }
 
 	struct Settings
 	{
 		uint32_t Enabled = true;
 		float TerrainCullDistance = 1024.0f;
-		float BlendStrength = REL::Module::IsVR() ? 0.5f : 1.0f;
+		float BlendStrength = 0.5f;
 		uint32_t LandscapeSeams = false;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
@@ -167,7 +166,7 @@ public:
 		static void Install()
 		{
 			// To know when we are rendering z-prepass depth vs shadows depth
-			stl::write_thunk_call<Main_RenderDepth>(REL::RelocationID(35560, 36559).address() + REL::Relocate(0x395, 0x395, 0x2EE));
+			stl::write_thunk_call<Main_RenderDepth>(REL::ID(35560).address() + 0x2EE);
 
 			// Engine path: late Utility setup hook so slot rebinding survives to draw.
 			stl::write_vfunc<0x6, BSUtilityShader_SetupGeometry>(RE::VTABLE_BSUtilityShader[0]);

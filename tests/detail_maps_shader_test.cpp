@@ -72,52 +72,50 @@ namespace
 	void CheckVariants()
 	{
 		unsigned count = 0;
-		for (bool vr : { false, true })
-			for (bool pbr : { false, true })
-				for (bool deferred : { false, true })
-					for (bool extended : { false, true })
-						for (const char* material : { "", "SKINNED", "ENVMAP", "PARALLAX", "MULTI_LAYER_PARALLAX", "TREE_ANIM", "PROJECTED_UV", "SPARKLE" }) {
-							if (pbr && (std::string_view(material) == "ENVMAP" || std::string_view(material) == "PARALLAX" ||
-										   std::string_view(material) == "MULTI_LAYER_PARALLAX" || std::string_view(material) == "SPARKLE"))
-								continue;
-							std::vector<D3D_SHADER_MACRO> defines{
-								{ "PSHADER", "1" }, { "DETAIL_MAPS", "1" }, { "ADAPTIVE_BALANCE", "1" }, { "DO_ALPHA_TEST", "1" },
-								{ "VOLUMETRIC_SHADOWS", "1" }
-							};
-							if (vr)
-								defines.push_back({ "VR", "1" });
-							if (pbr)
-								defines.push_back({ "TRUE_PBR", "1" });
-							if (extended)
-								for (const char* feature : { "EXTENDED_MATERIALS", "WETTERNESS", "SNOW_COVER", "TERRAIN_VARIATION" })
-									defines.push_back({ feature, "1" });
-							if (extended && !pbr && std::string_view(material) == "ENVMAP")
-								defines.push_back({ "DYNAMIC_CUBEMAPS", "1" });
-							if (deferred) {
-								defines.push_back({ "DEFERRED", "1" });
-								defines.push_back({ "CHARACTER_CATEGORY", "1" });
-							}
-							if (*material)
-								defines.push_back({ material, "1" });
-							if (std::string_view(material) == "SPARKLE")
-								defines.push_back({ "PROJECTED_UV", "1" });
-							defines.push_back({ nullptr, nullptr });
-							const auto code = Compile(nullptr, "ps_5_0", defines);
-							ComPtr<ID3D11ShaderReflection> reflection;
-							Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
-							D3D11_SHADER_INPUT_BIND_DESC binding{};
-							Check(reflection->GetResourceBindingDescByName("DetailMaps::DetailMapsPerDraw", &binding));
-							Require(binding.BindPoint == DetailMapsPolicy::ConstantSlot, "Detail buffer overlaps an existing binding");
-							Check(reflection->GetResourceBindingDescByName("DetailMaps::TexDetail", &binding));
-							Require(binding.BindPoint == DetailMapsPolicy::TextureSlot, "Detail texture binding changed");
-							Check(reflection->GetResourceBindingDescByName("DetailMaps::DetailSampler", &binding));
-							Require(binding.BindPoint == DetailMapsPolicy::SamplerSlot, "Detail sampler binding changed");
-							D3D11_SHADER_BUFFER_DESC buffer{};
-							Check(reflection->GetConstantBufferByName("DetailMaps::DetailMapsPerDraw")->GetDesc(&buffer));
-							Require(buffer.Size == 32, "CPU/GPU detail constant layouts disagree");
-							++count;
+		for (bool pbr : { false, true })
+			for (bool deferred : { false, true })
+				for (bool extended : { false, true })
+					for (const char* material : { "", "SKINNED", "ENVMAP", "PARALLAX", "MULTI_LAYER_PARALLAX", "TREE_ANIM", "PROJECTED_UV", "SPARKLE" }) {
+						if (pbr && (std::string_view(material) == "ENVMAP" || std::string_view(material) == "PARALLAX" ||
+									   std::string_view(material) == "MULTI_LAYER_PARALLAX" || std::string_view(material) == "SPARKLE"))
+							continue;
+						std::vector<D3D_SHADER_MACRO> defines{
+							{ "PSHADER", "1" }, { "DETAIL_MAPS", "1" }, { "ADAPTIVE_BALANCE", "1" }, { "DO_ALPHA_TEST", "1" },
+							{ "VOLUMETRIC_SHADOWS", "1" }
+						};
+						defines.push_back({ "VR", "1" });
+						if (pbr)
+							defines.push_back({ "TRUE_PBR", "1" });
+						if (extended)
+							for (const char* feature : { "EXTENDED_MATERIALS", "WETTERNESS", "SNOW_COVER", "TERRAIN_VARIATION" })
+								defines.push_back({ feature, "1" });
+						if (extended && !pbr && std::string_view(material) == "ENVMAP")
+							defines.push_back({ "DYNAMIC_CUBEMAPS", "1" });
+						if (deferred) {
+							defines.push_back({ "DEFERRED", "1" });
+							defines.push_back({ "CHARACTER_CATEGORY", "1" });
 						}
-		std::cout << count << " SE/AE and VR lighting variants compiled and reflected\n";
+						if (*material)
+							defines.push_back({ material, "1" });
+						if (std::string_view(material) == "SPARKLE")
+							defines.push_back({ "PROJECTED_UV", "1" });
+						defines.push_back({ nullptr, nullptr });
+						const auto code = Compile(nullptr, "ps_5_0", defines);
+						ComPtr<ID3D11ShaderReflection> reflection;
+						Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+						D3D11_SHADER_INPUT_BIND_DESC binding{};
+						Check(reflection->GetResourceBindingDescByName("DetailMaps::DetailMapsPerDraw", &binding));
+						Require(binding.BindPoint == DetailMapsPolicy::ConstantSlot, "Detail buffer overlaps an existing binding");
+						Check(reflection->GetResourceBindingDescByName("DetailMaps::TexDetail", &binding));
+						Require(binding.BindPoint == DetailMapsPolicy::TextureSlot, "Detail texture binding changed");
+						Check(reflection->GetResourceBindingDescByName("DetailMaps::DetailSampler", &binding));
+						Require(binding.BindPoint == DetailMapsPolicy::SamplerSlot, "Detail sampler binding changed");
+						D3D11_SHADER_BUFFER_DESC buffer{};
+						Check(reflection->GetConstantBufferByName("DetailMaps::DetailMapsPerDraw")->GetDesc(&buffer));
+						Require(buffer.Size == 32, "CPU/GPU detail constant layouts disagree");
+						++count;
+					}
+		std::cout << count << " VR lighting variants compiled and reflected\n";
 	}
 
 	void CheckPixels()

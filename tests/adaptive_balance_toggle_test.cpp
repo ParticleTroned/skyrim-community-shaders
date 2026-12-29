@@ -198,21 +198,24 @@ namespace RE
 }
 namespace REL
 {
-	struct VariantID
+	struct Offset
 	{
-		VariantID(int, int, int) {}
+		std::uintptr_t value;
 	};
 	template <class F>
 	struct Relocation
 	{
-		Relocation(VariantID) {}
+		Offset offset;
 		template <class Sky, class... Args>
 		void operator()(Sky* sky, Args&&... args) const
 		{
-			if constexpr (requires { sky->FillColorBlend(std::forward<Args>(args)...); })
+			if constexpr (requires { sky->FillColorBlend(std::forward<Args>(args)...); }) {
+				assert(offset.value == 0x3C5B40);
 				sky->FillColorBlend(std::forward<Args>(args)...);
-			else
+			} else {
+				assert(offset.value == 0x3C4050);
 				sky->SetColor(std::forward<Args>(args)...);
+			}
 		}
 	};
 }

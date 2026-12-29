@@ -145,10 +145,6 @@ namespace globals
 		uint32_t frameCount = 1;
 	} stateValue;
 	State* state = &stateValue;
-	namespace game
-	{
-		bool isVR = true;
-	}
 	namespace d3d
 	{
 		ID3D11DeviceContext* context = nullptr;
@@ -237,9 +233,6 @@ void TestPointerAdmission()
 	rejects();
 	RE::PlayerCharacter::player = &player;
 	const auto lookups = RE::PlayerCharacter::lookups;
-	globals::game::isVR = false;
-	rejects();
-	globals::game::isVR = true;
 	upscaling.vrMenuParallelBridgeDrawInProgress = true;
 	rejects();
 	upscaling.vrMenuParallelBridgeDrawInProgress = false;
@@ -441,11 +434,11 @@ void TestNativePointerSuppression()
 	vr.customVRCursorVisible = vr.wandState.isIntersecting = false;
 	Require(vr.ShouldSuppressNativeMenuPointer(&pointer), "leaving the UI resurrected the native pointer beside the CSX beam");
 	vr.wandState.isIntersecting = true;
-	for (bool* flag : { &vr.headsetPointer, &vr.presenting, &vr.showBeam, &globals::game::isVR }) {
+	for (bool* flag : { &vr.headsetPointer, &vr.presenting, &vr.showBeam }) {
 		*flag = false;
 		const auto lookups = RE::PlayerCharacter::lookups;
 		Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "inactive CSX replacement hid the native pointer");
-		if (flag == &vr.headsetPointer || flag == &vr.showBeam || flag == &globals::game::isVR)
+		if (flag == &vr.headsetPointer || flag == &vr.showBeam)
 			Require(RE::PlayerCharacter::lookups == lookups, "inactive pointer replacement inspected player geometry");
 		*flag = true;
 	}

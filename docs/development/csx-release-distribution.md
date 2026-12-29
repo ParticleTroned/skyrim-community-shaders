@@ -1,15 +1,16 @@
 # CSX release distribution
 
 The public CSX installer is one `CSX_AIO-*.7z` archive. It contains the
-production SE/AE/VR plugin, all shipped feature packages and the shader-cache
-FOMOD. DevBench and Tracy are disabled. The installer offers VR, SE/AE, or
-no prebuilt shader cache. Each runtime cache contains the selected Reverse Z
+production Skyrim VR plugin, all shipped feature packages and the shader-cache
+FOMOD. DevBench and Tracy are disabled. The installer offers an optional
+prebuilt VR shader cache. The cache contains the selected Reverse Z
 depth conventions, with built-in Water Horizon support. Bundling an integration
 does not bundle its companion plugin or remove hardware/runtime requirements.
 
 `release-build.yaml` assembles and validates this final archive before
 attestation and publication. Staging requires a nonempty
 `SKSE/Plugins/CommunityShaders.dll` in both the input and copied core.
+The build manifest must identify Skyrim VR and a VR-only CommonLib build.
 Before replacing the AIO, the workflow fully extracts the candidate with
 CMake to verify its compressed payloads and requires the plugin DLL,
 installer metadata, and selected caches in its archive listing. Failure
@@ -79,13 +80,13 @@ production core with `tools/build-fomod-package.py --core <core>
 --output <new-stage> --version <version> --no-shader-cache`. This explicit
 mode retains DLL and build-manifest validation, rejects bundled caches,
 and installs the complete core without a cache selection page. Shaders
-compile locally on first use. It does not change the plugin's supported
-runtimes or the normal release installer defaults.
+compile locally on first use. The normal release installer still offers a
+prebuilt VR cache.
 
 The FidelityFX runtime component includes the binary redistribution licence
 and third-party notices from the same pinned AMD SDK revision as its DLLs.
 It also carries the original notices for the statically linked FidelityFX
-and Anti-Lag 2 SDKs. Update both runtime notice hashes when changing the
+SDK. Update both runtime notice hashes when changing the
 runtime pin. The Streamline component retains its original NVIDIA notices,
 including the NVAPI and Neural Rendering SDK licences.
 Home credits identify these technologies; the distributed licence files

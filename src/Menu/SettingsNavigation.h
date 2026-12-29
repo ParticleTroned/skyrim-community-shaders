@@ -75,10 +75,4 @@ namespace MenuUI::SettingsNavigation
 		return { page, section };
 	}
 
-	/** VR interface controls follow the runtime independently of rendering switches. */
-	constexpr bool SectionAvailable(std::string_view page, std::string_view section, bool isVR)
-	{
-		return isVR || !((page == "Settings" && (section == "vr_menu" || section == "vr_controls" || section == "desktop")) ||
-						   (page == "DevTools" && section == "vr_diagnostics"));
-	}
 }

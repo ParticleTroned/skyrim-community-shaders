@@ -73,7 +73,7 @@ class Contracts(unittest.TestCase):
         self.assertIn("resource == *game::perFrame && subresource == 0", observer)
         self.assertLess(observer.index("CacheFramebuffer(&corrected)"), observer.index("context->Unmap("))
         install = source.split("void InstallVRFrameBufferUploadHook()", 1)[1].split("struct ID3D11DeviceContext_Map", 1)[0]
-        self.assertIn("if (!game::isVR || installed)", install)
+        self.assertIn("if (installed)", install)
         self.assertIn("SKSE::RUNTIME_VR_1_4_15", install)
         self.assertEqual(install.count("std::memcmp("), 3)
         self.assertIn("sizeof(FrameBufferVR) == 0x570", install)

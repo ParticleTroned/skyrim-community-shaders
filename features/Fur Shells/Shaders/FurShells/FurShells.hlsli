@@ -72,10 +72,8 @@ namespace FurShells
 			float2 texel = uv;
 			float2 scaledDimensions = FrameBuffer::DynamicResolutionParams1.xy * float2(width, height);
 			float2 uvToTexel = scaledDimensions;
-#	if defined(VR)
 			texel.x = (texel.x + eyeIndex) * 0.5;
 			uvToTexel.x *= 0.5;
-#	endif
 			texel *= scaledDimensions;
 			// Per-eye derivatives exclude eye selection, clamping and per-pixel validity branches.
 			float2 texelDx = ddx(uv) * uvToTexel;
@@ -86,9 +84,7 @@ namespace FurShells
 			float maxStretch = max(dot(texelDx, texelDx), dot(texelDy, texelDy));
 			if (rootPosition.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0)) {
 				float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(Stereo::ConvertToStereoUV(uv, eyeIndex));
-#	if defined(VR)
 				sampleUV = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(sampleUV, eyeIndex, uint2(width, height), FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 				uint2 activeDimensions = min(max(uint2(scaledDimensions), 1u), uint2(width, height));
 				int3 sampleCoord = int3(sampleUV * float2(width, height), 0);
 				sampleCoord.xy = clamp(sampleCoord.xy, int2(0, 0), int2(activeDimensions) - 1);
@@ -244,11 +240,7 @@ namespace FurShells
 	/** @brief Shell layer of an instance; VR packs both eyes into consecutive instances, so the layer is the pair index. */
 	uint GetShellIndex(uint instanceID)
 	{
-#	if defined(VR)
 		return instanceID >> (StereoEnabled != 0.0 ? 1u : 0u);
-#	else
-		return instanceID;
-#	endif
 	}
 #endif
 

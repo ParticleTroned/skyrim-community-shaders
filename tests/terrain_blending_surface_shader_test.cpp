@@ -26,14 +26,13 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(bool vr, bool reverse, const char* source, std::span<const char* const> features = {}, const char* profile = "cs_5_0")
+	ComPtr<ID3DBlob> Compile(bool reverse, const char* source, std::span<const char* const> features = {}, const char* profile = "cs_5_0")
 	{
 		const char* target = source ? profile : "ps_5_0";
 		const char* stage = target[0] == 'v' ? "VSHADER" : target[0] == 'p' ? "PSHADER" :
 		                                                                      "CSHADER";
 		std::vector<D3D_SHADER_MACRO> defines{ { stage, "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		for (const char* feature : features)
@@ -51,7 +50,7 @@ namespace
 		return code;
 	}
 
-	void CheckLightingPermutations(bool vr, bool reverse)
+	void CheckLightingPermutations(bool reverse)
 	{
 		const std::vector<std::vector<const char*>> variants{
 			{ "DEFERRED", "TERRAIN_BLENDING" },
@@ -65,10 +64,10 @@ namespace
 			{ "DEFERRED", "TERRAIN_BLENDING", "LANDSCAPE", "WETTERNESS", "DYNAMIC_CUBEMAPS", "TRUE_PBR" }
 		};
 		for (const auto& features : variants)
-			Compile(vr, reverse, nullptr, features);
+			Compile(reverse, nullptr, features);
 	}
 
-	void CheckSurfaceDepth(bool vr, bool reverse)
+	void CheckSurfaceDepth(bool reverse)
 	{
 		const char* source = R"(
 #include "TerrainBlending/Surface.hlsli"
@@ -79,7 +78,7 @@ RWStructuredBuffer<float4> Result : register(u0);
     Result[0] = float4(buried, TerrainBlending::GetObjectNormalBlend(buried, Strength), 0, 0);
 }
 )";
-		auto code = Compile(vr, reverse, source);
+		auto code = Compile(reverse, source);
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
@@ -138,9 +137,9 @@ RWStructuredBuffer<float4> Result : register(u0);
 		}
 		const float nearRaw = encode(100);
 		Require(run(nearRaw, 110, 0.5f)[1] > 0.99f, "Buried geometry was not bent toward the terrain");
-		const auto flatBlend = run(nearRaw, 102, 1);
-		const auto vrBlend = run(nearRaw, 102, 0.5f);
-		Require(std::abs(vrBlend[1] - 2 * flatBlend[1]) < 1e-5f, "Blend strength did not track the terrain fade");
+		const auto fullFade = run(nearRaw, 102, 1);
+		const auto halfFade = run(nearRaw, 102, 0.5f);
+		Require(std::abs(halfFade[1] - 2 * fullFade[1]) < 1e-5f, "Blend strength did not track the terrain fade");
 		Require((run(encode(4000), 4001)[0] > 0.5f) == reverse, "Depth tolerance does not match R32/R16 precision");
 		const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
 		for (float raw : { -1.0f, 2.0f, nan, inf, reverse ? 0.0f : 1.0f })
@@ -151,7 +150,7 @@ RWStructuredBuffer<float4> Result : register(u0);
 		context->ClearState();
 	}
 
-	void CheckMaterialCoverage(bool vr, bool reverse, bool terrain, bool blending = true)
+	void CheckMaterialCoverage(bool reverse, bool terrain, bool blending = true)
 	{
 		const char* source = R"(
 #define main LightingMain
@@ -174,7 +173,7 @@ PS_OUTPUT main(float4 position : SV_POSITION) {
 			features.push_back("TERRAIN_BLENDING");
 		if (terrain)
 			features.push_back("LANDSCAPE");
-		auto code = Compile(vr, reverse, source, features, "ps_5_0");
+		auto code = Compile(reverse, source, features, "ps_5_0");
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
@@ -186,7 +185,7 @@ float4 main(uint id : SV_VertexID) : SV_POSITION {
     float2 uv = float2((id << 1) & 2, id & 2);
     return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 })";
-		code = Compile(false, false, triangle, {}, "vs_5_0");
+		code = Compile(false, triangle, {}, "vs_5_0");
 		ComPtr<ID3D11VertexShader> vertex;
 		Check(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &vertex));
 		Util::SetResourceName(vertex.Get(), "TerrainCoverageTest::VS");
@@ -258,14 +257,13 @@ float4 main(uint id : SV_VertexID) : SV_POSITION {
 int main()
 {
 	try {
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true }) {
-				CheckSurfaceDepth(vr, reverse);
-				CheckMaterialCoverage(vr, reverse, false);
-				CheckMaterialCoverage(vr, reverse, true);
-				CheckMaterialCoverage(vr, reverse, true, false);
-				CheckLightingPermutations(vr, reverse);
-			}
+		for (bool reverse : { false, true }) {
+			CheckSurfaceDepth(reverse);
+			CheckMaterialCoverage(reverse, false);
+			CheckMaterialCoverage(reverse, true);
+			CheckMaterialCoverage(reverse, true, false);
+			CheckLightingPermutations(reverse);
+		}
 		std::cout << "Terrain surface depth, strength, material coverage and lighting permutation checks passed\n";
 		return 0;
 	} catch (const std::exception& error) {

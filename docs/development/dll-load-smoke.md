@@ -33,20 +33,10 @@ For an installed VR game:
 pwsh ./tools/dll-load-smoke/run.ps1 -Dll path/to/CommunityShaders.dll -GameRoot path/to/SkyrimVR -Runtime VR
 ```
 
-Use `-Runtime SE` for the 1.5 runtime family and `-Runtime AE` for 1.6 or
-later. VR requires 1.4.15.0. The runner reads the four-part version from
-`SkyrimSE.exe` or `SkyrimVR.exe` in the supplied game root. An explicit
-`-RuntimeVersion` must match that executable when present.
-
-A staged game root without the executable requires `-RuntimeVersion`, for
-example `1.5.97.0`, `1.6.1170.0`, or `1.4.15.0`. It must contain the matching
-Address Library under `Data/SKSE/Plugins`:
-
-| Runtime | Address Library filename                         |
-| ------- | ------------------------------------------------ |
-| SE      | `version-<four-part-version-with-dashes>.bin`    |
-| AE      | `versionlib-<four-part-version-with-dashes>.bin` |
-| VR      | `version-<four-part-version-with-dashes>.csv`    |
+The runner reads version 1.4.15.0 from `SkyrimVR.exe` in the supplied
+game root. Any explicit version must match. A staged root without the
+executable requires `-RuntimeVersion 1.4.15.0`. Supply the matching VR
+Address Library at `Data/SKSE/Plugins/version-1-4-15-0.csv`.
 
 These must be physical files visible to the diagnostic, rather than files
 available only through a mod manager's virtual filesystem. The runner holds

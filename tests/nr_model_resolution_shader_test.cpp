@@ -50,7 +50,6 @@ namespace AdapterCompiler
 {
 	ID3D11Device* device = nullptr;
 	unsigned calls = 0;
-	bool vr = false;
 	bool failPacking = false;
 	unsigned packingAttempts = 0;
 	bool guided = false, failGuided = false, throwGuided = false;
@@ -145,8 +144,7 @@ ID3D11DeviceChild* Util::CompileShader(const wchar_t* path,
 	std::vector<D3D_SHADER_MACRO> defines;
 	for (const auto& [name, value] : options)
 		defines.push_back({ name, value });
-	if (AdapterCompiler::vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	defines.push_back({ nullptr, nullptr });
 	using Defines = std::vector<std::pair<std::string, std::string>>;
 	static std::map<std::tuple<std::filesystem::path, std::string, std::string, Defines>, Microsoft::WRL::ComPtr<ID3DBlob>> bytecode;
@@ -313,13 +311,12 @@ namespace
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
 
-		Shader(ID3D11Device* device, const wchar_t* path, bool vr, const char* featureRoot = "features/Neural Rendering/Shaders", bool zeroGuidance = false, [[maybe_unused]] bool legacyOutput = false,
+		Shader(ID3D11Device* device, const wchar_t* path, const char* featureRoot = "features/Neural Rendering/Shaders", bool zeroGuidance = false, [[maybe_unused]] bool legacyOutput = false,
 			std::span<const D3D_SHADER_MACRO> extraDefines = {})
 		{
 			PackageIncludes includes("package/Shaders", featureRoot);
 			std::vector<D3D_SHADER_MACRO> defines;
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			defines.push_back({ "DEVBENCH_BRIDGE_ENABLED", "1" });
 			if (legacyOutput)
@@ -821,11 +818,11 @@ namespace
 		Require(direct == adapted, "Production adapter differs from direct bilinear reconstruction");
 	}
 
-	void CheckGuidedEdges(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckGuidedEdges(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		constexpr Size source{ 8, 4 }, model{ 4, 2 };
-		Shader guided(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", vr);
-		Shader zero(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", vr, "features/Neural Rendering/Shaders", true);
+		Shader guided(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl");
+		Shader zero(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", "features/Neural Rendering/Shaders", true);
 		D3D11_SHADER_DESC reflection{};
 		Check(guided.reflection->GetDesc(&reflection));
 		Require(reflection.BoundResources == 5, "Guided kernel added a resource binding");
@@ -2241,11 +2238,11 @@ namespace
 				}
 	}
 
-	void CheckPartialNeuralFusion(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckPartialNeuralFusion(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Shader floating(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr, "features/Upscaling/Shaders");
+		Shader floating(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "features/Upscaling/Shaders");
 		const std::array<D3D_SHADER_MACRO, 1> unormDefine{ D3D_SHADER_MACRO{ "OUTPUT_UNORM", "1" } };
-		Shader unorm(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr, "features/Upscaling/Shaders", false, false, unormDefine);
+		Shader unorm(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "features/Upscaling/Shaders", false, false, unormDefine);
 		CheckPartialNeuralFormat<Pixel>(device, context, floating, DXGI_FORMAT_R32G32B32A32_FLOAT);
 		CheckPartialNeuralFormat<HalfPixel>(device, context, floating, DXGI_FORMAT_R16G16B16A16_FLOAT);
 		CheckPartialNeuralFormat<UnormPixel>(device, context, unorm, DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -2644,10 +2641,10 @@ namespace
 		}
 	}
 
-	void CheckSelectedAdapter(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckSelectedAdapter(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		Shader selection(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr, "features/Upscaling/Shaders");
-		Shader storage(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", vr);
+		Shader selection(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "features/Upscaling/Shaders");
+		Shader storage(device, L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl");
 		NeuralRendering::ModelResolution legacy, fused;
 		CheckSelectedPackedCoverage(device, context, selection);
 		CheckSelectedFormat<Pixel>(device, context, selection, storage, legacy, fused, DXGI_FORMAT_R32G32B32A32_FLOAT, true, false, true, false, true);
@@ -2941,30 +2938,25 @@ int main()
 		static_assert(grownCapacity[0] == 1600 && grownCapacity[1] == 448);
 		static_assert(NeuralRendering::Color::Work::AllocationExtent(tall, grownCapacity) == grownCapacity);
 		static_assert(NeuralRendering::Color::Work::AllocationExtent(wide)[1] == 384);
-		for (bool vr : { false, true }) {
-			AdapterCompiler::vr = vr;
-			CheckPartialNeuralFusion(device.Get(), context.Get(), vr);
-			CheckFiniteClassification(device.Get(), context.Get(), vr);
+		{
+			CheckPartialNeuralFusion(device.Get(), context.Get());
+			CheckFiniteClassification(device.Get(), context.Get());
 			for (bool reversed : { false, true }) {
 				const std::array<D3D_SHADER_MACRO, 1> depthDefines{ D3D_SHADER_MACRO{ "REVERSE_Z", "1" } };
-				Shader donorShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl",
-					vr, "features/Neural Rendering/Shaders", false, false,
+				Shader donorShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl", "features/Neural Rendering/Shaders", false, false,
 					reversed ? std::span<const D3D_SHADER_MACRO>(depthDefines) : std::span<const D3D_SHADER_MACRO>{});
 				CheckGuideDonors(device.Get(), context.Get(), donorShader, reversed);
 				std::vector<D3D_SHADER_MACRO> sharedDefines{ { "NR_SHARED_PREPARATION", "1" } };
 				if (reversed)
 					sharedDefines.push_back({ "REVERSE_Z", "1" });
-				Shader sharedShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl",
-					vr, "features/Neural Rendering/Shaders", false, false, sharedDefines);
+				Shader sharedShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl", "features/Neural Rendering/Shaders", false, false, sharedDefines);
 				CheckSharedFootprint(device.Get(), context.Get(), donorShader, sharedShader, false, 0);
 				std::vector<D3D_SHADER_MACRO> peripheralDefines{ { "NR_PERIPHERAL_COMPRESSION", "1" } };
 				if (reversed)
 					peripheralDefines.push_back({ "REVERSE_Z", "1" });
-				Shader peripheralShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl",
-					vr, "features/Neural Rendering/Shaders", false, false, peripheralDefines);
+				Shader peripheralShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl", "features/Neural Rendering/Shaders", false, false, peripheralDefines);
 				sharedDefines.push_back({ "NR_PERIPHERAL_COMPRESSION", "1" });
-				Shader sharedPeripheralShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl",
-					vr, "features/Neural Rendering/Shaders", false, false, sharedDefines);
+				Shader sharedPeripheralShader(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl", "features/Neural Rendering/Shaders", false, false, sharedDefines);
 				for (UINT compression : { 25u, 50u, 100u })
 					CheckSharedFootprint(device.Get(), context.Get(), peripheralShader, sharedPeripheralShader, true, compression);
 			}
@@ -2997,7 +2989,7 @@ int main()
 					for (bool shaped : { false, true })
 						CheckPeripheralAdapter(device.Get(), context.Get(), mixedGuides, shaped, 100);
 				if (AdapterCompiler::guided) {
-					CheckGuidedEdges(device.Get(), context.Get(), vr);
+					CheckGuidedEdges(device.Get(), context.Get());
 					CheckGuidedConfidenceTuning(device.Get(), context.Get());
 				}
 				CheckAdapter(device.Get(), context.Get());
@@ -3006,11 +2998,11 @@ int main()
 				CheckUpscaledGuides(device.Get(), context.Get());
 				CheckSharedAdapter(device.Get(), context.Get(), false);
 				CheckSharedAdapter(device.Get(), context.Get(), true);
-				CheckSelectedAdapter(device.Get(), context.Get(), vr);
-				Shader prepare(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl", vr);
-				Shader reconstruct(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", vr);
+				CheckSelectedAdapter(device.Get(), context.Get());
+				Shader prepare(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionPrepareCS.hlsl");
+				Shader reconstruct(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl");
 				CheckNonFiniteReconstruction(device.Get(), context.Get(), reconstruct);
-				CheckFusedNonFiniteReconstruction(device.Get(), context.Get(), vr);
+				CheckFusedNonFiniteReconstruction(device.Get(), context.Get());
 				CheckHalfReconstructionBoundaries(device.Get(), context.Get(), reconstruct);
 				if (!guided)
 					CheckPreparationOverflow(device.Get(), context.Get(), prepare);
@@ -3022,7 +3014,7 @@ int main()
 				for (unsigned condition = 0; condition < 10; ++condition)
 					CheckReconstruct(device.Get(), context.Get(), reconstruct, condition);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-				Shader legacyReconstruct(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl", vr,
+				Shader legacyReconstruct(device.Get(), L"features/Neural Rendering/Shaders/Upscaling/NeuralRendering/ModelResolutionReconstructCS.hlsl",
 					"features/Neural Rendering/Shaders", false, true);
 				for (unsigned condition = 0; condition < 10; ++condition)
 					CheckReconstruct(device.Get(), context.Get(), legacyReconstruct, condition, true);
@@ -3030,7 +3022,7 @@ int main()
 				CheckReconstructionKernel(device.Get(), context.Get(), reconstruct);
 			}
 		}
-		std::cout << "PASS: NR production adapter and shaders on WARP: shared/staged pixel equivalence, fused/legacy selection, partial-NR hard/full blend equivalence, all carrier rounding, mixed precision, provider masks, central feather, packed stereo coverage, alias preflight, allocation reuse, stereo commit, area reduction, guide/mask ownership, odd sizes, identity, residual detail, alpha, ROI isolation and finite fallback (flat/VR)\n";
+		std::cout << "PASS: NR production adapter and shaders on WARP: shared/staged pixel equivalence, fused/legacy selection, partial-NR hard/full blend equivalence, all carrier rounding, mixed precision, provider masks, central feather, packed stereo coverage, alias preflight, allocation reuse, stereo commit, area reduction, guide/mask ownership, odd sizes, identity, residual detail, alpha, ROI isolation and finite fallback (VR)\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

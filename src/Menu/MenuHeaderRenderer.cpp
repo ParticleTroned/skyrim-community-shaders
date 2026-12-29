@@ -389,7 +389,7 @@ void MenuHeaderRenderer::RenderSteamVRDockHandle(ImGuiID dockSpaceId)
 	const float handleSize = GetSteamVRDockHandleSize();
 	const ImVec2 buttonSize(handleSize, handleSize);
 
-	const bool headsetPointer = globals::game::isVR && globals::features::vr.IsMenuPointerInHeadset();
+	const bool headsetPointer = globals::features::vr.IsMenuPointerInHeadset();
 	const auto disabled = Util::DisableGuard(headsetPointer);
 	ImGui::InvisibleButton("##SteamVRDockHandle", buttonSize);
 	const bool hovered = ImGui::IsItemHovered();
@@ -450,7 +450,7 @@ void MenuHeaderRenderer::RenderResizeGrip(float uiScale, ImVec2 minimumSize, boo
 
 void MenuHeaderRenderer::RenderResizeHandles(float uiScale, ImVec2 minimumSize, bool steamVRControls, bool customResizeControls)
 {
-	if (globals::game::isVR && globals::features::vr.IsMenuPointerInHeadset()) {
+	if (globals::features::vr.IsMenuPointerInHeadset()) {
 		if (g_menuResizeDragState.activeId != 0 && ImGui::GetActiveID() == g_menuResizeDragState.activeId)
 			ImGui::ClearActiveID();
 		g_menuResizeDragState = {};

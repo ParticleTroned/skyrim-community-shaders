@@ -1,13 +1,10 @@
 set(_menu_frame_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/menu-frame")
 set(_menu_frame_test_headers
     "${_menu_frame_test_dir}/menu_theme_style_under_test.h"
-    "${_menu_frame_test_dir}/menu_welcome_layout_under_test.h"
-    "${_menu_frame_test_dir}/menu_welcome_admission_under_test.h"
     "${_menu_frame_test_dir}/menu_ui_scale_under_test.h"
     "${_menu_frame_test_dir}/menu_present_under_test.h"
     "${_menu_frame_test_dir}/menu_present_failure_under_test.h"
     "${_menu_frame_test_dir}/menu_status_layout_under_test.h"
-    "${_menu_frame_test_dir}/menu_status_overlap_under_test.h"
     "${_menu_frame_test_dir}/menu_recovery_under_test.h"
     "${_menu_frame_test_dir}/menu_canvas_bounds_under_test.h"
     "${_menu_frame_test_dir}/menu_window_geometry_under_test.h"

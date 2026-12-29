@@ -372,7 +372,6 @@ namespace
 		if (ShouldDefineStartupMainMenuState(state))
 			return false;
 
-		state.isVR = true;
 		state.startupMainMenuObserved = true;
 		state.shaderCompilationComplete = true;
 		if (!ShouldDefineStartupMainMenuState(state))
@@ -453,10 +452,6 @@ namespace
 			return false;
 
 		state.loaded = true;
-		if (!CanPresentRenderScaleRuntime(state))
-			return false;
-
-		state.isVR = true;
 		if (CanPresentRenderScaleRuntime(state))
 			return false;
 
@@ -480,16 +475,15 @@ namespace
 
 	constexpr bool CoversRenderTransitionCoverAdmission()
 	{
-		for (std::uint32_t bits = 0; bits < (1u << 5); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 4); ++bits) {
 			const RenderTransitionCoverAdmission state{
-				.isVR = (bits & (1u << 0)) != 0,
-				.renderChangePublished = (bits & (1u << 1)) != 0,
-				.loadingSerialMatches = (bits & (1u << 2)) != 0,
-				.loadingTransitionOpenOrTail = (bits & (1u << 3)) != 0,
-				.presentationCoverActive = (bits & (1u << 4)) != 0,
+
+				.renderChangePublished = (bits & (1u << 0)) != 0,
+				.loadingSerialMatches = (bits & (1u << 1)) != 0,
+				.loadingTransitionOpenOrTail = (bits & (1u << 2)) != 0,
+				.presentationCoverActive = (bits & (1u << 3)) != 0,
 			};
 			const bool expected =
-				state.isVR &&
 				state.renderChangePublished &&
 				state.loadingSerialMatches &&
 				state.loadingTransitionOpenOrTail &&
@@ -503,17 +497,16 @@ namespace
 
 	constexpr bool CoversLoadingFadeHoldAdmission()
 	{
-		for (std::uint32_t bits = 0; bits < (1u << 6); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 5); ++bits) {
 			const LoadingFadeHoldAdmission state{
-				.isVR = (bits & (1u << 0)) != 0,
-				.blackFade = (bits & (1u << 1)) != 0,
-				.fadingIn = (bits & (1u << 2)) != 0,
-				.presentationCoverActive = (bits & (1u << 3)) != 0,
-				.loadingMenuClosed = (bits & (1u << 4)) != 0,
-				.releaseAlreadyScheduled = (bits & (1u << 5)) != 0,
+
+				.blackFade = (bits & (1u << 0)) != 0,
+				.fadingIn = (bits & (1u << 1)) != 0,
+				.presentationCoverActive = (bits & (1u << 2)) != 0,
+				.loadingMenuClosed = (bits & (1u << 3)) != 0,
+				.releaseAlreadyScheduled = (bits & (1u << 4)) != 0,
 			};
 			const bool expected =
-				state.isVR &&
 				state.blackFade &&
 				state.fadingIn &&
 				state.presentationCoverActive &&
@@ -824,17 +817,16 @@ namespace
 
 	constexpr bool CoversLifecycleMutationAdmission()
 	{
-		for (std::uint32_t bits = 0; bits < (1u << 4); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 3); ++bits) {
 			for (WorkGateMask gateSources = 0; gateSources <= kAllWorkGateSources; ++gateSources) {
 				const LifecycleMutationAdmission state{
-					.isVR = (bits & (1u << 0)) != 0,
+
 					.gateSources = gateSources,
-					.postLoadResetPending = (bits & (1u << 1)) != 0,
-					.relatchPending = (bits & (1u << 2)) != 0,
-					.relatchInProgress = (bits & (1u << 3)) != 0,
+					.postLoadResetPending = (bits & (1u << 0)) != 0,
+					.relatchPending = (bits & (1u << 1)) != 0,
+					.relatchInProgress = (bits & (1u << 2)) != 0,
 				};
 				const bool expected =
-					!state.isVR ||
 					(state.gateSources == kNoWorkGateSources &&
 						!state.postLoadResetPending &&
 						!state.relatchPending &&
@@ -850,17 +842,17 @@ namespace
 
 	constexpr bool CoversDispatchAdmission()
 	{
-		for (std::uint32_t bits = 0; bits < (1u << 4); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 3); ++bits) {
 			const DispatchAdmission state{
-				.isVR = (bits & (1u << 0)) != 0,
-				.vendorEvaluationSelected = (bits & (1u << 1)) != 0,
-				.resourcesReady = (bits & (1u << 2)) != 0,
-				.relatchInProgress = (bits & (1u << 3)) != 0,
+
+				.vendorEvaluationSelected = (bits & (1u << 0)) != 0,
+				.resourcesReady = (bits & (1u << 1)) != 0,
+				.relatchInProgress = (bits & (1u << 2)) != 0,
 			};
 			const bool expected =
 				state.vendorEvaluationSelected &&
 				state.resourcesReady &&
-				(!state.isVR || !state.relatchInProgress);
+				(!state.relatchInProgress);
 			if (CanDispatchVendorEvaluation(state) != expected) {
 				return false;
 			}
@@ -871,17 +863,17 @@ namespace
 
 	constexpr bool CoversMainPassProviderQuiesceAdmission()
 	{
-		for (std::uint32_t bits = 0; bits < (1u << 7); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 6); ++bits) {
 			const MainPassProviderQuiesceAdmission state{
-				.isVR = (bits & (1u << 0)) != 0,
-				.relatchPending = (bits & (1u << 1)) != 0,
-				.relatchPlanValid = (bits & (1u << 2)) != 0,
-				.relatchPlanOwnsTargetEpoch = (bits & (1u << 3)) != 0,
-				.vendorEvaluationSelected = (bits & (1u << 4)) != 0,
-				.previousProviderMatches = (bits & (1u << 5)) != 0,
-				.destroysProviderResources = (bits & (1u << 6)) != 0,
+
+				.relatchPending = (bits & (1u << 0)) != 0,
+				.relatchPlanValid = (bits & (1u << 1)) != 0,
+				.relatchPlanOwnsTargetEpoch = (bits & (1u << 2)) != 0,
+				.vendorEvaluationSelected = (bits & (1u << 3)) != 0,
+				.previousProviderMatches = (bits & (1u << 4)) != 0,
+				.destroysProviderResources = (bits & (1u << 5)) != 0,
 			};
-			const bool expected = bits == ((1u << 7) - 1u);
+			const bool expected = bits == ((1u << 6) - 1u);
 			if (ShouldQuiesceMainPassProvider(state) != expected)
 				return false;
 		}
@@ -1148,19 +1140,19 @@ namespace
 		if (CanRetainInactiveDLSSForActivation(nativeFoveatedDLSS))
 			return false;
 
-		for (std::uint32_t bits = 0; bits < (1u << 8); ++bits) {
+		for (std::uint32_t bits = 0; bits < (1u << 7); ++bits) {
 			const RuntimeFSRFallbackReuseAdmission state{
-				.isVR = (bits & (1u << 0)) != 0,
-				.targetIsFSR = (bits & (1u << 1)) != 0,
-				.runtimePathChanged = (bits & (1u << 2)) != 0,
-				.runtimeFailureLatched = (bits & (1u << 3)) != 0,
-				.fsrResetPending = (bits & (1u << 4)) != 0,
-				.postLoadResetPending = (bits & (1u << 5)) != 0,
-				.primaryDeviceLost = (bits & (1u << 6)) != 0,
-				.hostResourcesCompatible = (bits & (1u << 7)) != 0,
+
+				.targetIsFSR = (bits & (1u << 0)) != 0,
+				.runtimePathChanged = (bits & (1u << 1)) != 0,
+				.runtimeFailureLatched = (bits & (1u << 2)) != 0,
+				.fsrResetPending = (bits & (1u << 3)) != 0,
+				.postLoadResetPending = (bits & (1u << 4)) != 0,
+				.primaryDeviceLost = (bits & (1u << 5)) != 0,
+				.hostResourcesCompatible = (bits & (1u << 6)) != 0,
 			};
 			const bool expected =
-				state.isVR && state.targetIsFSR && state.runtimePathChanged &&
+				state.targetIsFSR && state.runtimePathChanged &&
 				state.runtimeFailureLatched && !state.fsrResetPending &&
 				!state.postLoadResetPending && !state.primaryDeviceLost &&
 				state.hostResourcesCompatible;
@@ -2215,7 +2207,6 @@ namespace
 	constexpr bool CoversVendorEvaluationRelatchSelection()
 	{
 		VendorEvaluationRelatchSelection selection{
-			.isVR = true,
 			.methodChanged = true,
 			.targetMethodUsesVendor = true,
 			.targetMethodIsDLSS = true,
@@ -2251,11 +2242,6 @@ namespace
 		if (!NeedsVendorEvaluationRelatch(selection))
 			return false;
 
-		selection.isVR = false;
-		if (NeedsVendorEvaluationRelatch(selection))
-			return false;
-
-		selection.isVR = true;
 		selection.targetMethodIsFSR = false;
 		selection.fsrRuntimeSelectionChanged = false;
 		return !NeedsVendorEvaluationRelatch(selection);
@@ -2328,10 +2314,6 @@ namespace
 		if (CanSyncRelatchResourceTracking(admission))
 			return false;
 		admission.appliedOwnsCurrentTarget = true;
-		admission.frameGenerationChanged = true;
-		if (CanSyncRelatchResourceTracking(admission))
-			return false;
-		admission.frameGenerationChanged = false;
 		admission.foveatedChanged = true;
 		if (CanSyncRelatchResourceTracking(admission))
 			return false;

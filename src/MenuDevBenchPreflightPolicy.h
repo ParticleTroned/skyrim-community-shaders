@@ -14,7 +14,6 @@ namespace MenuDevBenchPreflightPolicy
 
 	struct State
 	{
-		bool vr = false;
 		bool inGame = false;
 		bool stabilizerActiveForSession = false;
 		bool developerMode = false;
@@ -52,7 +51,7 @@ namespace MenuDevBenchPreflightPolicy
 
 	[[nodiscard]] constexpr bool CanApplyRuntimeSettings(const State& a_state, Preparation a_preparation = Preparation::Coc) noexcept
 	{
-		return a_state.vr && a_state.inGame && !a_state.neuralRenderingEnabled &&
+		return a_state.inGame && !a_state.neuralRenderingEnabled &&
 		       (a_preparation == Preparation::Tuning || a_state.stabilizerActiveForSession);
 	}
 

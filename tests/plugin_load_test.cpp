@@ -84,11 +84,26 @@ namespace BuildProvenance
 namespace Util
 {
 	void LogSystemMemory(const char*) {}
+	namespace Hardware { void InitializeHost() {} }
+}
+
+namespace StartupMemoryWarning
+{
+	void Initialize() {}
 }
 
 namespace SKSE
 {
-	struct LoadInterface
+	constexpr int RUNTIME_VR_1_4_15 = 1415;
+	struct QueryInterface
+	{
+		bool editor = false;
+		int runtime = RUNTIME_VR_1_4_15;
+
+		bool IsEditor() const { return editor; }
+		int RuntimeVersion() const { return runtime; }
+	};
+	struct LoadInterface : QueryInterface
 	{};
 	struct TrampolineInterface
 	{
@@ -171,6 +186,15 @@ bool Load()
 void TestLoad(bool interfacePresent, bool poolSucceeds, bool loadResult)
 {
 	fixture = {};
+	Check(!SKSEPlugin_Load(nullptr), "Missing interface must fail before initialization");
+	SKSE::loadInterface.editor = true;
+	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Editor must fail before initialization");
+	SKSE::loadInterface.editor = false;
+	SKSE::loadInterface.runtime = SKSE::RUNTIME_VR_1_4_15 + 1;
+	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Unsupported builds must fail before initialization");
+	Check(!fixture.loggerInitializations && !fixture.initCalls && !fixture.poolAttempts && !fixture.loadCalls,
+		"Rejected hosts must have no startup side effects");
+	SKSE::loadInterface.runtime = SKSE::RUNTIME_VR_1_4_15;
 	fixture.interfacePresent = interfacePresent;
 	fixture.poolSucceeds = poolSucceeds;
 	fixture.loadResult = loadResult;

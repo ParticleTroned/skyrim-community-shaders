@@ -150,19 +150,13 @@ namespace LightLimitFix
 	float2 GetContactShadowScreenDim()
 	{
 		float2 screenDim = SharedData::BufferDim.xy;
-#	if defined(VR)
 		screenDim.x *= 0.5;
-#	endif
 		return screenDim;
 	}
 
 	float2 GetContactShadowNoiseCoord(float2 screenPosition, float2 screenUV, float2 screenDim)
 	{
-#	if defined(VR)
 		return screenUV * screenDim;
-#	else
-		return screenPosition;
-#	endif
 	}
 
 	float GetContactShadowMinSceneDepth()
@@ -199,9 +193,7 @@ namespace LightLimitFix
 		float2 inverseDepth = rcp(float2(startVS.z, endVS.z));
 		uint2 renderDimensions = GetContactShadowRenderDimensions(SharedData::BufferDim.xy, FrameBuffer::DynamicResolutionParams1.xy);
 		float2 activeScreenDim = screenDim * (float2(renderDimensions) / SharedData::BufferDim.xy);
-#	if defined(VR)
 		activeScreenDim.x = eyeIndex == 0 ? (renderDimensions.x >> 1) : renderDimensions.x - (renderDimensions.x >> 1);
-#	endif
 
 		float2 rayPixels = (endUV - startUV) * activeScreenDim;
 		float rayPixelsLength = length(rayPixels);

@@ -114,7 +114,7 @@ def load_manifests(paths, *, expected_fingerprints=None) -> list[dict]:
 
 def release_requests(records, runtime: str, features: dict[str, bool], *, reverse_z_enabled: bool) -> list[dict]:
     """Keep recorded inputs, selecting the runtime and projecting the chosen depth mode."""
-    if runtime not in {"SE", "VR"}:
+    if runtime != "VR":
         raise ValueError(f"invalid runtime: {runtime}")
     if not records or not features.get("TerrainTessellation", False):
         return []
@@ -122,7 +122,7 @@ def release_requests(records, runtime: str, features: dict[str, bool], *, revers
         raise ValueError("Terrain Reverse Z inputs require the loaded Reverse Z feature")
     requests = []
     for record in records:
-        if any(name == "VR" for name, _ in record["defines"]) != (runtime == "VR"):
+        if not any(name == "VR" for name, _ in record["defines"]):
             continue
         defines = [(name, value) for name, value in record["defines"] if name != "REVERSE_Z"]
         if reverse_z_enabled:

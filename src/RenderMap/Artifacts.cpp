@@ -16,13 +16,13 @@
 
 namespace CSX::RenderMap
 {
-	nlohmann::json BuildSkyrimModuleIdentity(bool a_virtualReality, std::string_view a_version,
+	nlohmann::json BuildSkyrimModuleIdentity(std::string_view a_version,
 		std::optional<bool> a_shaderVirtualReality)
 	{
-		if (a_shaderVirtualReality && *a_shaderVirtualReality != a_virtualReality)
+		if (a_shaderVirtualReality && !*a_shaderVirtualReality)
 			throw std::invalid_argument("shader compile context contradicts the loaded Skyrim runtime");
 		return {
-			{ "name", a_virtualReality ? "SkyrimVR.exe" : "SkyrimSE.exe" },
+			{ "name", "SkyrimVR.exe" },
 			{ "version", a_version.empty() ? nlohmann::json(nullptr) : nlohmann::json(a_version) },
 			{ "sha256", nullptr },
 		};

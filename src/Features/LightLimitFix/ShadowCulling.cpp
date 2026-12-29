@@ -372,19 +372,11 @@ namespace LightLimitFixDetail::ShadowCulling
 					target.lightRadius = light->light->GetLightRuntimeData().radius.x;
 			};
 			unsigned cascade = 0;
-			if (globals::game::isVR) {
-				for (const auto& descriptor : light->GetVRRuntimeData().shadowmapDescriptors) {
-					if (descriptor.isEnabled)
-						for (const auto& camera : descriptor.camera)
-							append(camera, cascade);
-					++cascade;
-				}
-			} else {
-				for (const auto& descriptor : light->GetRuntimeData().shadowmapDescriptors) {
-					if (descriptor.isEnabled)
-						append(descriptor.camera, cascade);
-					++cascade;
-				}
+			for (const auto& descriptor : light->GetVRRuntimeData().shadowmapDescriptors) {
+				if (descriptor.isEnabled)
+					for (const auto& camera : descriptor.camera)
+						append(camera, cascade);
+				++cascade;
 			}
 		}
 
@@ -481,8 +473,8 @@ namespace LightLimitFixDetail::ShadowCulling
 			return;
 		try {
 			REL::Relocation<std::uintptr_t> normal{ RE::VTABLE_BSCullingProcess[0] };
-			if (globals::game::isVR && (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15 ||
-										   *reinterpret_cast<const std::uintptr_t*>(normal.address() + 0x17 * sizeof(std::uintptr_t)) != REL::Module::get().base() + 0xD99E90))
+			if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15 ||
+				*reinterpret_cast<const std::uintptr_t*>(normal.address() + 0x17 * sizeof(std::uintptr_t)) != REL::Module::get().base() + 0xD99E90)
 				throw std::runtime_error("Unrecognized VR shadow collection entry");
 			collectionOriginal = reinterpret_cast<CollectionFunction>(reinterpret_cast<const std::uintptr_t*>(normal.address())[0x17]);
 			normal.write_vfunc(0x17, &Collect);
@@ -507,7 +499,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			captured->settings = settings;
 			captured->sampledAt = GetTickCount64();
 			captured->frame = globals::state->frameCount;
-			captured->eyeCount = globals::game::isVR ? 2 : 1;
+			captured->eyeCount = 2;
 			for (unsigned i = 0; i < captured->eyeCount; ++i) {
 				const auto position = Util::GetEyePosition(i);
 				captured->eyes[i] = { position.x, position.y, position.z };

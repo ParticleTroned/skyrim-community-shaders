@@ -12,10 +12,6 @@
 
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = true;
-	}
 	namespace features
 	{
 		struct VRPointer
@@ -134,7 +130,7 @@ namespace
 	ImGuiWindow* DrawMenu(bool lockVRMenuToCanvas, bool useSteamVRWindowControls, bool openComposite, const ResizeLayout& layout)
 	{
 		const bool willBeDocked = false;
-		const bool headsetPointer = globals::game::isVR && globals::features::vr.IsMenuPointerInHeadset();
+		const bool headsetPointer = globals::features::vr.IsMenuPointerInHeadset();
 		const bool useOpenCompositeStableHeader = openComposite && !useSteamVRWindowControls;
 #include "menu_resize_flags_under_test.h"
 		ImGui::SetNextWindowPos(layout.position, ImGuiCond_FirstUseEver);

@@ -229,11 +229,10 @@ namespace
 		}
 	}
 
-	void CheckNormalQuantization(Fixture& fixture, bool vr)
+	void CheckNormalQuantization(Fixture& fixture)
 	{
 		std::vector<D3D_SHADER_MACRO> defines;
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		Shader prefilter(fixture.device.Get(), "#include \"ScreenSpaceGI/prefilterNormal.cs.hlsl\"", defines);
 		Shader direct(fixture.device.Get(), R"(
 #define main ProductionMain
@@ -296,11 +295,10 @@ RWTexture2D<float4> Result : register(u6);
 		}
 	}
 
-	void CheckPreviousDepth(Fixture& fixture, bool vr)
+	void CheckPreviousDepth(Fixture& fixture)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "TEMPORAL_DENOISER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		Shader production(fixture.device.Get(), "#include \"ScreenSpaceGI/gi.cs.hlsl\"", defines);
 		Shader reference(fixture.device.Get(), R"(
 Texture2D<float> Depth : register(t0);
@@ -347,25 +345,23 @@ RWTexture2D<half3> Previous : register(u4);
 
 	void CheckNormalBindings(Fixture& fixture)
 	{
-		for (bool vr : { false, true })
-			for (bool gi : { false, true })
-				for (UINT scale : { 1u, 2u, 4u }) {
-					std::vector<D3D_SHADER_MACRO> defines{ { "TEMPORAL_DENOISER", "1" } };
-					if (vr)
-						defines.push_back({ "VR", "1" });
-					if (gi)
-						defines.push_back({ "GI", "1" });
-					if (scale != 1)
-						defines.push_back({ scale == 2 ? "HALF_RES" : "QUARTER_RES", "1" });
-					Shader shader(fixture.device.Get(), "#include \"ScreenSpaceGI/gi.cs.hlsl\"", defines);
-					D3D11_SHADER_INPUT_BIND_DESC binding{};
-					const bool hasFiltered = SUCCEEDED(shader.reflection->GetResourceBindingDescByName("srcNormal", &binding));
-					Require(hasFiltered == (gi || scale != 1), "Only ordinary full-resolution AO may bypass filtered normals");
-					if (hasFiltered)
-						Require(binding.BindPoint == 10, "Filtered normal source must retain its CPU slot");
-					Require(SUCCEEDED(shader.reflection->GetResourceBindingDescByName("outPrevGeo", &binding)) && binding.BindPoint == 4,
-						"Temporal AO/GI must retain its depth history output");
-				}
+		for (bool gi : { false, true })
+			for (UINT scale : { 1u, 2u, 4u }) {
+				std::vector<D3D_SHADER_MACRO> defines{ { "TEMPORAL_DENOISER", "1" } };
+				defines.push_back({ "VR", "1" });
+				if (gi)
+					defines.push_back({ "GI", "1" });
+				if (scale != 1)
+					defines.push_back({ scale == 2 ? "HALF_RES" : "QUARTER_RES", "1" });
+				Shader shader(fixture.device.Get(), "#include \"ScreenSpaceGI/gi.cs.hlsl\"", defines);
+				D3D11_SHADER_INPUT_BIND_DESC binding{};
+				const bool hasFiltered = SUCCEEDED(shader.reflection->GetResourceBindingDescByName("srcNormal", &binding));
+				Require(hasFiltered == (gi || scale != 1), "Only ordinary full-resolution AO may bypass filtered normals");
+				if (hasFiltered)
+					Require(binding.BindPoint == 10, "Filtered normal source must retain its CPU slot");
+				Require(SUCCEEDED(shader.reflection->GetResourceBindingDescByName("outPrevGeo", &binding)) && binding.BindPoint == 4,
+					"Temporal AO/GI must retain its depth history output");
+			}
 	}
 }
 
@@ -375,11 +371,9 @@ int main()
 		Fixture fixture;
 		CheckDepthMips(fixture, false);
 		CheckDepthMips(fixture, true);
-		CheckNormalQuantization(fixture, false);
-		CheckNormalQuantization(fixture, true);
+		CheckNormalQuantization(fixture);
 		CheckNormalBindings(fixture);
-		CheckPreviousDepth(fixture, false);
-		CheckPreviousDepth(fixture, true);
+		CheckPreviousDepth(fixture);
 		std::cout << "SSGI prepasses: depth mips, R10/R8 quantization, native bindings and R11 history passed\n";
 		return 0;
 	} catch (const std::exception& error) {

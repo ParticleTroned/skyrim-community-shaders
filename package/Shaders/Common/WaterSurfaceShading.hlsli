@@ -13,9 +13,7 @@ static const float WaterReflectionHeightFadeEnd = 8000.0;
 float GetWaterReflectionHeightFade(uint eyeIndex)
 {
 	float cameraRelativeWaterHeight = SharedData::WaterData[WaterReflectionCenterWaterTile].w;
-#	if defined(VR)
 	cameraRelativeWaterHeight += FrameBuffer::CameraPosAdjust[0].z - FrameBuffer::CameraPosAdjust[eyeIndex].z;
-#	endif
 
 	if (cameraRelativeWaterHeight <= WATER_HEIGHT_NO_TILE_SENTINEL) {
 		return 1.0;

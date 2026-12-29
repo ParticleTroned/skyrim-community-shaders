@@ -104,7 +104,7 @@ namespace SunShadowReceiver::Policy
 
 	/** Preserve the native rule: any matching sun bit already supplies reception. */
 	template <class T>
-	std::uint32_t SunMask(const T* lights, std::uint32_t count, T sun, bool vr) noexcept
+	std::uint32_t SunMask(const T* lights, std::uint32_t count, T sun) noexcept
 	{
 		if (!lights || !sun)
 			return 0;
@@ -112,8 +112,7 @@ namespace SunShadowReceiver::Policy
 		for (std::uint32_t i = 0; i < count && i < 32; ++i)
 			if (lights[i] == sun) {
 				mask |= std::uint32_t{ 1 } << i;
-				if (vr)
-					break;
+				break;
 			}
 		return mask;
 	}

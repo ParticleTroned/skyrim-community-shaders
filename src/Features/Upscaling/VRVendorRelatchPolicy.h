@@ -366,7 +366,6 @@ namespace VRVendorRelatchPolicy
 
 	struct StartupMainMenuStateDefinition
 	{
-		bool isVR = false;
 		bool startupMainMenuObserved = false;
 		bool shaderCompilationComplete = false;
 		bool completedWorldFrame = false;
@@ -376,8 +375,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool ShouldDefineStartupMainMenuState(
 		const StartupMainMenuStateDefinition& a_state) noexcept
 	{
-		return a_state.isVR &&
-		       a_state.startupMainMenuObserved &&
+		return a_state.startupMainMenuObserved &&
 		       a_state.shaderCompilationComplete &&
 		       !a_state.completedWorldFrame &&
 		       !a_state.alreadyDefined;
@@ -449,7 +447,6 @@ namespace VRVendorRelatchPolicy
 	struct RenderScaleRuntimeActivation
 	{
 		bool loaded = false;
-		bool isVR = false;
 		bool establishedPhysicalContract = false;
 		bool unresolvedProfileSync = false;
 		bool completedWorldFrame = false;
@@ -462,8 +459,6 @@ namespace VRVendorRelatchPolicy
 	{
 		if (!a_state.loaded)
 			return false;
-		if (!a_state.isVR)
-			return true;
 
 		// Loading and save-load ownership may block lifecycle mutation, but an
 		// already-proven physical contract remains the safest presentation state.
@@ -479,7 +474,6 @@ namespace VRVendorRelatchPolicy
 
 	struct RenderTransitionCoverAdmission
 	{
-		bool isVR = false;
 		bool renderChangePublished = false;
 		bool loadingSerialMatches = false;
 		bool loadingTransitionOpenOrTail = false;
@@ -489,8 +483,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool ShouldArmRenderTransitionCover(
 		const RenderTransitionCoverAdmission& a_state) noexcept
 	{
-		return a_state.isVR &&
-		       a_state.renderChangePublished &&
+		return a_state.renderChangePublished &&
 		       a_state.loadingSerialMatches &&
 		       a_state.loadingTransitionOpenOrTail &&
 		       !a_state.presentationCoverActive;
@@ -498,7 +491,6 @@ namespace VRVendorRelatchPolicy
 
 	struct LoadingFadeHoldAdmission
 	{
-		bool isVR = false;
 		bool blackFade = false;
 		bool fadingIn = false;
 		bool presentationCoverActive = false;
@@ -509,8 +501,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool ShouldHoldLoadingFadeIn(
 		const LoadingFadeHoldAdmission& a_state) noexcept
 	{
-		return a_state.isVR &&
-		       a_state.blackFade &&
+		return a_state.blackFade &&
 		       a_state.fadingIn &&
 		       a_state.presentationCoverActive &&
 		       a_state.loadingMenuClosed &&
@@ -726,7 +717,6 @@ namespace VRVendorRelatchPolicy
 
 	struct LifecycleMutationAdmission
 	{
-		bool isVR = false;
 		WorkGateMask gateSources = kNoWorkGateSources;
 		bool postLoadResetPending = false;
 		bool relatchPending = false;
@@ -736,8 +726,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool CanMutateVendorLifecycle(
 		const LifecycleMutationAdmission& a_state) noexcept
 	{
-		return !a_state.isVR ||
-		       (!HasAny(a_state.gateSources) &&
+		return (!HasAny(a_state.gateSources) &&
 				   !a_state.postLoadResetPending &&
 				   !a_state.relatchPending &&
 				   !a_state.relatchInProgress);
@@ -808,7 +797,6 @@ namespace VRVendorRelatchPolicy
 
 	struct DispatchAdmission
 	{
-		bool isVR = false;
 		bool vendorEvaluationSelected = false;
 		bool resourcesReady = false;
 		bool relatchInProgress = false;
@@ -819,12 +807,11 @@ namespace VRVendorRelatchPolicy
 	{
 		return a_state.vendorEvaluationSelected &&
 		       a_state.resourcesReady &&
-		       (!a_state.isVR || !a_state.relatchInProgress);
+		       (!a_state.relatchInProgress);
 	}
 
 	struct MainPassProviderQuiesceAdmission
 	{
-		bool isVR = false;
 		bool relatchPending = false;
 		bool relatchPlanValid = false;
 		bool relatchPlanOwnsTargetEpoch = false;
@@ -838,7 +825,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool ShouldQuiesceMainPassProvider(
 		const MainPassProviderQuiesceAdmission& a_state) noexcept
 	{
-		return a_state.isVR && a_state.relatchPending &&
+		return a_state.relatchPending &&
 		       a_state.relatchPlanValid &&
 		       a_state.relatchPlanOwnsTargetEpoch &&
 		       a_state.vendorEvaluationSelected &&
@@ -1740,7 +1727,6 @@ namespace VRVendorRelatchPolicy
 
 	struct VendorEvaluationRelatchSelection
 	{
-		bool isVR = false;
 		bool methodChanged = false;
 		bool previousMethodUsesVendor = false;
 		bool targetMethodUsesVendor = false;
@@ -1755,8 +1741,6 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool NeedsVendorEvaluationRelatch(
 		const VendorEvaluationRelatchSelection& a_state) noexcept
 	{
-		if (!a_state.isVR)
-			return false;
 
 		const bool firstFixedDLSSActivationKeepsNativeTargets =
 			a_state.methodChanged &&
@@ -1827,7 +1811,6 @@ namespace VRVendorRelatchPolicy
 		bool appliedProfileValid = false;
 		bool appliedOwnsCurrentTarget = false;
 		bool appliedStatePublishable = false;
-		bool frameGenerationChanged = false;
 		bool foveatedChanged = false;
 		bool peripheryTAAChanged = false;
 	};
@@ -1843,7 +1826,6 @@ namespace VRVendorRelatchPolicy
 		       a_state.appliedProfileValid &&
 		       a_state.appliedOwnsCurrentTarget &&
 		       a_state.appliedStatePublishable &&
-		       !a_state.frameGenerationChanged &&
 		       !a_state.foveatedChanged &&
 		       !a_state.peripheryTAAChanged;
 	}
@@ -3061,7 +3043,6 @@ namespace VRVendorRelatchPolicy
 
 	struct RuntimeFSRFallbackReuseAdmission
 	{
-		bool isVR = false;
 		bool targetIsFSR = false;
 		bool runtimePathChanged = false;
 		bool runtimeFailureLatched = false;
@@ -3077,8 +3058,7 @@ namespace VRVendorRelatchPolicy
 	[[nodiscard]] constexpr bool CanReuseHostFSRAfterRuntimeFailure(
 		const RuntimeFSRFallbackReuseAdmission& a_state) noexcept
 	{
-		return a_state.isVR &&
-		       a_state.targetIsFSR &&
+		return a_state.targetIsFSR &&
 		       a_state.runtimePathChanged &&
 		       a_state.runtimeFailureLatched &&
 		       !a_state.fsrResetPending &&

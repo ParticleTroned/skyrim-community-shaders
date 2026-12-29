@@ -86,7 +86,7 @@ namespace
 	struct Fixture
 	{
 		ID3D11DeviceContext* context;
-		bool vr, reversed;
+		bool reversed;
 		ComPtr<ID3D11PixelShader> shader;
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11ShaderReflection> reflection;
@@ -94,17 +94,16 @@ namespace
 		std::unique_ptr<ConstantBuffer> frame, geometry;
 		Texture source, motion, depth, mask, color, historyA, historyB;
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed, const wchar_t* path,
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool reversed, const wchar_t* path,
 			DXGI_FORMAT colorFormat = DXGI_FORMAT_R32G32B32A32_FLOAT, bool optimized = true) :
-			context(context), vr(vr), reversed(reversed),
+			context(context), reversed(reversed),
 			source(device, "Source"), motion(device, "Motion"), depth(device, "Depth"), mask(device, "Mask"),
 			color(device, "Color", colorFormat),
 			historyA(device, "HistoryA", DXGI_FORMAT_R16G16B16A16_FLOAT), historyB(device, "HistoryB", DXGI_FORMAT_R16G16B16A16_FLOAT)
 		{
 			Util::CustomInclude includes{ "package/Shaders" };
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (reversed)
 				defines.push_back({ "REVERSE_Z", "1" });
 			defines.push_back({ nullptr, nullptr });
@@ -147,7 +146,7 @@ Output main(uint id : SV_VertexID) {
 			Pixels masks{}, velocities{}, depths{};
 			for (UINT x = 0; x < width; ++x) {
 				masks[x][2] = alternating && (x + parity) % 2 ? 0.0f : 1e-4f + coverage * 9e-4f;
-				velocities[x][0] = shift / width * (vr ? 2.0f : 1.0f);
+				velocities[x][0] = shift / width * 2.0f;
 				velocities[x][1] = verticalShift;
 				depths[x][0] = reversed ? 0.0f : 1.0f;
 			}
@@ -190,7 +189,7 @@ Output main(uint id : SV_VertexID) {
 			const auto encoded = fixture.historyA.Read(fixture.context);
 			for (UINT x = 0; x < width; ++x) {
 				if (std::abs(encoded[x][3] - (x % 2 ? 0 : coverage)) >= .001f * coverage) {
-					std::cerr << "vr=" << fixture.vr << " reversed=" << fixture.reversed << " x=" << x
+					std::cerr << "reversed=" << fixture.reversed << " x=" << x
 							  << " coverage=" << coverage << " actual=" << encoded[x][3] << '\n';
 					throw std::runtime_error("History coverage or transparent clear changed");
 				}
@@ -299,7 +298,7 @@ Output main(uint id : SV_VertexID) {
 			Reprojection{ 0, -infinity, false, false, true }
 		};
 		unsigned cases = 0;
-		const UINT eyeWidth = fixture.vr ? width / 2 : width;
+		const UINT eyeWidth = width / 2;
 		for (float previousScale : { 1.0f, .625f }) {
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 1, 1, previousScale, previousScale });
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, previousScale });
@@ -377,7 +376,7 @@ Output main(uint id : SV_VertexID) {
 					for (UINT x = frame % 2; x < width; x += 2)
 						for (UINT c = 0; c < 3; ++c)
 							if (actual[x][c] != color[c]) {
-								std::cerr << "vr=" << fixture.vr << " reversed=" << fixture.reversed << " format=" << fixture.color.format
+								std::cerr << "reversed=" << fixture.reversed << " format=" << fixture.color.format
 										  << " frame=" << frame << " coverage=" << coverage << " x=" << x << " channel=" << c
 										  << " expected=" << color[c] << " actual=" << actual[x][c] << '\n';
 								throw std::runtime_error("Water history introduced a color step at a moving horizon join");
@@ -415,8 +414,6 @@ Output main(uint id : SV_VertexID) {
 
 	unsigned VerifyEyeFootprints(Fixture& fixture)
 	{
-		if (!fixture.vr)
-			return 0;
 		unsigned cases = 0;
 		Pixels current;
 		current.fill(Pixel{ .1f, .1f, .1f, 1 });
@@ -459,21 +456,20 @@ int wmain(int argc, wchar_t** argv)
 		Check(D3D11CreateDevice(nullptr, hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool reversed : { false, true })
-				for (bool optimized : { false, true }) {
-					Fixture fixture(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", DXGI_FORMAT_R32G32B32A32_FLOAT, optimized);
-					cases += Verify(fixture);
-					cases += VerifyHistoryRangeBoundary(fixture);
-					cases += VerifyReprojectionBounds(fixture);
-					cases += VerifyEyeFootprints(fixture);
-					for (const auto format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT }) {
-						Fixture stored(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", format, optimized);
-						cases += VerifyConstantJoin(stored);
-						cases += VerifyStoredJoin(stored);
-					}
+		for (bool reversed : { false, true })
+			for (bool optimized : { false, true }) {
+				Fixture fixture(device.Get(), context.Get(), reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", DXGI_FORMAT_R32G32B32A32_FLOAT, optimized);
+				cases += Verify(fixture);
+				cases += VerifyHistoryRangeBoundary(fixture);
+				cases += VerifyReprojectionBounds(fixture);
+				cases += VerifyEyeFootprints(fixture);
+				for (const auto format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT }) {
+					Fixture stored(device.Get(), context.Get(), reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", format, optimized);
+					cases += VerifyConstantJoin(stored);
+					cases += VerifyStoredJoin(stored);
 				}
-		std::cout << "PASS: " << cases << " production water-history cases (flat/VR, standard/reversed depth, FP16 bilinear history, R11/FP16/FP32 output, Od/O3, "
+			}
+		std::cout << "PASS: " << cases << " production water-history cases (VR, standard/reversed depth, FP16 bilinear history, R11/FP16/FP32 output, Od/O3, "
 				  << (hardware ? "hardware" : "WARP") << ")\n";
 		return 0;
 	} catch (const std::exception& error) {

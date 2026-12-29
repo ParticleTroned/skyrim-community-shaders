@@ -155,7 +155,7 @@ namespace UpscalingDetail
 			settings.neuralRenderingDirectCommit = true;
 			settings.neuralRenderingSingleSubrectScale = 1.0f;
 		}
-		NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
+		NeuralRendering::NormalizeRenderingCoverage(settings);
 		Upscaling::ApplyNeuralRenderingFovConstraint(settings);
 		settings.neuralRenderingInsertionPoint = static_cast<uint>(
 			NeuralRendering::ResolveInsertionPoint(NeuralRendering::ClampRenderingMode(settings.neuralRenderingMode)));
@@ -191,13 +191,8 @@ namespace UpscalingDetail
 		settings.foveatedLeftEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(settings.foveatedLeftEyeMaskOffsetY);
 		settings.foveatedRightEyeMaskOffsetX = ClampFoveatedMaskOffsetAdjustment(settings.foveatedRightEyeMaskOffsetX);
 		settings.foveatedRightEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(settings.foveatedRightEyeMaskOffsetY);
-		if (globals::game::isVR)
-			FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
-		else {
-			FoveatedMaskCalibration::EnforceHardOuterBoundary(settings);
-			settings.periphery_taa_center_area = ClampFoveatedCenterScale(settings.periphery_taa_center_area);
-		}
-		NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
+		FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
+		NeuralRendering::NormalizeRenderingCoverage(settings);
 	}
 
 	bool IsDefaultFoveatedMaskGeometry(const Upscaling::Settings& settings)
@@ -222,8 +217,6 @@ namespace UpscalingDetail
 
 	bool SupportsFoveatedVendorDispatch(Upscaling::UpscaleMethod a_upscaleMethod)
 	{
-		if (!globals::game::isVR)
-			return false;
 
 		switch (a_upscaleMethod) {
 		case Upscaling::UpscaleMethod::kDLSS:
@@ -251,7 +244,7 @@ namespace UpscalingDetail
 		if (a_neuralRenderingEnabled && a_upscaleMethod == Upscaling::UpscaleMethod::kDLSS &&
 			NeuralRendering::ClampRenderingMode(settings.neuralRenderingMode) == NeuralRendering::RenderingMode::ReducedResolution &&
 			!settings.neuralRenderingRenderscaleFov)
-			return globals::game::isVR;
+			return true;
 		const bool usePeripheryTAAProfile = settings.periphery_taa_enable && !Upscaling::IsNeuralRenderingEnabled(settings);
 		return IsFoveatedMaskConfigured(settings, a_upscaleMethod, usePeripheryTAAProfile);
 	}
@@ -259,7 +252,7 @@ namespace UpscalingDetail
 
 bool Upscaling::IsSharedFoveatedMaskActive() const
 {
-	if (!REL::Module::IsVR() || !loaded)
+	if (!loaded)
 		return false;
 	const auto profile = GetActiveUpscalingFoveatedProfile();
 	return profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
@@ -267,7 +260,7 @@ bool Upscaling::IsSharedFoveatedMaskActive() const
 
 bool Upscaling::SetFoveatedUpscalingEnabled(bool a_enabled)
 {
-	if (!globals::game::isVR || !loaded || !globals::state ||
+	if (!loaded || !globals::state ||
 		(a_enabled && !SupportsFoveatedVendorDispatch(GetUpscaleMethod())))
 		return false;
 	if (settings.foveatedVendorDispatch == a_enabled)
@@ -291,7 +284,7 @@ bool Upscaling::SetFoveatedUpscalingEnabled(bool a_enabled)
 
 float Upscaling::GetFoveatedBlendFalloff() const
 {
-	if (!globals::game::isVR || !loaded || !settings.foveatedBlendCurveEnabled || !settings.foveatedVendorDispatch ||
+	if (!loaded || !settings.foveatedBlendCurveEnabled || !settings.foveatedVendorDispatch ||
 		!settings.periphery_taa_enable || FoveatedMaskCalibration::GetInnerFeather(settings) <= 0.0f)
 		return FoveatedBlendPolicy::NeutralFalloff;
 	return FoveatedBlendPolicy::EffectiveFalloff(IsPeripheryTAAPathActive(GetRuntimeUpscaleMethod()), settings.foveatedBlendFalloff);
@@ -299,7 +292,7 @@ float Upscaling::GetFoveatedBlendFalloff() const
 
 bool Upscaling::SetFoveatedBlendCurve(bool a_enabled, float a_falloff)
 {
-	if (!globals::game::isVR || !loaded || !globals::state)
+	if (!loaded || !globals::state)
 		return false;
 	const float falloff = FoveatedBlendPolicy::ClampFalloff(a_falloff);
 	if (settings.foveatedBlendCurveEnabled == a_enabled && settings.foveatedBlendFalloff == falloff)
@@ -397,8 +390,6 @@ Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedP
 	}
 	profile.centerHorizontalScale = maskParams.centerHorizontalScale;
 	profile.centerOffsets = GetResolvedFoveatedMaskCenterOffsets(profile.usesPeripheryTAAOuterMask);
-	if (!globals::game::isVR)
-		profile.centerOffsets[1] = { 0.0f, 0.0f };
 	return profile;
 }
 
@@ -407,7 +398,7 @@ float2 Upscaling::GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool us
 	const auto params = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
 	const bool legacyCenter = usePeripheryTAAProfile && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings);
 	const float visibleScale = legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea);
-	return ResolveFoveatedMaskCenterOffset(params, visibleScale, eyeIndex, globals::game::isVR);
+	return ResolveFoveatedMaskCenterOffset(params, visibleScale, eyeIndex);
 }
 
 std::array<float2, 2> Upscaling::GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile) const
@@ -415,8 +406,8 @@ std::array<float2, 2> Upscaling::GetResolvedFoveatedMaskCenterOffsets(bool usePe
 	const auto params = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
 	const bool legacyCenter = usePeripheryTAAProfile && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings);
 	const float visibleScale = legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea);
-	return { ResolveFoveatedMaskCenterOffset(params, visibleScale, 0, globals::game::isVR),
-		ResolveFoveatedMaskCenterOffset(params, visibleScale, 1, globals::game::isVR) };
+	return { ResolveFoveatedMaskCenterOffset(params, visibleScale, 0),
+		ResolveFoveatedMaskCenterOffset(params, visibleScale, 1) };
 }
 
 bool Upscaling::GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye, uint32_t& a_inputHeight, uint32_t& a_outputWidthPerEye, uint32_t& a_outputHeight) const
@@ -445,7 +436,7 @@ bool Upscaling::GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye,
 	if (renderSize.x <= 0.0f || renderSize.y <= 0.0f)
 		renderSize = Util::ConvertToDynamic(outputSize);
 
-	const uint32_t eyeDivisor = globals::game::isVR ? 2u : 1u;
+	const uint32_t eyeDivisor = 2u;
 	a_inputWidthPerEye = std::max<uint32_t>(1u, ClampPositiveDimension(renderSize.x) / eyeDivisor);
 	a_inputHeight = ClampPositiveDimension(renderSize.y);
 	a_outputWidthPerEye = std::max<uint32_t>(1u, ClampPositiveDimension(outputSize.x) / eyeDivisor);
@@ -453,7 +444,7 @@ bool Upscaling::GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye,
 	return true;
 }
 
-bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool isVR, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod, bool usePeripheryTAAProfile, const ActiveUpscalingFoveatedProfile* sharedMaskProfile)
+bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod, bool usePeripheryTAAProfile, const ActiveUpscalingFoveatedProfile* sharedMaskProfile)
 {
 	if (sharedMaskProfile && !sharedMaskProfile->available) {
 		foveatedRectCache.Reset();
@@ -462,7 +453,7 @@ bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t i
 	const bool fullImage = sharedMaskProfile ?
 	                           !FoveatedCommon::IsActiveCoverage(sharedMaskProfile->sharedVisibleScale) :
 	                           IsNeuralRenderingRequested() &&
-	                               !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov);
+	                               !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, settings.neuralRenderingRenderscaleFov);
 	if (fullImage) {
 		centerScale = 1.0f;
 		centerHorizontalScale = 1.0f;
@@ -487,10 +478,8 @@ bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t i
 	                                         GetResolvedFoveatedMaskCenterOffsets(usePeripheryTAAProfile);
 	if (fullImage)
 		centerOffsets = {};
-	if (!isVR)
-		centerOffsets[1] = { 0.0f, 0.0f };
 	return foveatedRectCache.Resolve(inputWidthPerEye, inputHeight, outputWidthPerEye,
-		outputHeight, isVR, centerScale, centerFeather, centerHorizontalScale,
+		outputHeight, centerScale, centerFeather, centerHorizontalScale,
 		taaOuterScale, centerOffsets);
 }
 
@@ -501,7 +490,7 @@ bool Upscaling::GetFoveatedEncodeRegions(uint32_t inputWidthPerEye, uint32_t inp
 	const auto foveatedProfile = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
 	const float centerFeather = GetNormalFoveatedBlendFeather(
 		settings, usePeripheryTAAPath);
-	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, true, foveatedProfile.centerScale, centerFeather, foveatedProfile.centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
+	if (!BuildFoveatedDispatchRects(inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight, foveatedProfile.centerScale, centerFeather, foveatedProfile.centerHorizontalScale, a_upscaleMethod, usePeripheryTAAProfile))
 		return false;
 
 	for (uint32_t eye = 0; eye < 2; ++eye) {

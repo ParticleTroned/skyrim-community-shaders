@@ -24,7 +24,6 @@ namespace
 {
 	std::vector<std::uint8_t> image(0x1A00000);
 	std::vector<std::string> errors;
-	bool vrRuntime = true;
 	bool engineFixesLoaded = false;
 	int runtimeVersion = 1415;
 	std::size_t assertions = 0;
@@ -74,7 +73,6 @@ namespace REL
 	};
 	struct Module
 	{
-		static bool IsVR() { return vrRuntime; }
 		static Module get() { return {}; }
 		Version version() const { return { runtimeVersion }; }
 		std::uintptr_t base() const { return reinterpret_cast<std::uintptr_t>(image.data()); }
@@ -161,7 +159,6 @@ namespace
 		for (auto rva : kVRShadowCameraVtableRVAs) {
 			std::memcpy(image.data() + rva, &executable, sizeof(executable));
 		}
-		vrRuntime = true;
 		engineFixesLoaded = false;
 		runtimeVersion = 1415;
 		SKSE::trampoline.writes.clear();
@@ -232,10 +229,9 @@ namespace
 
 	void TestRuntimeScope()
 	{
-		for (int version : { 1597, 1640, 1416 }) {
+		{
 			Reset();
-			runtimeVersion = version;
-			vrRuntime = version == 1416;
+			runtimeVersion = 1416;
 			LightLimitFix::Hooks::InstallVRSceneGraphCullingObjectGuard();
 			LightLimitFix::Hooks::InstallVRShadowMapCameraGuard();
 			LightLimitFix::Hooks::InstallVRShadowLightLifetimeGuard();

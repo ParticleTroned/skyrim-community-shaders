@@ -64,7 +64,6 @@ private:
 	enum class PointerSource : std::uint8_t
 	{
 		kUnavailable,
-		kFlatViewport,
 		kVRLeftController,
 		kVRRightController
 	};
@@ -73,12 +72,6 @@ private:
 	static PointerSource GetPointerSource(PickMode mode);
 	/** @brief Maps one logical VR controller to its physical crosshair target. */
 	static PointerSource GetVRPointerSource(InputDeviceType controller);
-	/** @brief Finds the single flat-runtime world camera, or nullptr if the choice is ambiguous. */
-	static RE::NiCamera* GetPlayerNiCamera();
-	/** @brief Resolves collision geometry through a verified flat ray or the active VR crosshair target. */
-	static PickedMesh ResolveUnderCursor(bool logResult = true);
-	/** @brief Resolves the nearest flat-runtime effect mesh; unavailable in VR without a world ray. */
-	static PickedMesh ResolveNearestToCursor(bool logResult = true);
 	/** @brief Resolves a physical VR controller's engine-owned crosshair target. */
 	static PickedMesh ResolveVRCollisionTarget(PointerSource source, bool logResult);
 	/** @brief Copies reference metadata while the caller retains the reference through a smart pointer. */

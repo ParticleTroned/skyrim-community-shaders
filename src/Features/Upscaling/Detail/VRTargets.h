@@ -267,7 +267,6 @@ namespace UpscalingDetail
 		FidelityFX::RuntimeUpscalerFramePath a_path);
 #endif
 
-	bool IsCurrentRenderTargetVRNativeLayoutSubmitProtectedTexture();
 
 	uint32_t ClampPositiveDimension(float a_dimension);
 

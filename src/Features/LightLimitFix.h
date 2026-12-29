@@ -186,7 +186,7 @@ public:
 
 	ConstantBuffer* strictLightDataCB = nullptr;
 
-	int eyeCount = !REL::Module::IsVR() ? 1 : 2;
+	static constexpr int eyeCount = 2;
 	bool previousEnableLightsVisualisation = false;
 	bool currentEnableLightsVisualisation = false;
 
@@ -598,14 +598,14 @@ public:
 		static void Install()
 		{
 			stl::write_thunk_call<AIProcess_CalculateLightValue_GetLuminance>(
-				REL::RelocationID(38900, 39946).address() + REL::Relocate(0x1C9, 0x1D3));
+				REL::ID(38900).address() + 0x1C9);
 			stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 			stl::write_vfunc<0x6, BSEffectShader_SetupGeometry>(RE::VTABLE_BSEffectShader[0]);
 			stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 			stl::write_vfunc<0x6, BSParticleShader_SetupGeometry>(RE::VTABLE_BSParticleShader[0]);
-			stl::write_thunk_call<ValidLight1>(REL::RelocationID(100994, 107781).address() + 0x92);
-			stl::write_thunk_call<ValidLight2>(REL::RelocationID(100997, 107784).address() + REL::Relocate(0x139, 0x12A, 0x133));
-			stl::write_thunk_call<ValidLight3>(REL::RelocationID(101296, 108283).address() + REL::Relocate(0xB7, 0x7E));
+			stl::write_thunk_call<ValidLight1>(REL::ID(100994).address() + 0x92);
+			stl::write_thunk_call<ValidLight2>(REL::ID(100997).address() + 0x133);
+			stl::write_thunk_call<ValidLight3>(REL::ID(101296).address() + 0xB7);
 			InstallAlphaGeometryGroupGuard();
 			InstallVRNonShadowCasterLightFlagsGuard();
 			InstallVRSceneGraphCullingObjectGuard();
@@ -620,7 +620,6 @@ public:
 		}
 	};
 
-	virtual bool SupportsVR() override { return true; };
 	virtual bool IsCore() const override { return true; }
 
 private:

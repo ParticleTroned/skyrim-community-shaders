@@ -131,25 +131,6 @@ namespace globals
 		}
 	}
 
-	struct FrameBuffer
-	{
-		Matrix CameraView;
-		Matrix CameraProj;
-		Matrix CameraViewProj;
-		Matrix CameraViewProjUnjittered;
-		Matrix CameraPreviousViewProjUnjittered;
-		Matrix CameraProjUnjittered;
-		Matrix CameraProjUnjitteredInverse;
-		Matrix CameraViewInverse;
-		Matrix CameraViewProjInverse;
-		Matrix CameraProjInverse;
-		float4 CameraPosAdjust;
-		float4 CameraPreviousPosAdjust;
-		float4 FrameParams;
-		float4 DynamicResolutionParams1;
-		float4 DynamicResolutionParams2;
-	};
-
 	struct FrameBufferVR
 	{
 		// Must match HLSL VR layout exactly - packoffsets c0 to c86
@@ -170,71 +151,73 @@ namespace globals
 		float4 DynamicResolutionParams2;             // packoffset(c86) - 1 register
 	};
 
-	union FrameBufferCache
+	static_assert(sizeof(FrameBufferVR) == 87 * 16);
+	static_assert(offsetof(FrameBufferVR, FrameParams) == 84 * 16);
+
+	struct FrameBufferCache
 	{
-		FrameBuffer nonVR;
 		FrameBufferVR vr;
 
-		// Helper functions for VR-agnostic access to eye 0 (or single eye)
+		// Camera accessors default to the left eye.
 		const Matrix& GetCameraView(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraView[eyeIndex] : nonVR.CameraView;
+			return vr.CameraView[eyeIndex];
 		}
 		const Matrix& GetCameraProj(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraProj[eyeIndex] : nonVR.CameraProj;
+			return vr.CameraProj[eyeIndex];
 		}
 		const Matrix& GetCameraViewProj(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraViewProj[eyeIndex] : nonVR.CameraViewProj;
+			return vr.CameraViewProj[eyeIndex];
 		}
 		const Matrix& GetCameraViewProjUnjittered(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraViewProjUnjittered[eyeIndex] : nonVR.CameraViewProjUnjittered;
+			return vr.CameraViewProjUnjittered[eyeIndex];
 		}
 		const Matrix& GetCameraPreviousViewProjUnjittered(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraPreviousViewProjUnjittered[eyeIndex] : nonVR.CameraPreviousViewProjUnjittered;
+			return vr.CameraPreviousViewProjUnjittered[eyeIndex];
 		}
 		const Matrix& GetCameraProjUnjittered(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraProjUnjittered[eyeIndex] : nonVR.CameraProjUnjittered;
+			return vr.CameraProjUnjittered[eyeIndex];
 		}
 		const Matrix& GetCameraProjUnjitteredInverse(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraProjUnjitteredInverse[eyeIndex] : nonVR.CameraProjUnjitteredInverse;
+			return vr.CameraProjUnjitteredInverse[eyeIndex];
 		}
 		const Matrix& GetCameraViewInverse(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraViewInverse[eyeIndex] : nonVR.CameraViewInverse;
+			return vr.CameraViewInverse[eyeIndex];
 		}
 		const Matrix& GetCameraViewProjInverse(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraViewProjInverse[eyeIndex] : nonVR.CameraViewProjInverse;
+			return vr.CameraViewProjInverse[eyeIndex];
 		}
 		const Matrix& GetCameraProjInverse(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraProjInverse[eyeIndex] : nonVR.CameraProjInverse;
+			return vr.CameraProjInverse[eyeIndex];
 		}
 		const float4& GetCameraPosAdjust(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraPosAdjust[eyeIndex] : nonVR.CameraPosAdjust;
+			return vr.CameraPosAdjust[eyeIndex];
 		}
 		const float4& GetCameraPreviousPosAdjust(uint32_t eyeIndex = 0) const
 		{
-			return REL::Module::IsVR() ? vr.CameraPreviousPosAdjust[eyeIndex] : nonVR.CameraPreviousPosAdjust;
+			return vr.CameraPreviousPosAdjust[eyeIndex];
 		}
 		const float4& GetFrameParams() const
 		{
-			return REL::Module::IsVR() ? vr.FrameParams : nonVR.FrameParams;
+			return vr.FrameParams;
 		}
 		const float4& GetDynamicResolutionParams1() const
 		{
-			return REL::Module::IsVR() ? vr.DynamicResolutionParams1 : nonVR.DynamicResolutionParams1;
+			return vr.DynamicResolutionParams1;
 		}
 		const float4& GetDynamicResolutionParams2() const
 		{
-			return REL::Module::IsVR() ? vr.DynamicResolutionParams2 : nonVR.DynamicResolutionParams2;
+			return vr.DynamicResolutionParams2;
 		}
 	};
 
@@ -246,7 +229,6 @@ namespace globals
 		extern RE::BSShaderManager::State* smState;
 		extern RE::TES* tes;
 		extern RE::TESWaterSystem* waterSystem;
-		extern bool isVR;
 		extern RE::MemoryManager* memoryManager;
 		extern RE::INISettingCollection* iniSettingCollection;
 		extern RE::INIPrefSettingCollection* iniPrefSettingCollection;

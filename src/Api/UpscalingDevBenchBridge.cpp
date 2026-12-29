@@ -193,8 +193,6 @@ namespace
 
 	CSX_ENUM_STRING_FUNCTION(UpscalingAPI::RuntimeKind,
 		case UpscalingAPI::RuntimeKind::kUnknown : return "unknown";
-		case UpscalingAPI::RuntimeKind::kSkyrimSE : return "skyrim_se";
-		case UpscalingAPI::RuntimeKind::kSkyrimAE : return "skyrim_ae";
 		case UpscalingAPI::RuntimeKind::kSkyrimVR : return "skyrim_vr";)
 	CSX_ENUM_STRING_FUNCTION(UpscalingAPI::RenderScaleStatus,
 		case UpscalingAPI::RenderScaleStatus::kDisabled : return "disabled";

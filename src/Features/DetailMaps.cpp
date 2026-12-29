@@ -502,8 +502,7 @@ bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 		return false;
 
 	auto eye = Util::GetEyePosition(0);
-	if (globals::game::isVR)
-		eye = (eye + Util::GetEyePosition(1)) * 0.5f;
+	eye = (eye + Util::GetEyePosition(1)) * 0.5f;
 	const auto& bound = pass->geometry->worldBound;
 	const float distance = firstPerson ? 0.0f : bound.center.GetDistance(eye) - bound.radius;
 	if (!std::isfinite(distance) || distance >= renderSettings.FadeEnd)

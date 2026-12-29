@@ -24,13 +24,12 @@ namespace
 
 	struct NativeSetupFixture
 	{
-		static inline bool vr = false;
 		static inline float current = 10.f, previous = 0.f;
 		static inline uint32_t calls = 0;
 
 		static void Setup(RE::BSShader*, RE::BSRenderPass* pass, uint32_t flags)
 		{
-			auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty), vr);
+			auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty));
 			previous = flags & 0x10 ? current : std::bit_cast<float>(data.windTimer);
 			if (!(flags & 0x10))
 				data.windTimer = std::bit_cast<uint32_t>(current);
@@ -40,19 +39,18 @@ namespace
 		}
 	};
 
-	void CheckWindPreservation(RE::BSGrassShaderProperty* property, bool vr)
+	void CheckWindPreservation(RE::BSGrassShaderProperty* property)
 	{
-		NativeSetupFixture::vr = vr;
 		RE::BSRenderPass pass{};
 		pass.shaderProperty = property;
-		auto& data = GrassRuntime::GetPropertyData(property, vr);
+		auto& data = GrassRuntime::GetPropertyData(property);
 		const uint32_t saved = std::bit_cast<uint32_t>(9.f);
 		for (uint32_t flags : { 0u, 0x10u, 0x20u }) {
 			data.windTimer = saved;
 			const auto calls = NativeSetupFixture::calls;
 			bool threw = false;
 			try {
-				GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, flags, NativeSetupFixture::Setup, vr);
+				GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, flags, NativeSetupFixture::Setup);
 			} catch (const std::runtime_error&) {
 				threw = true;
 			}
@@ -63,14 +61,14 @@ namespace
 		data.windTimer = saved;
 		NativeSetupFixture::Setup(nullptr, &pass, 0);
 		for (int repeat = 0; repeat < 2; ++repeat)
-			GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, 0, NativeSetupFixture::Setup, vr);
+			GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, 0, NativeSetupFixture::Setup);
 		if (data.windTimer != std::bit_cast<uint32_t>(10.f))
 			throw std::runtime_error("Speculative setup undid the real draw's native history update");
 		for (float previous : { 0.f, 9.f })
 			for (uint32_t flags : { 0u, 0x10u, 0x20u }) {
 				bool threw = false;
 				try {
-					GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, flags, NativeSetupFixture::Setup, vr, std::bit_cast<uint32_t>(previous));
+					GrassRuntime::PrepareGeometryWithoutAdvancingWind(nullptr, &pass, flags, NativeSetupFixture::Setup, std::bit_cast<uint32_t>(previous));
 				} catch (const std::runtime_error&) {
 					threw = true;
 				}
@@ -80,8 +78,9 @@ namespace
 			}
 	}
 
-	void CheckLayout(bool vr, std::size_t nativeOffset)
+	void CheckLayout()
 	{
+		constexpr std::size_t nativeOffset = 0x178;
 		alignas(GrassRuntime::PropertyData) std::array<std::byte, 0x1E8> bytes{};
 		auto* native = ::new (bytes.data() + nativeOffset) GrassRuntime::PropertyData{};
 		std::array<float, 3> fades{ 0.25f, 0.5f, 1.0f };
@@ -89,20 +88,20 @@ namespace
 		BorrowArray(native->fadeAlphas, fades);
 		native->wavePeriod = 220.0f;
 		native->windTimer = 0x13579;
-		native->lightData.activeLightMask = 0x24;
+		native->grassLightData.activeLightMask = 0x24;
 		const auto* property = reinterpret_cast<const RE::BSGrassShaderProperty*>(bytes.data());
-		const auto& observed = GrassRuntime::GetPropertyData(property, vr);
+		const auto& observed = GrassRuntime::GetPropertyData(property);
 		if (&observed != native || observed.fadeAlphas.size() != count || observed.fadeAlphas[1] != fades[1] ||
-			observed.wavePeriod != 220.0f || observed.windTimer != 0x13579 || observed.lightData.activeLightMask != 0x24)
+			observed.wavePeriod != 220.0f || observed.windTimer != 0x13579 || observed.grassLightData.activeLightMask != 0x24)
 			throw std::runtime_error("Native grass tail was read at the wrong runtime offset");
 		std::array<int, 3> lightIdentities{};
 		std::array<RE::BSLight*, 3> lights{};
 		for (std::size_t i = 0; i < lights.size(); ++i)
 			lights[i] = reinterpret_cast<RE::BSLight*>(&lightIdentities[i]);
-		BorrowArray(native->lightData.lights, lights);
+		BorrowArray(native->grassLightData.lights, lights);
 		const auto cachedLights = lights;
 		const auto cachedWavePeriod = observed.wavePeriod;
-		const auto cachedLightMask = observed.lightData.activeLightMask;
+		const auto cachedLightMask = observed.grassLightData.activeLightMask;
 		const auto matches = [&] {
 			return GrassRuntime::MatchesPersistentProperty(observed, cachedWavePeriod, cachedLightMask, cachedLights);
 		};
@@ -116,25 +115,25 @@ namespace
 		if (matches())
 			throw std::runtime_error("Changed grass wave period retained an incompatible property snapshot");
 		native->wavePeriod = cachedWavePeriod;
-		native->lightData.activeLightMask ^= 1u;
+		native->grassLightData.activeLightMask ^= 1u;
 		if (matches())
 			throw std::runtime_error("Changed grass light mask retained an incompatible property snapshot");
-		native->lightData.activeLightMask = cachedLightMask;
+		native->grassLightData.activeLightMask = cachedLightMask;
 		std::swap(lights[0], lights[1]);
 		if (matches())
 			throw std::runtime_error("Changed grass light ordering retained an incompatible property snapshot");
 		std::swap(lights[0], lights[1]);
 		std::array<RE::BSLight*, 2> shorterLights{ lights[0], lights[1] };
-		BorrowArray(native->lightData.lights, shorterLights);
+		BorrowArray(native->grassLightData.lights, shorterLights);
 		if (matches())
 			throw std::runtime_error("Changed grass light count retained an incompatible property snapshot");
-		BorrowArray(native->lightData.lights, lights);
+		BorrowArray(native->grassLightData.lights, lights);
 		if (!matches())
 			throw std::runtime_error("Restored grass property state failed to match");
-		CheckWindPreservation(reinterpret_cast<RE::BSGrassShaderProperty*>(bytes.data()), vr);
+		CheckWindPreservation(reinterpret_cast<RE::BSGrassShaderProperty*>(bytes.data()));
 		// The fixture borrows stack fades and must not invoke the game's allocator.
 		std::memset(bytes.data() + nativeOffset, 0, sizeof(RE::BSTArray<float>));
-		std::memset(&native->lightData.lights, 0, sizeof(RE::BSTArray<RE::BSLight*>));
+		std::memset(&native->grassLightData.lights, 0, sizeof(RE::BSTArray<RE::BSLight*>));
 	}
 
 	void CheckGroupLayout()
@@ -208,12 +207,11 @@ namespace
 int main()
 {
 	try {
-		CheckLayout(false, 0x160);
-		CheckLayout(true, 0x178);
+		CheckLayout();
 		CheckGroupLayout();
 		CheckInstanceDataBounds();
 		CheckInstanceLayout();
-		std::cout << "SE/AE and VR grass layouts, native wind preservation, animated cache reuse and property invalidation passed\n";
+		std::cout << "VR grass layout, native wind preservation, animated cache reuse and property invalidation passed\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

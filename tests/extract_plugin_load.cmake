@@ -10,7 +10,7 @@ string(
 if(NOT _capacity)
     message(FATAL_ERROR "Plugin load test cannot find trampoline capacity")
 endif()
-string(FIND "${_plugin}" "SKSE_PLUGIN_LOAD(" _start)
+string(FIND "${_plugin}" "namespace\n{\n\tbool IsSupportedRuntime(" _start)
 string(FIND "${_plugin}" "extern \"C\" DLLEXPORT constinit auto SKSEPlugin_Version" _end)
 if(_start EQUAL -1 OR _end LESS_EQUAL _start)
     message(FATAL_ERROR "Plugin load test cannot find entrypoint boundaries")

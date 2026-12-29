@@ -36,7 +36,6 @@ RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
 /** Projects a stationary surface into the previous eye, falling back when projection is invalid. */
 float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex, float2 fallback)
 {
-#	ifdef VR
 	const float3 previousPosition = cameraRelativePosition + (FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPreviousPosAdjust[eyeIndex].xyz);
 	const float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered[eyeIndex], float4(previousPosition, 1.0));
 	if (all(isfinite(previousClip)) && previousClip.w > 0.0) {
@@ -44,7 +43,6 @@ float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex
 		if (all(isfinite(previousScreen)))
 			return previousScreen;
 	}
-#	endif
 	return fallback;
 }
 #endif
@@ -239,11 +237,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 #ifdef TEMPORAL_DENOISER
 	float prevAccum = wsum > 1e-2 ? accum_frames * 255.0 : 0.0;
 	// Limit motion multiplied by history to about 16 pixels at 2160 lines.
-#	ifdef VR
 	const float eyeAspect = 0.5 * FrameDim.x * RcpFrameDim.y;
-#	else
-	const float eyeAspect = FrameDim.x * RcpFrameDim.y;
-#	endif
 	// Camera reprojection preserves stationary VR surfaces; only residual motion limits history.
 	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(eyeAspect, 1.0);
 	float motionSpeed = all(isfinite(motionVec)) ? length(motionVec) : 1.0;

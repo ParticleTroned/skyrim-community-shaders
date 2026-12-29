@@ -41,12 +41,8 @@ namespace FoveatedMaskCalibration
 
 	/** Preserve old TAA settings once; modern unconfirmed masks still require setup. */
 	template <class Settings>
-	inline void ReadLegacyTaaProfile(const nlohmann::json& json, Settings& settings, bool isVR)
+	inline void ReadLegacyTaaProfile(const nlohmann::json& json, Settings& settings)
 	{
-		if (!isVR) {
-			settings.foveatedMaskSetup.legacyTaa = {};
-			return;
-		}
 		if (!json.contains("foveatedMaskSetup") && settings.periphery_taa_enable) {
 			const auto reference = json.find("foveatedCalibrationReference");
 			const bool sharedBoundary = reference != json.end() && reference->value("version", 0u) != 0 &&

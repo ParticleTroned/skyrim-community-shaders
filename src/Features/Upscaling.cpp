@@ -366,6 +366,7 @@ namespace FSRTemporalTuningPolicy
 	OP(dlssPreset)                                  \
 	OP(renderScaleMode)                             \
 	OP(renderScaleLinkedToUpscaling)                \
+	OP(releaseStartupTargets)                       \
 	OP(perfMode)                                    \
 	OP(frameLimitMode)                              \
 	OP(frameGenerationMode)                         \
@@ -5570,6 +5571,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		settings.fsrSharedGuideInputs = true;
 		settings.renderScaleMode = 0;
 		settings.renderScaleLinkedToUpscaling = false;
+		settings.releaseStartupTargets = false;
 		settings.perfMode = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		settings.pipelineDiagnostics = false;
@@ -5673,6 +5675,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		o_json.erase("fsrSharedGuideInputs");
 		o_json.erase("renderScaleMode");
 		o_json.erase("renderScaleLinkedToUpscaling");
+		o_json.erase("releaseStartupTargets");
 		o_json.erase("perfMode");
 		o_json.erase("vrMenuBridgeDebugMode");
 		o_json.erase("pipelineDiagnostics");
@@ -17080,6 +17083,17 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChainUpscaling(
 
 namespace
 {
+	void DrawVRReleaseStartupTargetsSetting(Upscaling& a_upscaling)
+	{
+		Util::Widgets::Checkbox("Release Replaced Startup Buffers", &a_upscaling.settings.releaseStartupTargets);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextUnformatted("Frees render buffers that Skyrim VR replaces but never releases:");
+			ImGui::TextUnformatted("some during startup, and the whole startup set when Render Scale first rebuilds them.");
+			ImGui::TextUnformatted("Uses less video memory; the picture does not change.");
+			ImGui::TextUnformatted("Save settings and restart Skyrim VR to apply.");
+		}
+	}
+
 	void DrawVRRenderScaleModeTooltip()
 	{
 		ImGui::TextUnformatted("Can provide a strong performance boost, but it is not fully tested in all situations.");
@@ -17550,6 +17564,7 @@ void Upscaling::DrawSettings()
 			postLoadRuntimeResetPending.load(std::memory_order_relaxed) ||
 			HasPendingVRRenderScaleTransition();
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
+		DrawVRReleaseStartupTargetsSetting(*this);
 		DrawVRRenderScaleLinkSetting();
 		if (IsNeuralRenderingRenderScaleRequired())
 			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and, in VR, Render Scale. Turn NR off or select After upscaling to use other settings.");
@@ -18352,6 +18367,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and, in VR, Render Scale. Turn NR off or select After upscaling to use other settings.");
 		const auto renderScaleProfile = GetPendingVRRenderScaleDesiredProfile();
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
+		DrawVRReleaseStartupTargetsSetting(*this);
 		if (openCompositeBlocksUpscaling) {
 			Util::Text::WrappedWarning("%s", kOpenCompositeRenderScaleBlockWarning);
 		}
@@ -21490,6 +21506,7 @@ struct BSOpenVR_GetRenderTargetSize
 
 void Upscaling::DataLoaded()
 {
+	ReleaseVRStartupTargetLeftovers();
 	VRRenderScaleDevBenchBridge::Install();
 	FSRColorContractDevBenchBridge::Install();
 	FSRTemporalTuningDevBenchBridge::Install();
@@ -34322,6 +34339,73 @@ bool Upscaling::CanAdmitVREngineTargetRetirement(uint64_t a_epoch)
 			retiredVREngineTargetGeneration ? retiredVREngineTargetGeneration->resources.size() : 0u);
 	}
 	return false;
+}
+
+void Upscaling::CreateEngineTargetsWithOwnership(void (*a_create)())
+{
+	if (!loaded || !settings.releaseStartupTargets || vrStartupTargetLeftovers.IsSettled() ||
+		!IsVREngineTargetRetirementAvailable()) {
+		a_create();
+		return;
+	}
+
+	// The first creation runs before CSX has seen the new device.
+	if (!globals::d3d::device)
+		globals::ReInit();
+
+	VREngineTargetGenerationSnapshot snapshot{};
+	try {
+		snapshot = CaptureVREngineTargetGeneration(*this);
+	} catch (const std::exception& e) {
+		snapshot.valid = false;
+		InvalidateVREngineTargetOwnershipProvenance(*this);
+		vrStartupTargetLeftovers.Abandon();
+		logger::warn("[VRRenderScale] Startup target ownership is not tracked: {}", e.what());
+	}
+
+	a_create();
+	if (!snapshot.valid)
+		return;
+
+	// Nothing runs between the creator and this loop, so a changed slot holds a
+	// reference the creator wrote. Later rebuilds may then retire it as proven.
+	constexpr size_t renderTargetPointerCount =
+		static_cast<size_t>(RE::RENDER_TARGETS::kVRTOTAL) * VRStartupTargetLeftovers::kPointersPerRenderTarget;
+	uint32_t createdPointerCount = 0;
+	for (const auto& slot : snapshot.slots) {
+		void* const current = slot.read(slot.address);
+		if (current == slot.previous)
+			continue;
+		if (current)
+			++createdPointerCount;
+		vrEngineTargetOwnedOutputProvenance[slot.provenanceIndex] = { slot.address, current };
+		if (!current || !slot.provenReference)
+			continue;
+		try {
+			vrStartupTargetLeftovers.Add(
+				slot.provenReference,
+				VRStartupTargetLeftovers::IsSkippedByCleanup(slot.provenanceIndex, renderTargetPointerCount));
+		} catch (const std::exception&) {
+			vrStartupTargetLeftovers.Abandon();
+		}
+	}
+	logger::info("[VRRenderScale] Tracking {} startup target reference(s).", createdPointerCount);
+}
+
+void Upscaling::ReleaseVRStartupTargetLeftovers()
+{
+	if (vrStartupTargetLeftovers.IsSettled())
+		return;
+	const bool abandoned = vrStartupTargetLeftovers.IsAbandoned();
+	const auto references = vrStartupTargetLeftovers.Settle();
+	// The table no longer names these, and D3D11 itself defers destruction until
+	// the GPU is done, so dropping the creator's reference is enough.
+	for (void* reference : references)
+		static_cast<IUnknown*>(reference)->Release();
+	if (abandoned)
+		logger::warn("[VRRenderScale] Replaced startup targets are kept: unexpected ownership pattern.");
+	else if (!references.empty())
+		logger::info("[VRRenderScale] Released {} replaced startup target reference(s).", references.size());
 }
 
 void Upscaling::QueueVREngineTargetRetirement(

@@ -2283,7 +2283,7 @@ struct BSShaderRenderTargets_Create
 				g_renderTargetRecreationMutex);
 			if (globals::state)
 				globals::state->InvalidateRenderTargetResourcePublication();
-			func();
+			globals::features::upscaling.CreateEngineTargetsWithOwnership([] { func(); });
 			PrepareCreatedRenderTargets();
 		}
 		if (!CanSetupRenderingResources())

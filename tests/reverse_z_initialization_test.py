@@ -1390,7 +1390,9 @@ void InstallVRFrameBufferUploadHook() {
     if (game::isVR) fixture->uploadReady = true;
 }
 INSTALL_D3D_HOOKS
+struct UpscalingOwnershipStub { void CreateEngineTargetsWithOwnership(void (*create)()) { create(); } };
 namespace features {
+    inline UpscalingOwnershipStub upscaling;
 struct ReverseZ {
     void PrepareDepthTargets() {
         Require(g_renderTargetRecreationMutex.owned, "Depth conversion escaped recreation ownership");

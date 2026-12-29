@@ -187,28 +187,24 @@ RE::TESWorldSpace* InteriorSun::disableInteriorSun = [] {
 	return noShadows;
 }();
 
-void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays, RE::BSTArray<RE::NiPointer<RE::NiAVObject>>& nodes)
+void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dirLight, ShadowJobs& jobArrays, ShadowNodes& nodes)
 {
 	auto& singleton = globals::features::interiorSun;
-	const auto* tes = RE::TES::GetSingleton();
-	const auto* cell = tes ? tes->interiorCell : nullptr;
-	auto* passedJobArrays = &jobArrays;
-
-	if (cell && singleton.IsActiveInteriorSun()) {
-		const auto* loadedData = cell->GetRuntimeData().loadedData;
+	if (dirLight && !jobArrays.empty() && singleton.IsActiveInteriorSun() && singleton.cullingArrays) {
+		const auto* tes = globals::game::tes;
+		const auto* cell = tes ? tes->interiorCell : nullptr;
+		const auto* loadedData = cell ? cell->GetRuntimeData().loadedData : nullptr;
 		const auto portalGraph = loadedData ? loadedData->portalGraph : nullptr;
-		if (portalGraph) {
-			singleton.PopulateReplacementJobArrays(cell, portalGraph, dirLight, jobArrays);
-			passedJobArrays = &singleton.cullingArrays->jobs;
-		} else {
-			singleton.ClearArrays();
+		const auto* player = portalGraph && portalGraph->portalSharedNode ? RE::PlayerCharacter::GetSingleton() : nullptr;
+		if (player) {
+			singleton.PopulateReplacementJobArrays(cell, portalGraph, dirLight, jobArrays, player->GetPosition());
+			return func(dirLight, singleton.cullingArrays->jobs, nodes);
 		}
-	} else {
-		if (!singleton.arraysCleared)
-			singleton.ClearArrays();
 	}
 
-	func(dirLight, *passedJobArrays, nodes);
+	if (!singleton.arraysCleared)
+		singleton.ClearArrays();
+	func(dirLight, jobArrays, nodes);
 }
 
 RE::BSEventNotifyControl InteriorSun::MenuOpenCloseEventHandler::ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*)
@@ -239,7 +235,7 @@ void InteriorSun::SetRuntimeEnabled(bool a_enabled)
 	runtimeSettingsDirty.store(true, std::memory_order_release);
 }
 
-void InteriorSun::PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays)
+void InteriorSun::PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, const ShadowJobs& jobArrays, const RE::NiPoint3& playerPos)
 {
 	CS_PROFILE_CPU_SCOPE("InteriorSun::PrepareShadowJobs");
 	if (cell != currentCell || portalGraph != currentPortalGraph) {
@@ -249,11 +245,6 @@ void InteriorSun::PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, co
 	}
 
 	const auto jobArraySize = jobArrays.size();
-	if (jobArraySize == 0) {
-		ClearArrays();
-		return;
-	}
-
 	auto& replacementJobArrays = cullingArrays->jobs;
 	if (replacementJobArrays.size() != jobArraySize)
 		replacementJobArrays.resize(jobArraySize);
@@ -273,7 +264,6 @@ void InteriorSun::PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, co
 		}
 	}
 
-	const auto playerPos = RE::PlayerCharacter::GetSingleton()->GetPosition();
 	auto lightDir = -dirLight->GetShadowDirectionalLightRuntimeData().sunVector;
 	lightDir.Unitize();
 
@@ -295,12 +285,13 @@ void InteriorSun::InitialiseOnNewCell(const RE::NiPointer<RE::BSPortalGraph>& po
 	auto& currentCellRoomsAndPortals = cullingArrays->roomsAndPortals;
 	currentCellRoomsAndPortals.clear();
 
-	if (const auto portalSharedNode = portalGraph->portalSharedNode) {
-		for (const auto room : portalGraph->rooms) {
-			currentCellRoomsAndPortals.push_back(RE::NiPointer<RE::NiAVObject>(static_cast<RE::NiAVObject*>(room.get())));
-		}
+	for (const auto& room : portalGraph->rooms) {
+		if (room)
+			currentCellRoomsAndPortals.emplace_back(room);
+	}
 
-		for (auto child : portalGraph->portalSharedNode->GetChildren())
+	for (const auto& child : portalGraph->portalSharedNode->GetChildren()) {
+		if (child)
 			currentCellRoomsAndPortals.push_back(child);
 	}
 }

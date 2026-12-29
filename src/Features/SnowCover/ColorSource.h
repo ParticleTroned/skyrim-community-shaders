@@ -76,16 +76,32 @@ namespace SnowCoverColorSource
 			return selected;
 		}
 
-		/** Resolve the effective source before classifying its sampling space. */
-		template <class TextureSet, class SeasonalSwap, class DiffusePath, class IsPbr>
-		Source ResolveTextureSet(TextureSet* textureSet, Source fallback, SeasonalSwap&& seasonalSwap, DiffusePath&& diffusePath, IsPbr&& isPbr)
+		template <class TextureSet>
+		struct SourceKey
+		{
+			TextureSet* textureSet;
+			const char* diffusePath;
+			bool pbrEnabled;
+			bool operator==(const SourceKey&) const = default;
+		};
+
+		/** Sample the seasonal record and its interned path together. */
+		template <class TextureSet, class SeasonalSwap, class DiffusePath>
+		SourceKey<TextureSet> ReadSourceKey(TextureSet* textureSet, bool pbrEnabled, SeasonalSwap&& seasonalSwap, DiffusePath&& diffusePath)
 		{
 			auto* effective = seasonalSwap(textureSet);
-			const char* path = effective ? diffusePath(effective) : nullptr;
+			return { effective, effective ? diffusePath(effective) : nullptr, pbrEnabled };
+		}
+
+		/** Classify the same source that will be retained for change detection. */
+		template <class TextureSet, class IsPbr>
+		Source ResolveTextureSet(const SourceKey<TextureSet>& key, Source fallback, IsPbr&& isPbr)
+		{
+			const auto* path = key.diffusePath;
 			if (!path || !*path)
 				return fallback;
 			Util::JoinRelativePath({}, std::filesystem::path(path));
-			return { std::filesystem::path(Util::NormalizeTexturePath(path)), isPbr(effective) };
+			return { std::filesystem::path(Util::NormalizeTexturePath(path)), key.pbrEnabled && isPbr(key.textureSet) };
 		}
 	}
 }

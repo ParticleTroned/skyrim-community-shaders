@@ -241,9 +241,12 @@ void TestLoad(bool interfacePresent, bool poolSucceeds, bool loadResult)
 	Check(!SKSEPlugin_Query(&SKSE::loadInterface, &info) && !info.name, "Query must reject unsupported hosts without writing metadata");
 	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Editor must fail before initialization");
 	SKSE::loadInterface.editor = false;
-	REL::Module::get().runtime = 0x01050610;  // Skyrim SE 1.5.97.
-	Check(!SKSEPlugin_Query(&SKSE::loadInterface, &info) && !info.name, "Query must reject unsupported hosts without writing metadata");
-	Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Unsupported builds must fail before initialization");
+	// A tagged VR loader cannot make a different patch, SE or AE executable compatible.
+	for (const int version : { 0x01040100, 0x01050610, 0x01064920 }) {
+		REL::Module::get().runtime = version;
+		Check(!SKSEPlugin_Query(&SKSE::loadInterface, &info) && !info.name, "Query must reject unsupported hosts without writing metadata");
+		Check(!SKSEPlugin_Load(&SKSE::loadInterface), "Unsupported builds must fail before initialization");
+	}
 	REL::Module::get().runtime = SKSE::RUNTIME_VR_1_4_15;
 	Check(SKSEPlugin_Query(&SKSE::loadInterface, &info) && info.name && info.name == Plugin::NAME &&
 			  info.version == Plugin::VERSION && info.infoVersion == SKSE::PluginInfo::kVersion,

@@ -11,10 +11,13 @@
 #include <future>
 #include <iostream>
 #include <latch>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -26,8 +29,25 @@ namespace
 
 	namespace RE
 	{
+		struct BSShadowDirectionalLight
+		{};
+		struct NiAVObject
+		{};
+		template <class T>
+		using NiPointer = std::shared_ptr<T>;
+		struct BSPortalGraph
+		{
+			std::vector<NiPointer<NiAVObject>> rooms, children;
+			BSPortalGraph* portalSharedNode = this;
+			const auto& GetChildren() const { return children; }
+		};
 		struct Cell
 		{
+			struct LoadedData
+			{
+				NiPointer<BSPortalGraph> portalGraph;
+			}* loadedData = nullptr;
+			const Cell& GetRuntimeData() const { return *this; }
 			bool interior = false, attached = true, sun = true;
 			bool IsAttached() const { return attached; }
 			bool IsInteriorCell() const { return interior; }
@@ -40,6 +60,8 @@ namespace
 		{
 			Cell* testCell = nullptr;
 			Cell* GetParentCell() const { return testCell; }
+			static inline bool available = true;
+			int GetPosition() const { return 0; }
 			static PlayerCharacter* GetSingleton();
 		};
 	}
@@ -56,6 +78,27 @@ namespace
 		bool enabled = true;
 		bool arraysCleared = true;
 		unsigned arrayClears = 0;
+		using ShadowNodes = std::vector<RE::NiPointer<RE::NiAVObject>>;
+		using ShadowJobs = std::vector<ShadowNodes>;
+		struct CullingArrays
+		{
+			ShadowNodes roomsAndPortals;
+			ShadowJobs jobs;
+		};
+		std::optional<CullingArrays> cullingArrays;
+		struct DirShadowLightCulling
+		{
+			static inline ShadowJobs* forwarded = nullptr;
+			static void func(RE::BSShadowDirectionalLight*, ShadowJobs& jobs, ShadowNodes&) { forwarded = &jobs; }
+			static void thunk(RE::BSShadowDirectionalLight*, ShadowJobs&, ShadowNodes&);
+		};
+		void InitialiseOnNewCell(const RE::NiPointer<RE::BSPortalGraph>& portalGraph);
+		void PopulateReplacementJobArrays(const RE::Cell*, const RE::NiPointer<RE::BSPortalGraph>& graph, const RE::BSShadowDirectionalLight*, const ShadowJobs& jobs, int)
+		{
+			InitialiseOnNewCell(graph);
+			cullingArrays->jobs = jobs;
+			arraysCleared = false;
+		}
 		struct Settings
 		{
 			bool Enabled = true;
@@ -110,7 +153,7 @@ namespace
 	RE::TES testTes;
 	RE::Cell testCell;
 	RE::PlayerCharacter testPlayer;
-	RE::PlayerCharacter* RE::PlayerCharacter::GetSingleton() { return &testPlayer; }
+	RE::PlayerCharacter* RE::PlayerCharacter::GetSingleton() { return available ? &testPlayer : nullptr; }
 	struct AdaptiveBalance
 	{
 		VolumetricLightingTuning::Profile GetEffectiveGodrayProfile(bool) const { return {}; }
@@ -525,6 +568,44 @@ namespace
 		Require(!sun.arraysCleared && sun.arrayClears == 1, "active interior sun must retain its arrays");
 	}
 
+	void TestSunCullingFallback()
+	{
+		Fixture f;
+		Util::RendererOwnership ownership(&rendererLock, true);
+		using Culling = InteriorSun::DirShadowLightCulling;
+		auto& sun = globals::features::interiorSun;
+		sun.isInteriorWithSun = true;
+		testTes.interiorCell = &testCell;
+		auto graph = std::make_shared<RE::BSPortalGraph>();
+		graph->rooms = { nullptr, std::make_shared<RE::NiAVObject>() };
+		graph->children = { std::make_shared<RE::NiAVObject>(), nullptr };
+		RE::Cell::LoadedData loaded{ graph };
+		testCell.loadedData = &loaded;
+		RE::BSShadowDirectionalLight light;
+		InteriorSun::ShadowNodes nodes;
+		InteriorSun::ShadowJobs jobs(2), empty;
+		Culling::thunk(&light, jobs, nodes);
+		Require(Culling::forwarded == &jobs, "No replacement arrays may be used before hook installation");
+		sun.cullingArrays.emplace();
+		graph->portalSharedNode = nullptr;
+		Culling::thunk(&light, jobs, nodes);
+		Require(Culling::forwarded == &jobs && sun.arraysCleared, "An incomplete portal graph must not be cached");
+		graph->portalSharedNode = graph.get();
+		Culling::thunk(&light, jobs, nodes);
+		Require(Culling::forwarded == &sun.cullingArrays->jobs, "Valid shadow jobs must use replacements");
+		Require(sun.cullingArrays->roomsAndPortals == InteriorSun::ShadowNodes{ graph->rooms[1], graph->children[0] },
+			"Only live rooms and children may reach the shadow bounds test");
+		Culling::thunk(&light, empty, nodes);
+		Require(Culling::forwarded == &empty && sun.arraysCleared, "Empty input must not reuse the previous job count");
+		RE::PlayerCharacter::available = false;
+		Culling::thunk(&light, jobs, nodes);
+		RE::PlayerCharacter::available = true;
+		Require(Culling::forwarded == &jobs && sun.arraysCleared, "Missing player must retain native jobs");
+		sun.cullingArrays.reset();
+		sun.isInteriorWithSun = false;
+		testCell.loadedData = nullptr;
+	}
+
 	void TestConcurrentRequests()
 	{
 		Fixture f;
@@ -561,6 +642,7 @@ int main()
 			 std::pair{ "Requests during application", &TestRequestsDuringApplication },
 			 std::pair{ "Quality, rain and runtime compatibility", &TestQualityRainAndRuntimeCompatibility },
 			 std::pair{ "Inactive sun array cleanup", &TestInactiveSunArrayCleanup },
+			 std::pair{ "Sun culling fallback", &TestSunCullingFallback },
 			 std::pair{ "Concurrent requests", &TestConcurrentRequests } }) {
 		try {
 			test();

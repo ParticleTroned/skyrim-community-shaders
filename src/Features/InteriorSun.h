@@ -66,9 +66,12 @@ public:
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	using ShadowNodes = RE::BSTArray<RE::NiPointer<RE::NiAVObject>>;
+	using ShadowJobs = RE::BSTArray<ShadowNodes>;
+
 	struct DirShadowLightCulling
 	{
-		static void thunk(RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays, RE::BSTArray<RE::NiPointer<RE::NiAVObject>>& nodes);
+		static void thunk(RE::BSShadowDirectionalLight* dirLight, ShadowJobs& jobArrays, ShadowNodes& nodes);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
@@ -139,8 +142,8 @@ private:
 
 	struct CullingArrays
 	{
-		RE::BSTArray<RE::NiPointer<RE::NiAVObject>> roomsAndPortals;
-		RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>> jobs;
+		ShadowNodes roomsAndPortals;
+		ShadowJobs jobs;
 	};
 	bool arraysCleared = true;
 	// Empty BSTArray destructors still need the game heap. Only the installed hook owns these arrays.
@@ -158,7 +161,7 @@ private:
 
 	bool IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE::NiAVObject>& object, const RE::NiPoint3& lightDir, const RE::NiPoint3& playerPos) const;
 
-	void PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
+	void PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, const ShadowJobs& jobArrays, const RE::NiPoint3& playerPos);
 
 	bool ShouldForceSingleShadowCascade() const;
 	float GetInteriorShadowDistance() const;

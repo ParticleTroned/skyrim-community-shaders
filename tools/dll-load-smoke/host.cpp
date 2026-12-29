@@ -2,49 +2,78 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <bit>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <cwchar>
 
-#ifndef PAD_BYTES
-#	define PAD_BYTES (80 * 1024 * 1024)
-#endif
+namespace
+{
+	// SKSEVR 2.0.12 passes this ABI before plugin services are available.
+	struct QueryInterface
+	{
+		std::uint32_t skseVersion = 0x020000C0;
+		std::uint32_t runtimeVersion = 0x010400F1;
+		std::uint32_t editorVersion = 0;
+		std::uint32_t isEditor = 0;
+		void* callbacks[4]{};
+	};
+	struct PluginInfo
+	{
+		std::uint32_t infoVersion;
+		const char* name;
+		std::uint32_t version;
+	};
+	static_assert(sizeof(QueryInterface) == 48 && sizeof(PluginInfo) == 24);
+	using Query = bool (*)(const QueryInterface*, PluginInfo*);
 
-static_assert(PAD_BYTES >= 16 * 1024 * 1024 && PAD_BYTES <= 256 * 1024 * 1024);
+	bool CheckQuery(HMODULE module)
+	{
+		const auto query = std::bit_cast<Query>(GetProcAddress(module, "SKSEPlugin_Query"));
+		if (!query) {
+			std::fputs("Missing SKSEPlugin_Query\n", stderr);
+			return false;
+		}
 
-// Relocated engine calls land in a surrogate image; this does not model engine state.
-#pragma section(".pad", read, write)
-__declspec(allocate(".pad")) static unsigned char pad[PAD_BYTES];
+		QueryInterface skse;
+		PluginInfo info{};
+		skse.isEditor = 1;
+		if (query(&skse, &info) || info.infoVersion || info.name || info.version) {
+			std::fputs("Editor query accepted or wrote plugin metadata\n", stderr);
+			return false;
+		}
+		skse.isEditor = 0;
+		if (!query(&skse, &info) || info.infoVersion != 1 || !info.name ||
+			std::strcmp(info.name, "CommunityShaders") != 0 || !info.version) {
+			std::fprintf(stderr, "Invalid plugin response for SKSEVR runtime %08X\n", skse.runtimeVersion);
+			return false;
+		}
+		return true;
+	}
+}
 
 int wmain(int argc, wchar_t** argv)
 {
-	if (argc != 3)
+	if (argc != 2)
 		return 2;
 
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-	std::memset(pad, 0xC3, sizeof(pad));
-	DWORD previousProtection = 0;
-	if (!VirtualProtect(pad, sizeof(pad), PAGE_EXECUTE_READ, &previousProtection) ||
-		!FlushInstructionCache(GetCurrentProcess(), pad, sizeof(pad))) {
-		std::fwprintf(stderr, L"Host image setup failed: %lu\n", GetLastError());
-		return 2;
+	const HMODULE module = LoadLibraryExW(argv[1], nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+	if (!module) {
+		std::fprintf(stderr, "DLL load failed with error %lu\n", GetLastError());
+		return 1;
 	}
-	if (!SetCurrentDirectoryW(argv[2])) {
-		std::fwprintf(stderr, L"Game root unavailable: %lu\n", GetLastError());
-		return 2;
+	const bool accepted = CheckQuery(module);
+	if (!FreeLibrary(module)) {
+		std::fprintf(stderr, "DLL unload failed with error %lu\n", GetLastError());
+		return 1;
 	}
+	if (!accepted)
+		return 1;
 
-	const HMODULE module = LoadLibraryExW(argv[1], nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-	const DWORD error = module ? ERROR_SUCCESS : GetLastError();
-	if (module)
-		std::puts("CSX_DLL_LOAD_OK");
-	else
-		std::fwprintf(stderr, L"LOAD FAILED %lu\n", error);
-	std::fflush(stdout);
-	std::fflush(stderr);
-
-	// Teardown belongs to real-game validation, outside this loader-only diagnostic.
-	if (!TerminateProcess(GetCurrentProcess(), module ? 0 : 1))
-		std::fwprintf(stderr, L"Host termination failed: %lu\n", GetLastError());
-	return 2;
+	if (std::puts("CSX_DLL_LOAD_OK") == EOF || std::fflush(stdout) != 0) {
+		std::fputs("Could not write the DLL query result\n", stderr);
+		return 1;
+	}
+	return 0;
 }

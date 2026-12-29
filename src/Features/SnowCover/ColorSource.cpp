@@ -13,24 +13,17 @@ namespace SnowCoverColorSource
 		std::array<RE::TESLandTexture*, 2> records{};
 		bool discovered = false;
 
-		struct SourceKey
-		{
-			RE::BGSTextureSet* textureSet = nullptr;
-			const char* diffusePath = nullptr;
-			bool pbrEnabled = false;
-			bool operator==(const SourceKey&) const = default;
-		};
-		std::optional<std::array<SourceKey, 2>> resolvedKey;
+		using SourceKeys = std::array<Detail::SourceKey<RE::BGSTextureSet>, 2>;
+		std::optional<SourceKeys> resolvedKey;
 
-		std::array<SourceKey, 2> CurrentKey()
+		SourceKeys CurrentKey()
 		{
-			std::array<SourceKey, 2> result{};
+			SourceKeys result{};
 			const auto& pbr = globals::features::truePBR;
+			const bool pbrEnabled = pbr.loaded && pbr.settings.Enabled != 0;
 			for (size_t i = 0; i < records.size(); ++i) {
-				auto* textureSet = Util::GetSeasonalSwap(records[i] ? records[i]->textureSet : nullptr);
-				// Texture paths are interned BSFixedStrings; identity changes with authored paths.
-				result[i] = { textureSet, textureSet ? textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr,
-					pbr.loaded && pbr.settings.Enabled != 0 };
+				result[i] = Detail::ReadSourceKey(records[i] ? records[i]->textureSet : nullptr, pbrEnabled,
+					Util::GetSeasonalSwap, [](RE::BGSTextureSet* set) { return set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse); });
 			}
 			return result;
 		}
@@ -67,21 +60,21 @@ namespace SnowCoverColorSource
 
 	std::array<Source, 2> Resolve()
 	{
+		const auto key = CurrentKey();
 		std::array<Source, 2> result;
-		for (size_t i = 0; i < records.size(); ++i) {
+		for (size_t i = 0; i < key.size(); ++i) {
 			try {
-				result[i] = Detail::ResolveTextureSet(records[i] ? records[i]->textureSet : nullptr, { std::filesystem::path(Detail::DefaultPaths[i]), false }, [](RE::BGSTextureSet* textureSet) { return Util::GetSeasonalSwap(textureSet); }, [](RE::BGSTextureSet* textureSet) { return textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse); }, [](const RE::BGSTextureSet* textureSet) {
-						auto& pbr = globals::features::truePBR;
-						return pbr.loaded && pbr.settings.Enabled && pbr.IsPBRTextureSet(textureSet); });
+				result[i] = Detail::ResolveTextureSet(key[i], { std::filesystem::path(Detail::DefaultPaths[i]), false },
+					[](const RE::BGSTextureSet* set) { return globals::features::truePBR.IsPBRTextureSet(set); });
 			} catch (const std::invalid_argument& error) {
 				logger::warn("Snow Cover: invalid landscape color source {}: {}; retaining configured color", Detail::DefaultPaths[i], error.what());
 			}
 		}
-		resolvedKey = CurrentKey();
 		// Retain prior interned names so address reuse cannot hide a path change.
 		static std::array<RE::BSFixedString, 2> resolvedPaths;
 		for (size_t i = 0; i < resolvedPaths.size(); ++i)
-			resolvedPaths[i] = (*resolvedKey)[i].diffusePath ? (*resolvedKey)[i].diffusePath : "";
+			resolvedPaths[i] = key[i].diffusePath ? key[i].diffusePath : "";
+		resolvedKey = key;
 		return result;
 	}
 

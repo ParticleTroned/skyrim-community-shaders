@@ -19,10 +19,20 @@ namespace
 		TextureSet* seasonal = nullptr;
 	};
 
-	SnowCoverColorSource::Source Resolve(TextureSet* textureSet, bool pbrEnabled = true)
+	auto ReadKey(TextureSet* textureSet, bool pbrEnabled)
+	{
+		return SnowCoverColorSource::Detail::ReadSourceKey(textureSet, pbrEnabled, [](TextureSet* value) { return value && value->seasonal ? value->seasonal : value; }, [](const TextureSet* value) { return value->path; });
+	}
+
+	SnowCoverColorSource::Source Resolve(const SnowCoverColorSource::Detail::SourceKey<TextureSet>& key)
 	{
 		using namespace SnowCoverColorSource;
-		return Detail::ResolveTextureSet(textureSet, { std::filesystem::path(Detail::DefaultPaths[0]), false }, [](TextureSet* value) { return value && value->seasonal ? value->seasonal : value; }, [](const TextureSet* value) { return value->path; }, [pbrEnabled](const TextureSet* value) { return pbrEnabled && value->pbr; });
+		return Detail::ResolveTextureSet(key, { std::filesystem::path(Detail::DefaultPaths[0]), false }, [](const TextureSet* value) { return value->pbr; });
+	}
+
+	SnowCoverColorSource::Source Resolve(TextureSet* textureSet, bool pbrEnabled = true)
+	{
+		return Resolve(ReadKey(textureSet, pbrEnabled));
 	}
 }
 
@@ -72,7 +82,11 @@ int main()
 	auto source = Resolve(&legacy);
 	Require(source.path == "textures\\overhaul\\snow.dds" && !source.pbr, "Installed texture-set path must be retained without mod-name detection");
 	TextureSet winter{ "textures/pbr/overhaul/winter.dds", true };
+	const auto previous = ReadKey(&legacy, true);
 	legacy.seasonal = &winter;
+	const auto pending = Resolve(previous);
+	Require(ReadKey(&legacy, true) != previous && pending.path == source.path && !pending.pbr,
+		"A seasonal swap must invalidate the captured key without changing the pending texture load");
 	source = Resolve(&legacy);
 	Require(source.path == "textures\\pbr\\overhaul\\winter.dds" && source.pbr, "Seasonal replacement must be resolved before PBR classification");
 	Require(!Resolve(&legacy, false).pbr, "Disabled PBR must retain legacy source classification");

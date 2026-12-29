@@ -4992,14 +4992,6 @@ namespace SIE
 		return defines;
 	}
 
-	static bool OnlyEnabledFlips(const std::vector<Util::CacheInvalidation::CacheMismatch>& mismatches)
-	{
-		return std::all_of(mismatches.begin(), mismatches.end(),
-			[](const Util::CacheInvalidation::CacheMismatch& mismatch) {
-				return mismatch.kind == Util::CacheInvalidation::CacheMismatch::Kind::EnabledFlip;
-			});
-	}
-
 	static bool HasMissingOrFailedFeature(
 		const std::vector<Util::CacheInvalidation::CacheMismatch>& mismatches,
 		bool allowExpectedRuntimeDisable = false)
@@ -5024,7 +5016,7 @@ namespace SIE
 
 	static bool AreRestorablePreviousCacheMismatches(const std::vector<Util::CacheInvalidation::CacheMismatch>& mismatches)
 	{
-		return !mismatches.empty() && OnlyEnabledFlips(mismatches) && !HasMissingOrFailedFeature(mismatches);
+		return OnlyEnabledFlips(mismatches) && !HasMissingOrFailedFeature(mismatches);
 	}
 
 	enum class PreviousCacheInfoValidation
@@ -5121,65 +5113,59 @@ namespace SIE
 		return ok;
 	}
 
-	void ShaderCache::DeleteActiveDiskCache()
+	bool ShaderCache::DeleteActiveDiskCache(RollbackState& a_state)
 	{
 		std::scoped_lock lock{ compilationSet.compilationMutex, g_diskCacheMutationMutex };
 		AdvanceDiskCacheGeneration();
-		if (ManagedShaderPackLayoutPresent()) {
-			const auto reset = ResetManagedShaderPacks();
-			if (reset == Util::ShaderCachePack::ResetDisposition::FailedBeforeCommit) {
-				logger::error("Managed shader-pack clear did not commit for every lane; retaining cache metadata and process-local quarantine");
-				return;
-			}
-			const bool removedLoose = RemoveLooseDiskCacheEntries();
+		// Managed packs select by exact identity and are only reset by an explicit clear.
+		if (!ManagedShaderPackLayoutPresent() && RemovePath(DiskCachePath(), "active")) {
 			DiscardShaderCacheManifestLocked();
-			logger::info(
-				"Cleared managed shader packs in place (reset={}, legacyCleanup={})",
-				reset == Util::ShaderCachePack::ResetDisposition::Complete ? "complete" : "committed-degraded",
-				removedLoose);
-			return;
+			return true;
 		}
-		if (RemovePath(DiskCachePath(), "active")) {
-			DiscardShaderCacheManifestLocked();
-			logger::info("Deleted active disk cache");
-		}
+
+		// A partial removal must never acquire the current shader contract.
+		a_state.flags.diskCacheHeld = true;
+		a_state.flags.featureSetChanged = false;
+		a_state.cacheMismatches.clear();
+		heldMismatchDefines.clear();
+		logger::warn("[ShaderCacheAction] action=cache-invalidation result=memory-only reason=cache-clear-failed");
+		return false;
 	}
 
-	void ShaderCache::DeleteDiskCache()
+	Util::ShaderCachePack::ResetDisposition ShaderCache::DeleteDiskCache()
 	{
+		using Util::ShaderCachePack::ResetDisposition;
 		std::lock_guard lifecycleLock(cacheLifecycleMutex);
 		std::scoped_lock lock{ compilationSet.compilationMutex, g_diskCacheMutationMutex };
 		AdvanceDiskCacheGeneration();
+
+		auto result = ResetDisposition::Complete;
 		if (ManagedShaderPackLayoutPresent()) {
-			const auto reset = ResetManagedShaderPacks();
-			if (reset == Util::ShaderCachePack::ResetDisposition::FailedBeforeCommit) {
+			result = ResetManagedShaderPacks();
+			if (result == ResetDisposition::FailedBeforeCommit) {
 				logger::error("Managed shader-cache clear did not commit for every lane; retaining cache metadata and lifecycle state");
-				return;
+				return result;
 			}
-			const bool removedLoose = RemoveLooseDiskCacheEntries();
-			const bool removedPrevious = RemovePath(PreviousDiskCachePath(), "previous");
-			const bool removedSwap = RemovePath(SwapDiskCachePath(), "temporary");
-			DiscardShaderCacheManifestLocked();
-			logger::info(
-				"Cleared managed shader cache in place (reset={}, legacyCleanup={}, previousCleanup={}, swapCleanup={})",
-				reset == Util::ShaderCachePack::ResetDisposition::Complete ? "complete" : "committed-degraded",
-				removedLoose, removedPrevious, removedSwap);
-			heldMismatchDefines.clear();
-			rollbackState.Publish({});
-			return;
+			if (!RemoveLooseDiskCacheEntries())
+				result = ResetDisposition::CommittedDegraded;
+		} else if (!RemovePath(DiskCachePath(), "active")) {
+			// Preserve the hold and rollback candidate until the active clear commits.
+			return ResetDisposition::FailedBeforeCommit;
 		}
-		const bool removedActive = RemovePath(DiskCachePath(), "active");
+
+		DiscardShaderCacheManifestLocked();
 		const bool removedPrevious = RemovePath(PreviousDiskCachePath(), "previous");
 		const bool removedSwap = RemovePath(SwapDiskCachePath(), "temporary");
-
-		if (removedActive)
-			DiscardShaderCacheManifestLocked();
-
-		if (removedActive && removedPrevious && removedSwap)
-			logger::info("Deleted disk cache and rollback cache");
+		if (!removedPrevious || !removedSwap)
+			result = ResetDisposition::CommittedDegraded;
 
 		heldMismatchDefines.clear();
 		rollbackState.Publish({});
+		if (result == ResetDisposition::Complete)
+			logger::info("Cleared active and rollback shader caches");
+		else
+			logger::warn("Active shader cache reset committed with incomplete cleanup or degraded storage");
+		return result;
 	}
 
 	static std::string CacheFamilyNames(const std::vector<std::filesystem::path>& paths)
@@ -5412,7 +5398,8 @@ namespace SIE
 		// The boot admission result publishes the immutable rejected runtime along with the issue.
 		if (a_rejectedRuntime)
 			*a_rejectedRuntime = issue == Util::ShaderCachePack::InstallationIssue::WrongRuntime ?
-			                         std::string_view(packs.rejectedRuntime) : std::string_view{};
+			                         std::string_view(packs.rejectedRuntime) :
+			                         std::string_view{};
 		return issue;
 	}
 
@@ -5424,9 +5411,6 @@ namespace SIE
 		// It is based on superseded committed bytes, never on total pack size.
 		CompactShaderPacksIfNeeded();
 
-		CSimpleIniA ini;
-		ini.SetUnicode();
-		ini.LoadFile((DiskCachePath() / L"Info.ini").c_str());
 		heldMismatchDefines.clear();
 
 		const bool managedPacks = ManagedShaderPackLayoutInstalled();
@@ -5438,9 +5422,26 @@ namespace SIE
 		}
 		if (!managedPacks)
 			RefreshPreviousDiskCacheInfo(state);
+
+		CSimpleIniA ini;
+		if (!LoadDiskCacheInfo(DiskCachePath(), ini)) {
+			using Util::CacheInvalidation::CacheInfoFailure;
+			const auto failure = managedPacks ? CacheInfoFailure::Unreadable :
+			                                    Util::CacheInvalidation::ClassifyCacheInfoFailure(DiskCachePath());
+			if (failure == CacheInfoFailure::ColdStart) {
+				logger::info("[ShaderCacheAction] action=startup-validation result=cold-start reason=no-cache");
+			} else if (failure == CacheInfoFailure::MissingMetadata) {
+				if (DeleteActiveDiskCache(state))
+					logger::warn("[ShaderCacheAction] action=startup-invalidation result=full-wipe reason=missing-cache-info");
+			} else {
+				state.flags.diskCacheHeld = true;
+				logger::warn("[ShaderCacheAction] action=startup-validation result=memory-only reason=cache-info-unreadable diskCacheAction=preserve");
+			}
+			rollbackState.Publish(std::move(state));
+			return;
+		}
+
 		state.cacheMismatches = ClassifyCacheInfo(ini);
-		heldMismatchDefines = GetDefinesForMismatches(state.cacheMismatches, CacheMismatch::Kind::EnabledFlip);
-		const auto scopedAbiMismatchDefines = GetDefinesForMismatches(state.cacheMismatches, CacheMismatch::Kind::FeatureShaderAbi);
 
 		if (state.cacheMismatches.empty()) {
 			logger::info("[ShaderCacheAction] action=startup-validation result=reuse reason=contracts-match");
@@ -5461,13 +5462,12 @@ namespace SIE
 				state.cacheMismatches.size());
 			WriteDiskCacheInfo();
 			state.cacheMismatches.clear();
-			heldMismatchDefines.clear();
 			rollbackState.Publish(std::move(state));
 			return;
 		}
 
-		const bool onlyEnabledFlips = OnlyEnabledFlips(state.cacheMismatches);
-		if (onlyEnabledFlips) {
+		if (OnlyEnabledFlips(state.cacheMismatches)) {
+			heldMismatchDefines = GetDefinesForMismatches(state.cacheMismatches, CacheMismatch::Kind::EnabledFlip);
 			if (HasMissingOrFailedFeature(state.cacheMismatches, true)) {
 				state.flags.diskCacheHeld = true;
 				logger::info("Disk cache HELD (not deleted): a previously cached feature is missing or failed to load; compiling memory-only this session");
@@ -5511,13 +5511,12 @@ namespace SIE
 			[](const CacheMismatch& mismatch) {
 				return mismatch.kind == CacheMismatch::Kind::FeatureShaderAbi;
 			});
-		if (onlyScopedFeatureAbis && PartialInvalidation(scopedAbiMismatchDefines)) {
+		if (onlyScopedFeatureAbis && PartialInvalidation(GetDefinesForMismatches(state.cacheMismatches, CacheMismatch::Kind::FeatureShaderAbi))) {
 			WriteDiskCacheInfo();
-		} else {
+		} else if (DeleteActiveDiskCache(state)) {
 			logger::warn(
-				"[ShaderCacheAction] action=startup-invalidation result=full-wipe mismatchCount={} reason=global-contract-or-compiler",
-				state.cacheMismatches.size());
-			DeleteActiveDiskCache();
+				"[ShaderCacheAction] action=startup-invalidation result=full-wipe mismatchCount={} reason={}",
+				state.cacheMismatches.size(), onlyScopedFeatureAbis ? "partial-invalidation-failed" : "global-contract-or-compiler");
 		}
 		rollbackState.Publish(std::move(state));
 	}
@@ -5532,8 +5531,10 @@ namespace SIE
 		const bool committedFeatureSetBackup = state.flags.featureSetCacheBackedUp;
 		auto committedPreviousCacheMismatches = committedFeatureSetBackup ? state.cacheMismatches : std::vector<CacheMismatch>{};
 
-		if (!state.flags.featureSetCacheBackedUp && !PartialInvalidation(heldMismatchDefines))
-			DeleteActiveDiskCache();
+		if (!committedFeatureSetBackup && !PartialInvalidation(heldMismatchDefines) && !DeleteActiveDiskCache(state)) {
+			rollbackState.Publish(std::move(state));
+			return;
+		}
 
 		state.flags.diskCacheHeld = false;
 		rollbackState.Publish(state);
@@ -5699,35 +5700,27 @@ namespace SIE
 		return true;
 	}
 
-	void ShaderCache::AcceptCacheRebuild()
+	bool ShaderCache::AcceptCacheRebuild()
 	{
 		std::lock_guard lifecycleLock(cacheLifecycleMutex);
 		auto state = GetRollbackState();
-		if (!state.flags.diskCacheHeld)
-			return;
-		if (ManagedShaderPackLayoutPresent() && !ManagedShaderPackLayoutInstalled()) {
-			logger::warn("Cannot rebuild an invalid managed shader pack layout; repair the installed pack files before restarting");
-			return;
-		}
-		const auto clearReason = !state.cacheMismatches.empty() && OnlyEnabledFlips(state.cacheMismatches) ?
-		                             ClearReason::FeatureChange :
-		                             ClearReason::Explicit;
+		if (!state.CanAcceptRebuild() || ManagedShaderPackLayoutPresent())
+			return false;
 
-		if (!PartialInvalidation(heldMismatchDefines))
-			DeleteActiveDiskCache();
+		if (!PartialInvalidation(heldMismatchDefines) && !DeleteActiveDiskCache(state)) {
+			rollbackState.Publish(std::move(state));
+			return false;
+		}
 
 		heldMismatchDefines.clear();
 		WriteDiskCacheInfo();
 		state.flags.diskCacheHeld = false;
-		state.flags.featureSetChanged = false;
-		state.flags.featureSetRevertPending = false;
-		state.flags.featureSetCacheBackedUp = false;
-		state.flags.featureSetCacheSelectivelySeeded = false;
 		state.cacheMismatches.clear();
 		RefreshPreviousDiskCacheInfo(state);
 		rollbackState.Publish(std::move(state));
-		Clear(clearReason);
+		Clear(ClearReason::FeatureChange);
 		logger::info("Cache rebuild accepted: rebuilding disk cache for the current feature set");
+		return true;
 	}
 
 	void ShaderCache::WriteDiskCacheInfo()

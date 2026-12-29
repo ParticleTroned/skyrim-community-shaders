@@ -46,6 +46,7 @@ namespace Util
 namespace Util::ShaderCachePack
 {
 	enum class InstallationIssue;
+	enum class ResetDisposition;
 }
 
 namespace ShaderConstants
@@ -525,7 +526,8 @@ namespace SIE
 			bool a_flushManifest = false,
 			std::optional<Util::ShaderContentReuse::Identity> a_contentIdentity = std::nullopt);
 		void SetSaveLoadDiskPersistenceBlocked(bool a_blocked);
-		void DeleteDiskCache();
+		/** @brief Clear disk caches and report whether the active reset and cleanup succeeded. */
+		Util::ShaderCachePack::ResetDisposition DeleteDiskCache();
 		void ValidateDiskCache();
 		void CommitFeatureSetChange();
 		bool RestorePreviousDiskCache();
@@ -552,7 +554,8 @@ namespace SIE
 		{
 			return isDiskCache.load(std::memory_order_acquire) && GetRollbackFlags().AllowsDiskCache();
 		}
-		void AcceptCacheRebuild();
+		/** @brief Rebuild for a held feature selection if invalidation succeeds. */
+		bool AcceptCacheRebuild();
 
 		bool IsSkipUnchangedShaders() const;
 		void SetSkipUnchangedShaders(bool value);
@@ -1245,7 +1248,7 @@ namespace SIE
 		void ProcessCompilationSet(std::stop_token stoken, SIE::ShaderCompilationTask task);
 		void ProcessDeferredDiskWrites(std::stop_token stoken);
 		bool BackupActiveDiskCache(const std::vector<std::string>& a_changedDefines, RollbackState& a_state);
-		void DeleteActiveDiskCache();
+		bool DeleteActiveDiskCache(RollbackState& a_state);
 		void RefreshPreviousDiskCacheInfo(RollbackState& a_state,
 			std::optional<std::vector<CacheMismatch>> a_retained = std::nullopt);
 

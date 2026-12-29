@@ -896,7 +896,7 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		} else if (isDiskCacheHeld) {
 			ImGui::TextColored(Util::Colors::GetWarning(), "%s",
 				"Saved shader cache cannot be used.\n"
-				"A required feature is missing or failed to load.");
+				"Compiling shaders in memory for this session.");
 		}
 		if (loadFailureCount) {
 			const auto issueMessage = fmt::format(

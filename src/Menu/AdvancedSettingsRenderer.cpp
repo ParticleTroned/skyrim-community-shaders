@@ -142,6 +142,11 @@ void AdvancedSettingsRenderer::RenderShaderCacheStatus()
 
 	const char* summaryText = "A previous cache is available. Restore it if you want to go back to the earlier feature setup.";
 	const char* actionText = "To go back, restore the previous cache and restart:";
+	if (cacheHeld && !rollback.CanAcceptRebuild()) {
+		Util::Text::WrappedWarning("CSX could not read or reset the shader cache.");
+		ImGui::TextWrapped("Shaders will compile in memory. Check access to Data/ShaderCache and restart to enable disk caching.");
+		return;
+	}
 	if (cacheHeld) {
 		summaryText = "Saved shader cache cannot be used because a required feature is missing or failed to load.";
 		actionText = "Check CSX > Feature Issues if present. Fix the install and restart to use the saved cache, or rebuild for this setup if the change was intentional:";

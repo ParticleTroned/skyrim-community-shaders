@@ -1,3 +1,7 @@
+#ifdef NDEBUG
+#	undef NDEBUG
+#endif
+
 #include "Utils/CacheInvalidation.h"
 
 #include <cassert>

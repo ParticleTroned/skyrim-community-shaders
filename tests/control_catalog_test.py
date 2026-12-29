@@ -176,6 +176,11 @@ void DrawSettings() { Util::Widgets::Checkbox("Skip a light's own flame holder",
         for label, destination in expected.items():
             self.assertEqual([(e["page"], e["section"]) for e in entries if e["label"] == label], [destination], label)
         self.assertFalse(any(e["page"] == "VR" and e["section"] in ("layout", "controls", "diagnostics") for e in entries))
+        vr = [e for e in entries if e["page"] == "VR"]
+        self.assertEqual([e["section"] for e in vr if e["label"] == "Shared FOV Mask"], ["fov"])
+        for label in ("Lighting Auxiliary Detail", "SSR Raymarch", "Water Parallax Detail",
+                      "Wetterness Dynamic Detail", "Dynamic Cubemap Cadence", "Low-Visibility Cubemap Throttle"):
+            self.assertEqual([e["section"] for e in vr if e["label"] == label], ["fov-effects"], label)
 
 
     def test_screenshot_binding_has_one_editor(self):

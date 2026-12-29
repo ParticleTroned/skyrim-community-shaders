@@ -11,6 +11,7 @@ namespace
 	struct Fixture
 	{
 		State state;
+		globals::ShaderCache shaderCache;
 		FixtureRenderer renderer;
 		std::array<ID3D11Texture2D, 2> inputs, outputs;
 		std::array<ID3D11UnorderedAccessView, 2> inputViews, outputViews;
@@ -23,6 +24,7 @@ namespace
 		explicit Fixture(Method method = Method::kDLSS)
 		{
 			globals::state = &state;
+			globals::shaderCache = &shaderCache;
 			globals::game::renderer = &renderer;
 			physicalMenu = otherMenu = unresolvedStabilizer = false;
 			deferMask = true;
@@ -77,7 +79,7 @@ namespace
 				output->desc = outputs[eye].desc;
 			}
 		}
-		uint64_t BeginNextLoad(bool close = true)
+		static uint64_t BeginNextLoad(bool close = true)
 		{
 			auto& loading = GetVRLoadingState();
 			const auto lease = loading.LockSerial();
@@ -149,10 +151,105 @@ namespace
 		}
 	};
 
-	void CheckStartupRoundTrip(Method method)
+	void BeginConfiguredStartup(Upscaling& u)
+	{
+		u.vrStartupRenderScaleActivationEpoch = 0;
+		u.vrRenderScalePostMutationSerializationEpoch = 0;
+		u.stabilizer = u.latched = false;
+		u.presentationContract.state = Upscaling::VRRenderScaleTransitionState::Idle;
+		u.configuredProfile = {
+			.method = u.configured,
+			.qualityMode = 3,
+			.renderScaleModePreference = true,
+			.renderScaleModeEnabled = true,
+			.dlssPreset = 0,
+			.perfModeEnabled = true,
+			.fsr4RuntimeEnabled = u.configured == Method::kFSR,
+		};
+	}
+
+	void CheckConfiguredStartupOwnership()
+	{
+		const auto reject = [](auto invalidate) {
+			Fixture f;
+			auto& u = f.upscaling;
+			BeginConfiguredStartup(u);
+			invalidate(u);
+			u.BindVRInitialSaveLoadProfile();
+			Require(!u.requests && !u.vrStartupRenderScaleActivationEpoch, "Startup claimed an unavailable or already owned target");
+		};
+		reject([](auto& u) { u.vrPostLoadCompositorHoldRoute = uint32_t(Upscaling::VRPostLoadCompositorHoldRoute::InGameLoad); });
+		reject([](auto& u) { u.vrInitialLoadPresentationProtectionActive = false; });
+		reject([](auto& u) { u.configuredProfile.renderScaleModeEnabled = false; });
+		reject([](auto& u) { u.configuredProfile.qualityMode = 0; });
+		reject([](auto& u) { u.loaded = false; });
+		reject([](auto&) { globals::shaderCache->requested = false; });
+		reject([](auto& u) { u.lost = true; });
+		reject([](auto& u) { u.vrPostLoadCompositorHoldLoadingSerial = 0; });
+		reject([](auto& u) { ++u.vrPostLoadCompositorHoldLoadingSerial; });
+		reject([](auto& u) {
+			u.configured = u.configuredProfile.method = Method::kFSR;
+			u.fidelityFX.quarantined = true;
+		});
+		reject([](auto& u) { u.presentationContract.state = Upscaling::VRRenderScaleTransitionState::Applying; });
+		reject([](auto& u) { u.stabilizer = true; });
+		reject([](auto& u) { u.latched = true; });
+		reject([](auto& u) { u.pendingPerfModeRenderTargetRecreate = true; });
+		reject([](auto& u) { u.perfModeRenderTargetRecreateInProgress = true; });
+		reject([](auto& u) { u.deferredVRRenderScaleRequestPending = true; });
+		reject([](auto& u) {
+			u.pendingVRRenderScaleRequest = u.configuredProfile;
+			u.pendingVRRenderScaleRequest->pending = u.pendingVRRenderScaleRequest->directMenuEdit = true;
+			u.pendingVRRenderScaleRequest->transitionEpoch = 5;
+		});
+		const auto interrupt = [](void (*onPublished)(Upscaling&)) {
+			Fixture f;
+			auto& u = f.upscaling;
+			BeginConfiguredStartup(u);
+			u.onPublished = onPublished;
+			u.BindVRInitialSaveLoadProfile();
+			Require(u.requests == 1 && !u.vrStartupRenderScaleActivationEpoch, "A superseded request retained startup admission");
+		};
+		interrupt([](Upscaling& u) { u.pendingVRRenderScaleRequest.reset(); });
+		interrupt([](Upscaling& u) { ++u.pendingVRRenderScaleRequest->transitionEpoch; });
+		interrupt([](Upscaling& u) { ++u.vrPostLoadCompositorHoldLoadingSerial; });
+		interrupt([](Upscaling& u) { u.vrPostLoadCompositorHoldLoadingSerial = Fixture::BeginNextLoad(); });
+		interrupt([](Upscaling& u) { u.ResetVRPostLoadCompositorHoldLocked(Hold::Idle); });
+
+		Fixture saved;
+		auto& u = saved.upscaling;
+		BeginConfiguredStartup(u);
+		u.vrStartupRenderScaleActivationEpoch = 8;
+		u.BindVRInitialSaveLoadProfile();
+		Require(!u.requests && u.IsVRStartupRenderScaleRequest(8), "A duplicate notification replaced the startup owner");
+		u.vrStartupRenderScaleActivationEpoch = 0;
+		u.pendingVRRenderScaleRequest = u.configuredProfile;
+		u.pendingVRRenderScaleRequest->pending = true;
+		u.pendingVRRenderScaleRequest->transitionEpoch = 7;
+		u.BindVRInitialSaveLoadProfile();
+		Require(!u.requests && u.IsVRStartupRenderScaleRequest(7), "Saved profile lost its existing startup epoch");
+	}
+
+	void CheckStartupRoundTrip(Method method, bool configured = false)
 	{
 		Fixture fixture(method);
 		auto& u = fixture.upscaling;
+		if (configured) {
+			BeginConfiguredStartup(u);
+			u.fidelityFX.quarantined = method == Method::kDLSS;
+			u.BindVRInitialSaveLoadProfile();
+			Require(u.requests == 1 && u.pendingVRRenderScaleRequest && u.IsVRStartupRenderScaleRequest(4) &&
+						ShouldBlockVRRenderScaleBootLatchForPendingWork(u),
+				"Configured startup did not reserve a single physical latch");
+			const auto& target = *u.pendingVRRenderScaleRequest;
+			Require(target.method == method && target.renderScaleModeEnabled && target.qualityMode == 3 &&
+						target.dlssPreset == 0 && target.fsr4RuntimeEnabled == (method == Method::kFSR),
+				"Startup changed the configured render-scale target");
+			u.vrRenderScalePostMutationSerializationEpoch = target.transitionEpoch;
+			u.pendingVRRenderScaleRequest.reset();
+			u.latched = true;
+			u.presentationContract.state = Upscaling::VRRenderScaleTransitionState::Stabilizing;
+		}
 		Require(u.CanActivateVRRenderScaleDuringStartupGrace(4), "Current startup epoch was not admitted");
 		Require(!u.ShouldClearHMDMaskInPhase(Phase::SubmitStageInput), "Ordinary phase gate bypassed startup deferral before proof");
 		Require(u.SanitizeInput(0, true, true, 0) && u.inputDeferralBypasses == 1, "Startup proof did not authorize private input sanitation");
@@ -426,6 +523,9 @@ namespace
 int main()
 {
 	try {
+		CheckConfiguredStartupOwnership();
+		CheckStartupRoundTrip(Method::kDLSS, true);
+		CheckStartupRoundTrip(Method::kFSR, true);
 		CheckStartupRoundTrip(Method::kDLSS);
 		CheckStartupRoundTrip(Method::kFSR);
 		CheckSanitationRejections();

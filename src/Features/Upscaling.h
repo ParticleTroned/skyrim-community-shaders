@@ -4074,6 +4074,8 @@ private:
 	};
 	ReleasedStartupMask vrReleasedStartupMask;  // Protected by vrPostLoadCompositorHoldMutex.
 	VRVendorRelatchPolicy::StartupDestination vrStartupDestination;
+	/** Bind the first save's configured profile to its protected stereo handoff. */
+	void BindVRInitialSaveLoadProfile();
 	void ObserveVRStartupDestination();
 	[[nodiscard]] bool IsVRStartupWorldReady(uint64_t a_epoch, uint64_t a_loadingSerial) const;
 	[[nodiscard]] bool IsVRStartupActivationSafe(uint64_t a_epoch) const;

@@ -44,7 +44,6 @@
         "UseMonochromeIcons": true,
         "ShowFooter": false,
         "TooltipHoverDelay": 0.5,
-        "BackgroundBlurEnabled": false,
         "Palette": {
             "Background": [0.98, 0.98, 0.98, 0.9],
             "Text": [0.08, 0.08, 0.08, 1.0],

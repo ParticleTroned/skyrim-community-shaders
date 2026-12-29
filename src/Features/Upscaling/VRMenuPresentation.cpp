@@ -34,6 +34,7 @@
 #include "RE/R/RaceSexMenu.h"
 #include "RE/S/StatsMenu.h"
 #include "RE/U/UIMessageQueue.h"
+#include "ShaderCache.h"
 #include "State.h"
 #include "Utils/ComIdentity.h"
 #include "Utils/D3D.h"
@@ -1159,37 +1160,29 @@ namespace UpscalingDetail
 		       a_upscaling.IsVRNativeRestorePresentationGuardActive();
 	}
 
+	bool CanQueueVRRenderScaleActivation(const Upscaling& a_upscaling, Upscaling::UpscaleMethod a_method)
+	{
+		return !a_upscaling.IsSubmitStageDeviceLost() && !a_upscaling.IsVRRelatchQueued() &&
+		       !a_upscaling.IsPerfModeRenderTargetRecreateInProgress() &&
+		       FSRHostLifecyclePolicy::CanQueueHostActivation(
+				   a_upscaling.fidelityFX.IsHostFSRStateQuarantined(), a_method == Upscaling::UpscaleMethod::kFSR);
+	}
+
 	bool ShouldQueueDeferredVRRenderScaleActivation(const Upscaling& a_upscaling)
 	{
-		if (!CanStartVRRenderScaleRuntime(a_upscaling))
+		if (!CanStartVRRenderScaleRuntime(a_upscaling) || a_upscaling.IsOpenCompositeUpscalingBlocked())
 			return false;
 
-		if (a_upscaling.IsOpenCompositeUpscalingBlocked())
+		const auto method = a_upscaling.GetConfiguredUpscaleMethodForTransition();
+		if (!CanQueueVRRenderScaleActivation(a_upscaling, method))
 			return false;
-
-		if (!FSRHostLifecyclePolicy::CanQueueHostActivation(
-				a_upscaling.fidelityFX.IsHostFSRStateQuarantined(),
-				a_upscaling.GetConfiguredUpscaleMethodForTransition() ==
-					Upscaling::UpscaleMethod::kFSR)) {
-			return false;
-		}
-
-		if (a_upscaling.IsVRRelatchQueued() ||
-			a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
-			a_upscaling.HasPendingVRUpscalingTransition()) {
-			return false;
-		}
 
 		const auto& boot = a_upscaling.perfMode.GetBootSnapshot();
 		if (boot.valid && boot.active)
 			return false;
 
-		if (!a_upscaling.GetPerfModeRequested() || !a_upscaling.perfMode.HasKnownHMDSize())
-			return false;
-
-		return a_upscaling.perfMode.IsEligible(
-			a_upscaling.settings,
-			a_upscaling.GetConfiguredUpscaleMethodForTransition());
+		return a_upscaling.GetPerfModeRequested() && a_upscaling.perfMode.HasKnownHMDSize() &&
+		       !a_upscaling.HasPendingVRUpscalingTransition() && a_upscaling.perfMode.IsEligible(a_upscaling.settings, method);
 	}
 
 	bool QueueDeferredVRRenderScaleActivationIfReady(Upscaling& a_upscaling)
@@ -4569,6 +4562,48 @@ void Upscaling::NotifyGamePreLoadStarted(bool a_initialProcessSaveLoad)
 		loadingSerial);
 }
 
+void Upscaling::BindVRInitialSaveLoadProfile()
+{
+	const auto loadingSerial = GetVRLoadingState().Serial();
+	const auto canBindLocked = [&]() {
+		return vrInitialSaveLoadHold && !vrStartupRenderScaleActivationEpoch.load(std::memory_order_relaxed) &&
+		       GetVRLoadingState().Serial() == loadingSerial && IsVRPostLoadCompositorHoldOwnedByLoadingSerial(loadingSerial);
+	};
+	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
+	{
+		const std::scoped_lock lock(vrPostLoadCompositorHoldMutex);
+		vrInitialSaveLoadHold = IsVRInitialLoadPresentationProtectionActive() &&
+		                        static_cast<VRPostLoadCompositorHoldRoute>(vrPostLoadCompositorHoldRoute.load(std::memory_order_relaxed)) ==
+		                            VRPostLoadCompositorHoldRoute::MainMenuLoad;
+		if (!canBindLocked())
+			return;
+	}
+
+	const auto profile = GetPendingVRRenderScaleDesiredProfile();
+	if (profile.directMenuEdit || profile.origin != VRUpscalingTransitionOrigin::CSMenu ||
+		!IsVRRenderScaleDesiredProfileActive(profile, profile.method))
+		return;
+
+	auto epoch = profile.transitionEpoch;
+	if (!profile.HasPendingSettings()) {
+		// Unchanged settings have no queued edit. Give them one owner before OpenVR can latch boot sizing.
+		if (!loaded || !globals::shaderCache || !globals::shaderCache->IsEnableRequested() ||
+			ReadVRRenderScaleState() != VRRenderScaleTransitionState::Idle || deferredVRRenderScaleRequestPending.load(std::memory_order_acquire) ||
+			!CanQueueVRRenderScaleActivation(*this, profile.method) || IsVRRenderScaleModeLatched() || IsVRFpsStabilizerSyncActive())
+			return;
+		const auto request = QueueVRRenderScaleRequest(profile.method, profile.renderScaleModePreference,
+			profile.qualityMode, profile.dlssPreset, profile.fsr4RuntimeEnabled);
+		if (!request.Published())
+			return;
+		epoch = request.transitionEpoch;
+	}
+
+	// Hold cleanup and request consumption must not transfer early admission to another load or edit.
+	const auto lock = GetVRLoadingState().LockSerial(vrPostLoadCompositorHoldMutex, pendingVRRenderScaleRequestMutex);
+	if (canBindLocked() && pendingVRRenderScaleRequest && pendingVRRenderScaleRequest->transitionEpoch == epoch)
+		vrStartupRenderScaleActivationEpoch.store(epoch, std::memory_order_release);
+}
+
 void Upscaling::NotifyGameLoadStarted(
 	bool a_newGame,
 	bool a_initialProcessSaveLoad)
@@ -4622,19 +4657,8 @@ void Upscaling::NotifyGameLoadStarted(
 		NotifyVRPostLoadCompositorLoadingMenuClosed(
 			GetVRLoadingState().Serial());
 	}
-	if (a_initialProcessSaveLoad && !a_newGame) {
-		// Bind the saved request and cover together. Neither a later edit nor a new hold may inherit it.
-		const std::scoped_lock lock(vrPostLoadCompositorHoldMutex, pendingVRRenderScaleRequestMutex);
-		vrInitialSaveLoadHold = IsVRInitialLoadPresentationProtectionActive() &&
-		                        static_cast<VRPostLoadCompositorHoldRoute>(vrPostLoadCompositorHoldRoute.load(std::memory_order_relaxed)) ==
-		                            VRPostLoadCompositorHoldRoute::MainMenuLoad;
-		const auto& profile = pendingVRRenderScaleRequest;
-		if (vrInitialSaveLoadHold && profile && profile->pending && !profile->directMenuEdit &&
-			profile->origin == VRUpscalingTransitionOrigin::CSMenu &&
-			IsVRRenderScaleDesiredProfileActive(*profile, profile->method)) {
-			vrStartupRenderScaleActivationEpoch.store(profile->transitionEpoch, std::memory_order_release);
-		}
-	}
+	if (a_initialProcessSaveLoad && !a_newGame)
+		BindVRInitialSaveLoadProfile();
 	TraceVRRaceSexStartupSignal(a_newGame ? "notify-new-game" : "notify-post-load", true);
 	if (a_newGame && ShouldEmitUpscalingDiagLogs())
 		logger::debug(

@@ -3,6 +3,7 @@
 // GPU dispatch and vendor observations are injected; admission, repair proof,
 // candidate scheduling and accepted stereo publication compile from production.
 
+#include "Features/Upscaling/FSRHostLifecyclePolicy.h"
 #include "Features/Upscaling/VRLoadingState.h"
 #include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/Upscaling/VRRenderScaleTransitionTypes.h"
@@ -116,6 +117,12 @@ struct FixtureRenderer
 };
 namespace globals
 {
+	struct ShaderCache
+	{
+		bool requested = true;
+		bool IsEnableRequested() const { return requested; }
+	};
+	inline ShaderCache* shaderCache = nullptr;
 	inline State* state = nullptr;
 	namespace game
 	{
@@ -177,6 +184,8 @@ namespace VRRenderScaleDevBenchBridge
 struct Upscaling
 {
 	using UpscaleMethod = UpscalingContracts::UpscaleMethod;
+	using VRUpscalingTransitionOrigin = UpscalingContracts::VRUpscalingTransitionOrigin;
+	using VRRenderScaleDesiredProfile = UpscalingContracts::VRRenderScaleDesiredProfile;
 	using VRRenderScaleTransitionState = UpscalingContracts::VRRenderScaleTransitionState;
 	using VRRenderScalePresentationObservation = UpscalingContracts::VRRenderScalePresentationObservation<>;
 	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
@@ -223,9 +232,46 @@ struct Upscaling
 	bool IsRenderDocUpscalingBlocked() const { return false; }
 	bool IsVRRelatchQueued() const { return pendingPerfModeRenderTargetRecreate.load(); }
 	bool IsPerfModeRenderTargetRecreateInProgress() const { return perfModeRenderTargetRecreateInProgress.load(); }
-	bool HasPendingVRUpscalingTransition() const { return pendingTransition; }
+	bool HasPendingVRUpscalingTransition() const { return pendingTransition || pendingVRRenderScaleRequest.has_value(); }
+	bool HasVRNativeRestoreGuardEpoch() const { return false; }
+	bool IsVRNativeRestorePresentationGuardActive() const { return false; }
+	struct
+	{
+		bool quarantined = false;
+		bool IsHostFSRStateQuarantined() const { return quarantined; }
+	} fidelityFX;
+	bool loaded = true, stabilizer = true;
+	std::atomic_bool deferredVRRenderScaleRequestPending{ false };
+	std::recursive_mutex perfModeRenderTargetRecreateQueueMutex;
+	std::mutex pendingVRRenderScaleRequestMutex;
+	std::optional<VRRenderScaleDesiredProfile> pendingVRRenderScaleRequest;
+	VRRenderScaleDesiredProfile configuredProfile;
+	unsigned requests = 0;
+	void (*onPublished)(Upscaling&) = nullptr;
+	VRRenderScaleDesiredProfile GetPendingVRRenderScaleDesiredProfile() const { return pendingVRRenderScaleRequest.value_or(configuredProfile); }
+	UpscalingContracts::VRRenderScaleRequestQueueResult QueueVRRenderScaleRequest(
+		UpscaleMethod method, bool enabled, uint32_t quality, uint32_t preset, bool fsr4)
+	{
+		++requests;
+		pendingVRRenderScaleRequest = VRRenderScaleDesiredProfile{
+			.pending = true,
+			.requestID = requests,
+			.transitionEpoch = 4,
+			.method = method,
+			.qualityMode = quality,
+			.renderScaleModePreference = enabled,
+			.renderScaleModeEnabled = enabled,
+			.dlssPreset = preset,
+			.perfModeEnabled = enabled,
+			.fsr4RuntimeEnabled = fsr4,
+		};
+		if (onPublished)
+			onPublished(*this);
+		return { UpscalingContracts::VRRenderScaleRequestQueueDisposition::Published, requests, 4 };
+	}
+	void BindVRInitialSaveLoadProfile();
 	bool IsVRRenderScaleTransitionEpochCurrent(uint64_t epoch) const { return presentationContract.targetEpoch == epoch; }
-	bool IsVRFpsStabilizerSyncActive() const { return true; }
+	bool IsVRFpsStabilizerSyncActive() const { return stabilizer; }
 	bool HasLiveVRRenderScaleProviderNeutralRecoveryWorker() const { return false; }
 	void ClearVRRenderScalePreMutationNativeFallback() {}
 	bool TryRetireVRRenderScalePostMutationSerializationLocked() { return true; }
@@ -335,6 +381,7 @@ inline bool IsVendorUpscalingMethod(Upscaling::UpscaleMethod method)
 {
 	return method == Upscaling::UpscaleMethod::kDLSS || method == Upscaling::UpscaleMethod::kFSR;
 }
+inline bool IsRenderScaleQualityMode(uint32_t quality) { return quality != 0; }
 inline bool HasPendingVRVendorRuntimeReset(const Upscaling& upscaling, Upscaling::UpscaleMethod) { return upscaling.vendorReset; }
 inline bool HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(const Upscaling&) { return unresolvedStabilizer; }
 inline bool ShouldDeferVRLoadingPresentationMaskRepair(const Upscaling&, const State*) { return deferMask; }

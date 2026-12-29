@@ -202,8 +202,12 @@ void CheckVRProfileImport(const std::filesystem::path& root)
 	const Json schema{ { "ScreenSpaceGI", { { "AOPower", 1.0 } } } };
 	const Json appearance{ { "AOPower", 1.25 } };
 	const Json saved{ { "AOPower", 1.25 }, { "EnableVanillaSSAO", false } };
-	const Json preferences{ { "Performance Overlay", { { "ShowPreFGFrameTimeGraph", true } } } };
+	const Json preferences{
+		{ "Performance Overlay", { { "ShowPreFGFrameTimeGraph", true } } },
+		{ "Menu", { { "SelectedThemePreset", "" }, { "Theme", { { "ShowFooter", true } } } } }
+	};
 	auto previous = preferences;
+	previous["Menu"]["Theme"]["BackgroundBlurEnabled"] = false;
 	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = true;
 	const auto descriptor = root / "VRModlist" / ModlistSettings::FileName;
 	Save(descriptor, { { "format", "CSX.ModlistSettings" }, { "version", 1 }, { "interface", previous } });
@@ -233,6 +237,29 @@ void CheckVRProfileImport(const std::filesystem::path& root)
 				ReadProfileDocument(root / "UpdatedVR" / "Baseline" / "ScreenSpaceGI.json") == appearance &&
 				!ReadProfileDocument(root / "UpdatedVR" / "InteriorOnly" / "ScreenSpaceGI.json").contains("EnableVanillaSSAO"),
 		"Re-export writes only supported VR controls");
+	previous["Menu"]["Theme"]["BackgroundBlurEnabled"] = true;
+	Require(ResolveInterface(Json::object(), Json::object(), previous, preferences) == preferences,
+		"Root settings retain supported theme fields after migration");
+	const Json preset{ { "Menu", { { "SelectedThemePreset", "Default" } } } };
+	auto legacyPreset = preset;
+	legacyPreset["Menu"]["Theme"]["BackgroundBlurEnabled"] = true;
+	Require(ModlistSettings::PortableInterface(ModlistSettings::ReadInterface(legacyPreset, preferences)) == preset,
+		"A retired flag alone must not replace the selected preset with a custom theme");
+	for (const auto& invalid : { Json{ { "BackgroundBlurEnabled", 1 } }, Json{ { "UnknownThemeKey", false } } }) {
+		auto malformed = preferences;
+		malformed["Menu"]["Theme"] = invalid;
+		Require(!ModlistSettings::ValidateInterface(malformed, preferences, error) &&
+					error.ends_with("/Menu/Theme/" + invalid.begin().key()),
+			"Theme errors identify the unsupported field");
+		Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", malformed } } } });
+		Require(!ReadLookPack(root, "VRSettings", schema, preferences).IsCompatible(),
+			"Malformed or unknown theme fields are still rejected");
+	}
+	for (const auto& section : { Json::object(), Json::array(), Json(true), Json{ { "UnownedKey", 42 } } }) {
+		const Json invalid{ { "Menu", section } };
+		Require(!ModlistSettings::ValidateInterface(invalid, invalid, error),
+			"Only nonempty, owned interface sections are valid even if the schema contains the field");
+	}
 	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = 1;
 	Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", previous } } } });
 	Require(!ReadLookPack(root, "VRSettings", schema, preferences).IsCompatible(),

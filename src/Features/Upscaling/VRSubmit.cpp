@@ -2322,10 +2322,10 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 												 const VRSubmitSourceRegion& targetSourceRegion) {
 		const bool ordinaryClear = ShouldClearHMDMaskInPhase(HMDMaskClearPhase::SubmitStageInput);
 		bool inputMaskCleared = false;
-		if (depth.depthSRV && targetEyeIndex < 2u &&
-			vrIntermediateColorIn[targetEyeIndex] &&
-			vrIntermediateColorIn[targetEyeIndex]->uav &&
-			(ordinaryClear || canClearStartupInput(targetEyeIndex, targetSourceRegion))) {
+		const bool inputsReady = depth.depthSRV && targetEyeIndex < 2u &&
+		                         vrIntermediateColorIn[targetEyeIndex] && vrIntermediateColorIn[targetEyeIndex]->uav;
+		const bool clearAllowed = inputsReady && (ordinaryClear || canClearStartupInput(targetEyeIndex, targetSourceRegion));
+		if (clearAllowed) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			VRRenderScaleDevBenchBridge::RecordSubmitFreshnessWork(
 				VRRenderScaleDevBenchBridge::SubmitFreshnessWork::InputSanitizationEyes,
@@ -2347,10 +2347,14 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		}
 		if (!inputMaskCleared) {
 			static bool loggedSubmitStageInputMaskFailure[2] = {};
+			const auto reason = !inputsReady  ? "missing input" :
+			                    !clearAllowed ? "mask proof unavailable" :
+			                                    "clear failed";
 			LogWarnOnceFmt(
 				loggedSubmitStageInputMaskFailure[std::min(targetEyeIndex, 1u)],
-				"[Upscaling][HAM] Submit-stage input sanitization was unavailable for eye {}; using the original compositor submission.",
-				targetEyeIndex);
+				"[Upscaling][HAM] Submit-stage input sanitization was unavailable for eye {} ({}, epoch={} generation={} startup={}). Deferring to compositor fallback.",
+				targetEyeIndex, reason,
+				activeTransitionEpoch, activeContractGeneration, IsVRStartupRenderScaleRequest(activeTransitionEpoch));
 			return false;
 		}
 		return !MarkSubmitStageDeviceLostIfDeviceRemoved(

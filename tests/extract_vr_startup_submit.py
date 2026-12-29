@@ -49,6 +49,11 @@ def extract(root: Path, output: Path) -> None:
 
     methods = "std::optional<VRSubmitStageMaskRepairProof>\n" + production("ValidateVRSubmitStageMaskRepairContract(")
     methods += "\n" + "\n".join(production(signature) for signature in (
+        "bool IsRenderScaleMethodEligible(",
+        "bool IsVRRenderScaleDesiredProfileActive(\n",
+        "bool ShouldBlockVRRenderScaleBootLatchForPendingWork(",
+        "bool CanQueueVRRenderScaleActivation(",
+        "void Upscaling::BindVRInitialSaveLoadProfile(",
         "bool Upscaling::IsVRStartupRenderScaleRequest(",
         "uint64_t Upscaling::GetVRStartupActivationBudgetMs(",
         "bool Upscaling::IsVRStartupWorldReady(",

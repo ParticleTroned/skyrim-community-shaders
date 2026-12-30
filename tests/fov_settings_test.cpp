@@ -13,6 +13,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 using json = nlohmann::json;
@@ -180,7 +181,7 @@ namespace globals
 	inline Menu ui;
 	inline State* state = &storage;
 	inline Menu* menu = &ui;
-		namespace features
+	namespace features
 	{
 		inline Upscaling upscaling;
 		inline ScreenSpaceGI screenSpaceGI;
@@ -230,8 +231,11 @@ namespace Util
 
 namespace MenuUI
 {
+	unsigned shadowNotices = 0;
 	bool AvailabilityNotice(const char* text)
 	{
+		if (std::string_view(text).find("Shadow") != std::string_view::npos)
+			++shadowNotices;
 		ImGui::TextWrapped("%s", text);
 		return false;
 	}
@@ -337,6 +341,7 @@ void Click(const char* label, bool blendControls = false, bool setupControls = f
 		ImGui::Begin("FOV", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 		Util::controlCenters.clear();
 		Util::setupHighlights = 0;
+		MenuUI::shadowNotices = 0;
 		if (setupControls) {
 			ImGui::GetStateStorage()->SetInt(ImGui::GetID("Manual adjustments"), manualOpen);
 			globals::features::upscaling.DrawFoveatedCalibration();
@@ -376,8 +381,11 @@ void TestUi()
 		const bool available = (bits & 1) && (bits & 2) && (bits & 8) && (bits & 16) && (bits & 32);
 		gi.settings.EnableFoveated = false;
 		shadows.bendSettings.EnableFoveated = 0;
+		up.profileQueries = 0;
 		Click("SSGI FOV");
 		Click("Screen Space Shadows FOV");
+		Require(up.loaded || up.profileQueries == 0, "Unloaded upscaling must not resolve FOV profiles");
+		Require(MenuUI::shadowNotices == (available ? 0u : 1u), "Show one reason when shadow FOV is unavailable");
 		Require(gi.settings.EnableFoveated == available && (shadows.bendSettings.EnableFoveated != 0) == available, "UI availability mismatch");
 		const auto status = FovSettingsStatus();
 		Require(status.at("ssgiAvailable") == available && status.at("screenSpaceShadowsAvailable") == available, "DevBench availability must match clickable controls");
@@ -410,6 +418,7 @@ void TestUi()
 	shadows.shadowDispatchFailed.store(true, std::memory_order_relaxed);
 	Click("Screen Space Shadows FOV");
 	const auto failedShadowStatus = FovSettingsStatus();
+	Require(MenuUI::shadowNotices == 1, "Shadow dispatch failure must not prompt the user to enable shadows");
 	Require(!shadows.IsRuntimeEnabled() && !shadows.IsFoveationActive() &&
 				failedShadowStatus.at("screenSpaceShadowsAvailable") == false &&
 				failedShadowStatus.at("screenSpaceShadowsActive") == false &&
@@ -431,13 +440,13 @@ void TestUi()
 		Click("SSGI FOV");
 		const auto status = FovSettingsStatus();
 		Require(gi.settings.EnableFoveated && status.at("ssgiSelected") == true &&
-				status.at("ssgiAvailable") == false && status.at("ssgiActive") == false,
+					status.at("ssgiAvailable") == false && status.at("ssgiActive") == false,
 			"incompatible quality keeps an editable FOV request while reporting ordinary SSGI");
 		Require(!SsgiBufferResolved(gi.settings) && gi.settings.CenterFullResMaskScale == 0.0f &&
-				status.at("ssgiBlockReason") == ScreenSpaceGIFoveation::GetBlockReasonName(gi.GetFoveationStatus().blockReason),
+					status.at("ssgiBlockReason") == ScreenSpaceGIFoveation::GetBlockReasonName(gi.GetFoveationStatus().blockReason),
 			"shader output interpretation, coverage cache and bridge reason must follow the selected route");
 		Require(gi.settings.EnableGI == (mode == 0) && gi.settings.EnableTemporalDenoiser == (mode == 1) &&
-				gi.settings.ResolutionMode == (mode == 2 ? 1 : 0) && gi.settings.EnableStereoSync == (mode == 3) && !gi.recompileFlag,
+					gi.settings.ResolutionMode == (mode == 2 ? 1 : 0) && gi.settings.EnableStereoSync == (mode == 3) && !gi.recompileFlag,
 			"FOV UI must preserve selected processing without shader recompilation");
 		Click("SSGI FOV");
 		Require(!gi.settings.EnableFoveated, "a bypassed FOV request remains switchable");
@@ -708,7 +717,7 @@ void TestShadowStereoCoverage()
 					"Stereo source protection must preserve the saved FOV request");
 				const auto status = FovSettingsStatus();
 				Require(status.at("screenSpaceShadowsSelected") == true && status.at("screenSpaceShadowsAvailable") == true &&
-						status.at("screenSpaceShadowsActive") == !stereo && shadows.IsFoveationActive() == !stereo,
+							status.at("screenSpaceShadowsActive") == !stereo && shadows.IsFoveationActive() == !stereo,
 					"Status must preserve selectable FOV requests while reporting the stereo coverage fallback");
 				if (!stereo) {
 					Require(state.centerScale == .8f && state.centerFeather == 0.0f &&
@@ -740,7 +749,7 @@ void TestShadowStereoCoverage()
 	const auto produced = [](const FoveatedShadowState& state, float x, float y, unsigned eye = 0u) {
 		const auto offset = state.centerOffsets[eye];
 		return !state.active || FoveatedCommon::MaskDistanceUV(x, y, state.centerScale,
-			state.centerHorizontalScale, offset.x, offset.y) <= 1.0f;
+									state.centerHorizontalScale, offset.x, offset.y) <= 1.0f;
 	};
 	Require(produced(fitted, .4815f, .8995f), "Blur regression receiver must remain visible");
 	// These legal rotated blur taps straddle the hard mask on a constant-depth surface.

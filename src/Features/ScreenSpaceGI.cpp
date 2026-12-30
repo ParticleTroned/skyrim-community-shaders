@@ -766,14 +766,14 @@ void ScreenSpaceGI::SetFoveationEnabled(bool a_enabled)
 void ScreenSpaceGI::DrawFoveationSettings()
 {
 	ApplyPlatformSettingOverrides(settings, false);
-	const auto profile = globals::features::upscaling.GetActiveUpscalingFoveatedProfile();
-	settings.CenterFullResMaskScale = ResolveSharedMask(settings, profile).scale;
+	const auto& upscaling = globals::features::upscaling;
+	const auto profile = upscaling.loaded ? upscaling.GetActiveUpscalingFoveatedProfile() : Upscaling::ActiveUpscalingFoveatedProfile{};
 	const bool featureRuntimeActive = loaded && IsEnabledRequested();
 	{
 		auto featureGuard = Util::DisableGuard(!featureRuntimeActive);
 		DrawOCUEffectFoveationSettings();
 	}
-	const bool foveatedAvailable = globals::features::upscaling.loaded && profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
+	const bool foveatedAvailable = upscaling.loaded && profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
 	bool foveatedEnabled = settings.EnableFoveated;
 	{
 		auto foveatedGuard = Util::DisableGuard(!featureRuntimeActive || !foveatedAvailable || settings.ExperimentalOCUEffectFoveation);
@@ -802,9 +802,10 @@ void ScreenSpaceGI::DrawFoveationSettings()
 
 	ImGui::Spacing();
 
-	settings.CenterFullResMaskScale = ResolveSharedMask(settings, profile).scale;
+	const auto mask = ResolveSharedMask(settings, profile, IsRuntimeEnabled());
+	settings.CenterFullResMaskScale = mask.scale;
 	if (settings.EnableFoveated && featureRuntimeActive)
-		ImGui::TextWrapped("%s", ResolveSharedMask(settings, profile, IsRuntimeEnabled()).status.GetDescription());
+		ImGui::TextWrapped("%s", mask.status.GetDescription());
 	DrawResourceStatus();
 }
 
@@ -1043,7 +1044,7 @@ void ScreenSpaceGI::SetupResources()
 		ocuEffectCB = nullptr;
 		try {
 			ocuEffectCB = eastl::make_unique<ConstantBuffer>(
-					ConstantBufferDesc<OCUEffectFoveation::Constants>(), "ScreenSpaceGI::OCUEffectFoveation");
+				ConstantBufferDesc<OCUEffectFoveation::Constants>(), "ScreenSpaceGI::OCUEffectFoveation");
 		} catch (const std::exception& e) {
 			logger::warn("OCU effect constants unavailable; keeping native SSGI sampling: {}", e.what());
 		}

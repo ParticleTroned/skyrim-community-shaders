@@ -243,10 +243,16 @@ namespace
 				strings.message = "custom shader request applied";
 				break;
 			case CSX::ShaderAPI::MutationAction::kSetDiskCache:
-				persistenceRelevant = true;
 				changed = cache->IsDiskCache() != mutation.boolValue;
 				cache->SetDiskCache(mutation.boolValue);
-				strings.message = "disk cache setting applied";
+				if (cache->IsDiskCache() != mutation.boolValue) {
+					changed = false;
+					status = Status::kBlocked;
+					strings.message = "disk cache metadata could not be initialized";
+				} else {
+					persistenceRelevant = true;
+					strings.message = "disk cache setting applied";
+				}
 				break;
 			case CSX::ShaderAPI::MutationAction::kSetAsyncCompilation:
 				persistenceRelevant = true;
@@ -285,9 +291,12 @@ namespace
 					} else {
 						status = Status::kBlocked;
 						strings.message = clearMemory ? "memory cache cleared, " : "";
-						strings.message += result == ResetDisposition::FailedBeforeCommit ?
-						                       "active disk cache clear failed" :
-						                       "active disk cache reset with incomplete cleanup or degraded storage";
+						if (result == ResetDisposition::FailedBeforeCommit)
+							strings.message += "active disk cache clear failed";
+						else if (result == ResetDisposition::PartiallyCommitted)
+							strings.message += "only one of the two shader packs reset";
+						else
+							strings.message += "active disk cache reset with incomplete cleanup or degraded storage";
 					}
 					break;
 				}

@@ -2134,7 +2134,7 @@ namespace
 		}
 
 		const auto profile = upscaling.loaded ? upscaling.GetActiveUpscalingFoveatedProfile() : Upscaling::ActiveUpscalingFoveatedProfile{};
-		const bool foveatedProfileActive = upscaling.IsSharedFoveatedMaskActive();
+		const bool foveatedProfileActive = profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
 		const bool ssrAvailable = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxAvailable = waterEffects.loaded;
 		const bool wetternessActive = wetterness.IsRuntimeActive();
@@ -2172,14 +2172,8 @@ namespace
 
 			drawSection("Screen-Space Effects");
 			screenSpaceShadows.DrawFoveationSettings();
-			if (!screenSpaceShadows.loaded)
-				MenuUI::AvailabilityNotice("Screen Space Shadows FOV requires Screen Space Shadows.");
-			else if (!screenSpaceShadowsRuntimeActive)
-				MenuUI::AvailabilityNotice("Screen Space Shadows FOV requires Screen Space Shadows to be enabled.");
 			ImGui::Separator();
 			screenSpaceGI.DrawFoveationSettings();
-			if (!foveatedProfileActive)
-				ImGui::TextDisabled("SSGI FOV and Screen Space Shadows FOV need active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
 
 			drawSection("Shader FOV");
 			if (!foveatedProfileActive)

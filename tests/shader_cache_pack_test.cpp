@@ -344,6 +344,12 @@ int main(int argc, char** argv)
 	static_assert(ShouldUseLoosePersistence(true, false));
 	static_assert(!ShouldUseLoosePersistence(true, true));
 	static_assert(HasRequiredInfoMetadata("CSX 3.18-VR", "shader-abi"));
+	using enum ResetDisposition;
+	static_assert(CombineLaneResets(Complete, Complete) == Complete);
+	static_assert(CombineLaneResets(Complete, CommittedDegraded) == CommittedDegraded);
+	static_assert(CombineLaneResets(FailedBeforeCommit, FailedBeforeCommit) == FailedBeforeCommit);
+	static_assert(CombineLaneResets(FailedBeforeCommit, Complete) == PartiallyCommitted);
+	static_assert(CombineLaneResets(CommittedDegraded, FailedBeforeCommit) == PartiallyCommitted);
 	static_assert(!HasRequiredInfoMetadata("", "shader-abi"));
 	static_assert(!HasRequiredInfoMetadata("CSX 3.18-VR", ""));
 	static_assert(ClassifyLayoutMembers({ false, false, false, false, false, false }) == LayoutState::Absent);

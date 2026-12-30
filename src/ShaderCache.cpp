@@ -67,6 +67,7 @@ namespace SIE
 	using ShaderPhase = CSX::ProfilerRecording::RuntimeDetail::ShaderPreparationPhase;
 	static const std::filesystem::path& DiskCachePath();
 	static const std::filesystem::path& PreviousDiskCachePath();
+	static bool WriteDiskCacheInfoLocked();
 	namespace
 	{
 		static_assert(Util::ShaderCompileFlags::Flags::kDebug == D3DCOMPILE_DEBUG);
@@ -1261,20 +1262,21 @@ namespace SIE
 
 		Util::ShaderCachePack::ResetDisposition ResetManagedShaderPacks()
 		{
+			using Util::ShaderCachePack::ResetDisposition;
 			InitializeManagedPacks();
 			auto& packs = ManagedPacks();
-			auto aggregate = Util::ShaderCachePack::ResetDisposition::Complete;
+			std::array<ResetDisposition, 2> results{};
 			for (const bool developerMode : { false, true }) {
+				auto& disposition = results[developerMode ? 1 : 0];
 				auto* store = developerMode ? packs.developer.get() : packs.optimized.get();
 				auto& available = developerMode ? packs.developerAvailable : packs.optimizedAvailable;
 				if (!store) {
-					aggregate = Util::ShaderCachePack::ResetDisposition::FailedBeforeCommit;
+					disposition = ResetDisposition::FailedBeforeCommit;
 					continue;
 				}
 				std::string error;
-				const auto disposition = store->Reset(&error);
-				if (disposition == Util::ShaderCachePack::ResetDisposition::FailedBeforeCommit) {
-					aggregate = disposition;
+				disposition = store->Reset(&error);
+				if (disposition == ResetDisposition::FailedBeforeCommit) {
 					QuarantineShaderPackLane(developerMode, error);
 					logger::error("Failed to reset {} shader pack: {}", developerMode ? "developer" : "optimized", error);
 					continue;
@@ -1285,9 +1287,7 @@ namespace SIE
 					available.store(true, std::memory_order_release);
 				else
 					QuarantineShaderPackLane(developerMode, error.empty() ? "reset reopen failed" : error);
-				if (disposition == Util::ShaderCachePack::ResetDisposition::CommittedDegraded) {
-					if (aggregate == Util::ShaderCachePack::ResetDisposition::Complete)
-						aggregate = disposition;
+				if (disposition == ResetDisposition::CommittedDegraded) {
 					logger::warn(
 						"{} shader-pack reset committed with degraded state (available={}): {}",
 						developerMode ? "Developer" : "Optimized",
@@ -1295,32 +1295,30 @@ namespace SIE
 						error);
 				}
 			}
-			return aggregate;
+			return CombineLaneResets(results[0], results[1]);
 		}
 
 		bool RemoveLooseDiskCacheEntries()
 		{
 			std::error_code error;
-			if (!std::filesystem::exists(L"Data/ShaderCache", error))
-				return !error;
 			bool success = true;
-			for (const auto& entry : std::filesystem::directory_iterator(L"Data/ShaderCache", error)) {
-				if (error)
-					return false;
-				if (entry.is_regular_file(error)) {
-					const auto filename = entry.path().filename();
-					if (entry.path().extension() == L".csxpack" ||
-						filename == L"Info.ini" || filename == L"Manifest.json" || filename == L"PackManifest.json")
-						continue;
-				}
-				std::filesystem::remove_all(entry.path(), error);
+			for (std::filesystem::directory_iterator it(DiskCachePath(), error), end; !error && it != end; it.increment(error)) {
+				const auto& path = it->path();
+				const auto filename = path.filename();
+				if (_wcsicmp(path.extension().c_str(), L".csxpack") == 0 ||
+					_wcsicmp(filename.c_str(), L"Info.ini") == 0 || _wcsicmp(filename.c_str(), L"Manifest.json") == 0 ||
+					_wcsicmp(filename.c_str(), L"PackManifest.json") == 0)
+					continue;
+				std::filesystem::remove_all(path, error);
 				if (error) {
 					success = false;
-					logger::error("Failed to remove legacy shader-cache entry {}: {}", Util::WStringToString(entry.path().wstring()), error.message());
+					logger::error("Failed to remove legacy shader-cache entry {}: {}", Util::WStringToString(path.wstring()), error.message());
 					error.clear();
 				}
 			}
-			return success;
+			if (error)
+				logger::error("Failed to enumerate legacy shader-cache entries: {}", error.message());
+			return success && !error;
 		}
 
 		bool SaveShaderBlobToDisk(
@@ -1335,6 +1333,8 @@ namespace SIE
 			const std::optional<Util::ShaderContentReuse::Identity>& a_contentIdentity = std::nullopt)
 		{
 			std::shared_lock lock{ g_diskCacheMutationMutex };
+			if (!ShaderCache::Instance().IsDiskCacheActive())
+				return false;
 			std::unique_lock standaloneLock{ g_standaloneCacheIOMutex, std::defer_lock };
 			if (a_diskPath.starts_with(L"Data/ShaderCache/Standalone/"))
 				standaloneLock.lock();
@@ -4535,6 +4535,13 @@ namespace SIE
 		if (isDiskCache.load(std::memory_order_relaxed) == value)
 			return;
 
+		// Only initialize empty storage. A saved rollback contract must survive a toggle.
+		if (value && menuLoaded.load(std::memory_order_acquire) && GetRollbackFlags().AllowsDiskCache() &&
+			!ManagedShaderPackLayoutPresent() &&
+			Util::CacheInvalidation::ClassifyCacheInfoFailure(DiskCachePath()) == Util::CacheInvalidation::CacheInfoFailure::ColdStart &&
+			!WriteDiskCacheInfoLocked())
+			return;
+
 		isDiskCache.store(value, std::memory_order_release);
 		if (!value)
 			AdvanceDiskCacheGeneration();
@@ -5140,9 +5147,10 @@ namespace SIE
 		AdvanceDiskCacheGeneration();
 
 		auto result = ResetDisposition::Complete;
-		if (ManagedShaderPackLayoutPresent()) {
+		const bool managedPacks = ManagedShaderPackLayoutPresent();
+		if (managedPacks) {
 			result = ResetManagedShaderPacks();
-			if (result == ResetDisposition::FailedBeforeCommit) {
+			if (result == ResetDisposition::FailedBeforeCommit || result == ResetDisposition::PartiallyCommitted) {
 				logger::error("Managed shader-cache clear did not commit for every lane; retaining cache metadata and lifecycle state");
 				return result;
 			}
@@ -5159,8 +5167,14 @@ namespace SIE
 		if (!removedPrevious || !removedSwap)
 			result = ResetDisposition::CommittedDegraded;
 
+		// New loose entries must have a contract before writers can repopulate the cache.
+		RollbackState state;
+		if (!managedPacks && IsDiskCache() && !WriteDiskCacheInfoLocked()) {
+			state.flags.diskCacheHeld = true;
+			result = ResetDisposition::CommittedDegraded;
+		}
 		heldMismatchDefines.clear();
-		rollbackState.Publish({});
+		rollbackState.Publish(std::move(state));
 		if (result == ResetDisposition::Complete)
 			logger::info("Cleared active and rollback shader caches");
 		else
@@ -5460,7 +5474,7 @@ namespace SIE
 			logger::info(
 				"[ShaderCacheAction] action=startup-invalidation result=pack-identity-selection mismatchCount={} reason=exact-record-contract",
 				state.cacheMismatches.size());
-			WriteDiskCacheInfo();
+			UpdateDiskCacheInfo(state);
 			state.cacheMismatches.clear();
 			rollbackState.Publish(std::move(state));
 			return;
@@ -5479,7 +5493,6 @@ namespace SIE
 			state.flags.featureSetRevertPending = false;
 			rollbackState.Publish(state);
 			if (BackupActiveDiskCache(heldMismatchDefines, state)) {
-				state.flags.diskCacheHeld = false;
 				state.flags.featureSetCacheBackedUp = true;
 				// The validated pre-change cache remains a restore candidate even
 				// before MO2 exposes its new path to compatibility discovery.
@@ -5489,7 +5502,8 @@ namespace SIE
 						state.flags.previousDiskCacheAvailable,
 						state.previousCacheMismatches,
 						PreviousCacheInfoValidation::ValidatedBeforeMove);
-				WriteDiskCacheInfo();
+				if (!UpdateDiskCacheInfo(state))
+					return;
 				const auto activeCachePlan = state.flags.featureSetCacheSelectivelySeeded ?
 				                                 "compiling affected shaders in the selectively seeded active cache" :
 				                                 "rebuilding the active cache after selective seeding was unavailable";
@@ -5512,7 +5526,8 @@ namespace SIE
 				return mismatch.kind == CacheMismatch::Kind::FeatureShaderAbi;
 			});
 		if (onlyScopedFeatureAbis && PartialInvalidation(GetDefinesForMismatches(state.cacheMismatches, CacheMismatch::Kind::FeatureShaderAbi))) {
-			WriteDiskCacheInfo();
+			if (!UpdateDiskCacheInfo(state))
+				return;
 		} else if (DeleteActiveDiskCache(state)) {
 			logger::warn(
 				"[ShaderCacheAction] action=startup-invalidation result=full-wipe mismatchCount={} reason={}",
@@ -5536,7 +5551,8 @@ namespace SIE
 			return;
 		}
 
-		state.flags.diskCacheHeld = false;
+		if (!UpdateDiskCacheInfo(state))
+			return;
 		rollbackState.Publish(state);
 		const uint64_t diskCacheGeneration = GetDiskCacheGeneration();
 
@@ -5591,7 +5607,6 @@ namespace SIE
 		FlushShaderCacheManifest();
 
 		heldMismatchDefines.clear();
-		WriteDiskCacheInfo();
 		state.flags.featureSetChanged = false;
 		state.flags.featureSetRevertPending = false;
 		state.flags.featureSetCacheBackedUp = false;
@@ -5675,6 +5690,15 @@ namespace SIE
 			// sidecar before any later write or destructor flush can overwrite it
 			// with metadata from the cache that moved to the rollback slot.
 			ReloadShaderCacheManifestLocked();
+			// Block writers before the restored directory becomes accessible.
+			state.flags.featureSetChanged = false;
+			state.flags.featureSetRevertPending = true;
+			state.flags.featureSetCacheBackedUp = false;
+			state.flags.featureSetCacheSelectivelySeeded = false;
+			state.flags.diskCacheHeld = false;
+			heldMismatchDefines.clear();
+			state.cacheMismatches.clear();
+			rollbackState.Publish(state);
 		}
 
 		for (auto* feature : Feature::GetFeatureList()) {
@@ -5686,14 +5710,6 @@ namespace SIE
 		}
 		globals::state->Save();
 
-		state.flags.featureSetChanged = false;
-		state.flags.featureSetRevertPending = true;
-		state.flags.featureSetCacheBackedUp = false;
-		state.flags.featureSetCacheSelectivelySeeded = false;
-		state.flags.diskCacheHeld = false;
-		heldMismatchDefines.clear();
-		state.cacheMismatches.clear();
-		rollbackState.Publish(state);
 		RefreshPreviousDiskCacheInfo(state);
 		rollbackState.Publish(std::move(state));
 		logger::info("Previous shader cache restored: restart to load it");
@@ -5712,9 +5728,9 @@ namespace SIE
 			return false;
 		}
 
+		if (!UpdateDiskCacheInfo(state))
+			return false;
 		heldMismatchDefines.clear();
-		WriteDiskCacheInfo();
-		state.flags.diskCacheHeld = false;
 		state.cacheMismatches.clear();
 		RefreshPreviousDiskCacheInfo(state);
 		rollbackState.Publish(std::move(state));
@@ -5725,7 +5741,29 @@ namespace SIE
 
 	void ShaderCache::WriteDiskCacheInfo()
 	{
-		const uint64_t diskCacheGeneration = GetDiskCacheGeneration();
+		std::lock_guard lifecycleLock(cacheLifecycleMutex);
+		auto state = GetRollbackState();
+		UpdateDiskCacheInfo(state, true);
+	}
+
+	bool ShaderCache::UpdateDiskCacheInfo(RollbackState& a_state, bool a_requireActive)
+	{
+		std::unique_lock lock{ g_diskCacheMutationMutex };
+		if (a_requireActive && !IsDiskCacheActive())
+			return false;
+		// Managed packs validate each record independently of the loose cache contract.
+		if (WriteDiskCacheInfoLocked() || ManagedShaderPackLayoutPresent()) {
+			a_state.flags.diskCacheHeld = false;
+			return true;
+		}
+		a_state.flags.diskCacheHeld = true;
+		rollbackState.Publish(a_state);
+		logger::warn("[ShaderCacheAction] action=cache-info result=memory-only reason=metadata-write-failed");
+		return false;
+	}
+
+	static bool WriteDiskCacheInfoLocked()
+	{
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		ini.SetValue("Cache", "PluginVersion", Plugin::VERSION_LABEL.data());
@@ -5735,25 +5773,19 @@ namespace SIE
 		ini.SetValue("Cache", "ShaderCompilerIdentity", BuildProvenance::GetShaderCompilerIdentity().c_str());
 		globals::state->WriteDiskCacheInfo(ini);
 
-		std::shared_lock lock{ g_diskCacheMutationMutex };
-		if (diskCacheGeneration != GetDiskCacheGeneration()) {
-			logger::debug("Skipped stale shader cache Info.ini write after a cache transition");
-			return;
+		std::string contents;
+		if (ini.Save(contents, true) < 0) {
+			logger::error("Failed to serialize shader cache Info.ini");
+			return false;
 		}
-
-		std::error_code error;
-		std::filesystem::create_directories(DiskCachePath(), error);
-		if (error) {
-			logger::error("Failed to create shader cache folder: {}", error.message());
-			return;
-		}
-
-		if (ini.SaveFile((DiskCachePath() / L"Info.ini").c_str()) < 0) {
-			logger::error("Failed to save shader cache Info.ini");
-			return;
+		std::string error;
+		if (!Util::FileHelpers::WriteTextFileAtomic(DiskCachePath() / L"Info.ini", contents, error)) {
+			logger::error("Failed to save shader cache Info.ini: {}", error);
+			return false;
 		}
 		logger::info("Saved disk cache info (plugin version: {}, Build ID: {}, shader ABI: {})",
 			Plugin::VERSION_LABEL, BuildProvenance::GetBuildId(), BuildProvenance::GetShaderCacheAbiId());
+		return true;
 	}
 
 	static bool IsEnvVarTruthy(const char* a_name)

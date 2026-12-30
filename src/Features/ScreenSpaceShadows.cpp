@@ -294,7 +294,9 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 			ImGui::TextUnformatted("Requires active foveated upscaling.");
 	}
 
-	if (failed)
+	if (!loaded)
+		MenuUI::AvailabilityNotice("Screen Space Shadows FOV requires Screen Space Shadows.");
+	else if (failed)
 		MenuUI::AvailabilityNotice("Screen Space Shadows is unavailable after a rendering error.");
 	else if (!featureRuntimeActive)
 		MenuUI::AvailabilityNotice("Enable Screen Space Shadows to use its FOV controls.");

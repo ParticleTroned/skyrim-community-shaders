@@ -1249,6 +1249,7 @@ namespace SIE
 		void ProcessDeferredDiskWrites(std::stop_token stoken);
 		bool BackupActiveDiskCache(const std::vector<std::string>& a_changedDefines, RollbackState& a_state);
 		bool DeleteActiveDiskCache(RollbackState& a_state);
+		bool UpdateDiskCacheInfo(RollbackState& a_state, bool a_requireActive = false);
 		void RefreshPreviousDiskCacheInfo(RollbackState& a_state,
 			std::optional<std::vector<CacheMismatch>> a_retained = std::nullopt);
 

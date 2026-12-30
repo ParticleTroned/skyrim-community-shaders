@@ -1248,16 +1248,14 @@ if(NOT DEFINED ENV{CommunityShadersOutputDir})
     )
 endif()
 
-# Zip base CommunityShaders and all addons as their own 7z in dist folder
+# Only the build-local staging tree is disposable. Other builds share dist.
 if(ZIP_TO_DIST)
     set(ZIP_DIR "${CMAKE_CURRENT_BINARY_DIR}/zip")
     message("Copying base CommunityShader into ${ZIP_DIR}.")
     add_custom_command(
         TARGET ${PROJECT_NAME}
         POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E remove_directory "${ZIP_DIR}"
-            ${CMAKE_SOURCE_DIR}/dist
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${ZIP_DIR}"
         COMMAND
             ${CMAKE_COMMAND} -E make_directory "${ZIP_DIR}/SKSE/Plugins"
             ${CMAKE_SOURCE_DIR}/dist
@@ -1362,19 +1360,6 @@ if(ZIP_TO_DIST)
             )
         endif()
     endforeach()
-endif()
-
-# Create a AIO zip for easier testing
-if(AIO_ZIP_TO_DIST)
-    if(NOT ZIP_TO_DIST)
-        add_custom_command(
-            TARGET ${PROJECT_NAME}
-            POST_BUILD
-            COMMAND
-                ${CMAKE_COMMAND} -E remove_directory ${CMAKE_SOURCE_DIR}/dist
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/dist
-        )
-    endif()
 endif()
 
 if(NOT DEFINED ENV{CommunityShadersOutputDir})
@@ -1555,7 +1540,7 @@ add_custom_command(
         ${CORE_SOURCES}
         ${FFX_RUNTIME_FILES}
         ${STREAMLINE_RUNTIME_FILES}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${AIO_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${AIO_DIR}" "${DIST_PATH}"
     COMMAND
         ${CMAKE_COMMAND} --install ${CMAKE_BINARY_DIR} --prefix ${AIO_DIR}
         --config $<CONFIG>

@@ -253,6 +253,7 @@ namespace
 		ShaderCache::Instance().skipUnchanged = true;
 		ShaderCache::Instance().active = false;
 		assert(!FindReusableShaderBlob(identity, false, path, "Lighting.hlsl", newCompile, generation, origin));
+		assert(!SaveShaderBlobToDisk(blob.get(), false, path, "Lighting.hlsl", newCompile, newCompile, testSourceDigest, generation, identity));
 		ShaderCache::Instance().active = true;
 		assert(!FindReusableShaderBlob(identity, false, path, "Lighting.hlsl", newCompile, generation - 1, origin));
 

@@ -129,8 +129,6 @@ def extract(root, output):
     bodies.append("void DrawScreenSpaceControls() {\n"
                   "auto& screenSpaceGI = globals::features::screenSpaceGI;\n"
                   "auto& screenSpaceShadows = globals::features::screenSpaceShadows;\n"
-                  "const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();\n"
-                  "const bool foveatedProfileActive = globals::features::upscaling.IsSharedFoveatedMaskActive();\n"
                   + vr[start:end] + "}\n")
     (output / "fov_under_test.h").write_text("\n".join(bodies), encoding="utf-8")
     defaults = []

@@ -35,8 +35,20 @@ namespace Util::ShaderCachePack
 	{
 		Complete,
 		CommittedDegraded,
-		FailedBeforeCommit
+		FailedBeforeCommit,
+		PartiallyCommitted
 	};
+
+	/** @brief Report a changed pack even if the other lane could not reset. */
+	constexpr ResetDisposition CombineLaneResets(ResetDisposition a_optimized, ResetDisposition a_developer)
+	{
+		if (a_optimized == a_developer)
+			return a_optimized;
+		if (a_optimized == ResetDisposition::FailedBeforeCommit || a_developer == ResetDisposition::FailedBeforeCommit ||
+			a_optimized == ResetDisposition::PartiallyCommitted || a_developer == ResetDisposition::PartiallyCommitted)
+			return ResetDisposition::PartiallyCommitted;
+		return ResetDisposition::CommittedDegraded;
+	}
 
 	enum class LayoutState
 	{

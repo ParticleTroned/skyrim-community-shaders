@@ -8,13 +8,21 @@
 #include "RE/N/NiSmartPointer.h"
 
 #include <atomic>
+#include <cstdint>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 /** @brief Retains native terrain water while replacements are attached; ownership operations require the water-system lock. */
 class UnifiedWaterLOD
 {
 public:
+	/// WaterCache can merge tiles above level 4, where no single cell covers a whole tile.
+	static constexpr std::uint32_t PerCellLevel = 4;
+
+	/// Hold coordinates only. The engine can replace cells and tiles between updates.
+	using PendingCells = std::vector<std::pair<std::int32_t, std::int32_t>>;
+
 	/// Limits root-only copying to plain nodes without additional clone-time behavior.
 	static bool CanCloneRootOnly(const RE::BSMultiBoundNode* node)
 	{
@@ -51,12 +59,13 @@ public:
 	}
 
 	/// Keeps the native visibility source and both water nodes alive until terrain detach.
-	void Register(RE::BSMultiBoundNode* replacement, RE::BSMultiBoundNode* original, RE::NiAVObject* landMesh)
+	void Register(RE::BSMultiBoundNode* replacement, RE::BSMultiBoundNode* original, RE::NiAVObject* landMesh, bool perCell)
 	{
 		Entry entry{
 			RE::NiPointer<RE::BSMultiBoundNode>{ replacement },
 			RE::NiPointer<RE::BSMultiBoundNode>{ original },
-			RE::NiPointer<RE::NiAVObject>{ landMesh }
+			RE::NiPointer<RE::NiAVObject>{ landMesh },
+			perCell
 		};
 		entry.ApplyCull(IsCulled());
 		originals.insert_or_assign(replacement, std::move(entry));
@@ -65,7 +74,7 @@ public:
 	/// Allows unchanged visibility to skip the water-system lock and node traversal.
 	bool IsCulled() const { return culled.load(std::memory_order_acquire); }
 
-	/// Updates owned roots only; callers hold the water-system lock.
+	/// Applies the global interior or map state to owned roots under the water-system lock.
 	void SetCulled(bool value)
 	{
 		if (IsCulled() == value)
@@ -73,6 +82,20 @@ public:
 		for (const auto& [replacement, entry] : originals)
 			entry.ApplyCull(value);
 		culled.store(value, std::memory_order_release);
+	}
+
+	/// Refreshes active roots after a water-only detach can change the selected terrain level.
+	template <class UpdateTiles>
+	void RefreshGrid(const RE::NiNode* activeRoot, UpdateTiles&& updateTiles) const
+	{
+		const bool hideWater = IsCulled();
+		for (const auto& [replacement, entry] : originals) {
+			if (replacement->parent != activeRoot)
+				continue;
+			entry.ApplyCull(hideWater);
+			if (entry.perCell)
+				updateTiles(entry.replacement.get());
+		}
 	}
 
 	/// Resolves a generated tile or its root to the pinned replacement under the water-system lock.
@@ -121,6 +144,7 @@ private:
 		RE::NiPointer<RE::BSMultiBoundNode> replacement;
 		RE::NiPointer<RE::BSMultiBoundNode> original;
 		RE::NiPointer<RE::NiAVObject> landMesh;
+		bool perCell;
 
 		void ApplyCull(bool hideWater) const
 		{

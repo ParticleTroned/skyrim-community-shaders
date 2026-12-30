@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -267,10 +268,8 @@ namespace RE
 					child->Update(data);
 	}
 	struct TESWorldSpace
-	{};
-	struct TES
 	{
-		bool gridCells = false;
+		bool child = false;
 	};
 	struct TESWaterForm
 	{
@@ -292,8 +291,8 @@ namespace RE
 	{
 		Manager* manager;
 		int baseCellX = 0, baseCellY = 0;
-		int level = 4;
-		int GetLODLevel() const { return level; }
+		uint32_t level = 4;
+		uint32_t GetLODLevel() const { return level; }
 	};
 	struct BGSTerrainChunk
 	{
@@ -346,12 +345,74 @@ namespace REX
 		T value;
 		TEnumSet(T v) : value(v) {}
 		operator T() const { return value; }
+		T get() const { return value; }
+		template <class... Args>
+		bool any(Args... flags) const
+		{
+			return (static_cast<unsigned>(value) & (static_cast<unsigned>(flags) | ...)) != 0;
+		}
 		TEnumSet& operator|=(T v)
 		{
 			value |= v;
 			return *this;
 		}
 	};
+}
+namespace RE
+{
+	struct TESObjectCELL
+	{
+		enum class CellState
+		{
+			kUnloaded,
+			kUnloading,
+			kDataLoaded,
+			kBuilding3D,
+			kUnattached,
+			kDetaching,
+			kAttaching,
+			kAttached
+		};
+		enum class Flag
+		{
+			kNone,
+			kHasWater = 2
+		};
+		REX::TEnumSet<CellState> cellState{ CellState::kAttached };
+		REX::TEnumSet<Flag> cellFlags{ Flag::kHasWater };
+		struct Coordinates
+		{
+			int cellX = 2, cellY = -1;
+		} coordinates;
+		const Coordinates* GetCoordinates() const { return &coordinates; }
+	};
+	struct GridCellArray
+	{
+		unsigned length = 1;
+		TESObjectCELL* cell = nullptr;
+		TESObjectCELL** cells = &cell;
+		TESObjectCELL* GetCell(int x, int y) const
+		{
+			assert(cells && x >= 0 && y >= 0 && x < static_cast<int>(length) && y < static_cast<int>(length));
+			return cells[x * length + y];
+		}
+	};
+	struct TES
+	{
+		GridCellArray* gridCells = nullptr;
+		int currentGridX = 2, currentGridY = -1;
+		TESObjectCELL* interiorCell = nullptr;
+	};
+}
+namespace Util
+{
+	static unsigned tileVisits = 0;
+	void WorldToCell(const RE::Point& pos, int& x, int& y)
+	{
+		++tileVisits;
+		x = static_cast<int>(std::floor(pos.x / 4096.0f));
+		y = static_cast<int>(std::floor(pos.y / 4096.0f));
+	}
 }
 namespace SKSE::stl
 {
@@ -375,6 +436,7 @@ namespace logger
 namespace globals::game
 {
 	RE::TESWaterSystem* waterSystem;
+	RE::TES* tes = nullptr;
 }
 namespace globals::rtti
 {
@@ -428,16 +490,19 @@ struct WaterCache
 		const std::vector<Instruction>* instructions;
 	};
 	InstructionResult GetInstructions(RE::TESWorldSpace*, int, int, int) const { return { available ? &instructions : nullptr }; }
+	void SetCurrentWorldSpace(RE::TESWorldSpace*) {}
 };
 static const RE::TESWorldSpace* ResolveLODDataWorldSpace(const RE::TESWorldSpace* p) { return p; }
-static bool IsChildWorldSpace(const RE::TESWorldSpace*) { return false; }
-static bool ShouldCullAtCell(RE::TES*, int, int) { return false; }
-static int cullCalls = 0;
-static void CullWaterParentByGridCells(RE::BSMultiBoundNode*) { ++cullCalls; }
+static bool IsChildWorldSpace(const RE::TESWorldSpace* world) { return world && world->child; }
 static void QueueDeferredRelease() {}
 
 struct UnifiedWater
 {
+	struct TES_SetWorldSpace
+	{
+		static void thunk(RE::TES*, RE::TESWorldSpace*, bool);
+		static void func(RE::TES*, RE::TESWorldSpace*, bool) {}
+	};
 	struct TESWaterSystem_AddLODWater
 	{
 		static void thunk(RE::TESWaterSystem*, RE::NiAVObject*, RE::TESWorldSpace*, RE::NiNode*, RE::BSMultiBoundNode*, bool);
@@ -458,7 +523,8 @@ struct UnifiedWater
 		static void thunk(const RE::BGSTerrainNode*, RE::BSMultiBoundNode*);
 		static inline decltype(&thunk) func;
 	};
-	bool ready = true, exterior = true;
+	bool ready = true;
+	std::atomic_bool exteriorWorldspaceActive{ true };
 	std::atomic_bool mapMenuOpen{ false };
 	WaterCache* waterCache = nullptr;
 	RE::NiPointer<RE::BSTriShape> waterMesh{ new RE::BSTriShape }, optimisedWaterMesh{ new RE::BSTriShape };
@@ -466,6 +532,8 @@ struct UnifiedWater
 	RE::NiNode** gWaterLOD = nullptr;
 	UnifiedWaterLOD waterLOD;
 	std::atomic<RE::TES*> cachedTes{ nullptr };
+	std::atomic_bool pendingGridRefresh{ false };
+	UnifiedWaterLOD::PendingCells unresolvedWaterCells;
 	std::atomic<RE::TESWorldSpace*> currentPlayerWorldSpace{ nullptr };
 	int reflectionRetryFrames = 0, materialInitializations = 0;
 	int materialsBeforeFailure = -1;
@@ -482,10 +550,11 @@ struct UnifiedWater
 		void RetireUnused(RE::TESWaterSystem&, void*, void (*)()) {}
 	} reflectionCapture;
 	bool IsWaterDataReady() const { return ready; }
-	bool IsExteriorWorldspaceActive() const { return exterior; }
+	bool IsExteriorWorldspaceActive() const { return exteriorWorldspaceActive || IsChildWorldSpace(currentPlayerWorldSpace); }
+	void RetireReflectionCapture(bool) {}
 	bool IsGeneratedWater(const RE::NiAVObject*) const;
-	void UpdateWaterLODCull();
-	void TryCompleteDeferredChildWorldspaceCull(RE::TES*) {}
+	bool UpdateWaterLODCull();
+	void RefreshWaterGrid();
 	bool InitializeWaterMaterial(RE::TESWaterSystem& system, RE::BSTriShape* shape, RE::TESWaterForm*, float)
 	{
 		assert(system.lock == 1 && shape->worldUpdated && !waterLOD.Contains(shape));
@@ -555,7 +624,7 @@ struct Scene
 	{
 		globals::game::waterSystem = &system;
 		uw.ready = true;
-		uw.exterior = true;
+		uw.exteriorWorldspaceActive = true;
 		uw.mapMenuOpen = false;
 		uw.waterCache = &cache;
 		uw.gWaterLOD = &lodPtr;
@@ -567,6 +636,16 @@ struct Scene
 	}
 	void Attach() { UnifiedWater::BGSTerrainChunk_Attach::thunk(&block); }
 	void Detach() { UnifiedWater::BGSTerrainChunk_Detach::thunk(&block); }
+	void Update()
+	{
+		if (uw.UpdateWaterLODCull())
+			uw.RefreshWaterGrid();
+	}
+	void FinishLoading()
+	{
+		uw.pendingGridRefresh = true;
+		Update();
+	}
 	void Ready()
 	{
 		cache.available = true;
@@ -585,6 +664,11 @@ struct Scene
 		assert(uw.reflectionCapture.sources == 0 && system.lock == 0);
 		uw.gWaterLOD = nullptr;
 		uw.waterCache = nullptr;
+		uw.cachedTes = nullptr;
+		uw.currentPlayerWorldSpace = nullptr;
+		uw.pendingGridRefresh = false;
+		uw.unresolvedWaterCells.clear();
+		globals::game::tes = nullptr;
 		globals::game::waterSystem = nullptr;
 	}
 };
@@ -618,7 +702,7 @@ static void TestFallbacks()
 		s.CheckNative();
 		assert(registrations == before + 1 && s.uw.materialInitializations == 0);
 		UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(&s.node, s.original.get());
-		assert(nativeVisibility == mode + 1 && cullCalls == 0);
+		assert(nativeVisibility == mode + 1);
 		s.Detach();
 		s.CheckNative();
 		assert(s.system.removals == 0);
@@ -781,7 +865,7 @@ static void TestVisibilityAndReparentedDetach()
 {
 	Scene s;
 	s.Ready();
-	s.uw.exterior = false;
+	s.uw.exteriorWorldspaceActive = false;
 	s.uw.UpdateWaterLODCull();
 	s.Attach();
 	assert(s.block.waterNode->culled);
@@ -818,6 +902,151 @@ static void TestLODRegistrationGate()
 	assert(nativeLODRegistrations == 2);
 }
 
+static void TestWaterCellCoverage()
+{
+	using State = RE::TESObjectCELL::CellState;
+	RE::TESObjectCELL cell;
+	RE::GridCellArray grid{ 1, &cell };
+	RE::TES tes{ &grid };
+	for (const auto state : { State::kUnloaded, State::kUnloading, State::kDataLoaded, State::kBuilding3D,
+			 State::kUnattached, State::kDetaching, State::kAttaching, State::kAttached }) {
+		cell.cellState = state;
+		const bool ready = state == State::kAttaching || state == State::kAttached;
+		assert(GetWaterCellCoverage(&tes, 2, -1) == (ready ? WaterCellCoverage::Covered : WaterCellCoverage::Pending));
+	}
+	cell.cellFlags = RE::TESObjectCELL::Flag::kNone;
+	assert(GetWaterCellCoverage(&tes, 2, -1) == WaterCellCoverage::Uncovered);
+	cell.cellFlags = RE::TESObjectCELL::Flag::kHasWater;
+	cell.coordinates.cellX = 3;
+	assert(GetWaterCellCoverage(&tes, 2, -1) == WaterCellCoverage::Pending);
+	assert(GetWaterCellCoverage(&tes, 3, -1) == WaterCellCoverage::Uncovered);
+	grid.cell = nullptr;
+	assert(GetWaterCellCoverage(&tes, 2, -1) == WaterCellCoverage::Pending);
+}
+
+static void TestRetainedGridVisibility()
+{
+	Scene s;
+	RE::TESObjectCELL cell;
+	RE::GridCellArray grid{ 1, &cell };
+	RE::TES tes{ &grid };
+	globals::game::tes = &tes;
+	UnifiedWater::TES_SetWorldSpace::thunk(&tes, &s.world, true);
+	s.Ready();
+	s.cache.instructions.push_back({ { &s.form }, 1, 0 });
+	s.Attach();
+	auto* water = s.block.waterNode.get();
+	const auto& tiles = water->children;
+	assert(tiles.front()->culled && !tiles.back()->culled);
+
+	UnifiedWater::TES_SetWorldSpace::thunk(&tes, nullptr, false);
+	s.Update();
+	s.lod->DetachChild2(water);
+	s.block.waterAttached = false;
+	cell.coordinates.cellX = tes.currentGridX = 3;
+	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, tiles.front().get(), &s.world, s.lod.get(), water, true);
+	s.block.waterAttached = true;
+	UnifiedWater::TES_SetWorldSpace::thunk(&tes, &s.world, true);
+	s.Update();
+	assert(water->parent == s.lod.get() && !water->culled);
+	assert(!tiles.front()->culled && tiles.back()->culled);
+
+	// The loading screen may close before the engine reattaches water.
+	s.lod->DetachChild2(water);
+	s.block.waterAttached = false;
+	s.block.landMesh->SetAppCulled(true);
+	s.FinishLoading();
+	s.block.landMesh->SetAppCulled(false);
+	cell.coordinates.cellX = tes.currentGridX = 2;
+	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, tiles.front().get(), &s.world, s.lod.get(), water, true);
+	s.block.waterAttached = true;
+	s.Update();
+	assert(!water->culled && tiles.front()->culled && !tiles.back()->culled);
+
+	tes.gridCells = nullptr;
+	s.FinishLoading();
+	assert(s.uw.pendingGridRefresh);
+	tes.gridCells = &grid;
+	grid.cells = nullptr;
+	s.Update();
+	assert(s.uw.pendingGridRefresh);
+	grid.cells = &grid.cell;
+	grid.length = 0;
+	s.Update();
+	assert(s.uw.pendingGridRefresh);
+	grid.length = 1;
+	cell.cellFlags = RE::TESObjectCELL::Flag::kNone;
+	s.Update();
+	assert(!tiles.front()->culled && !tiles.back()->culled && !s.uw.pendingGridRefresh);
+	const auto locks = RE::BSSpinLockGuard::acquisitions;
+	for (int frame = 0; frame < 120; ++frame) s.Update();
+	assert(RE::BSSpinLockGuard::acquisitions == locks);
+}
+
+static void TestUnresolvedGridCells()
+{
+	for (const bool child : { false, true }) {
+		Scene s;
+		RE::TESObjectCELL first, second;
+		second.coordinates.cellX = 3;
+		RE::TESObjectCELL* slots[9]{};
+		RE::GridCellArray grid{ 3, nullptr, slots };
+		RE::TES tes{ &grid };
+		s.world.child = child;
+		UnifiedWater::TES_SetWorldSpace::thunk(&tes, &s.world, true);
+		assert(s.system.enableCalls == (child ? 1 : 0));
+		s.Ready();
+		s.cache.instructions.push_back({ { &s.form }, 1, 0 });
+		s.Attach();
+		const auto& tiles = s.block.waterNode->children;
+		s.FinishLoading();
+		const auto visits = Util::tileVisits;
+		const auto locks = RE::BSSpinLockGuard::acquisitions;
+		for (int frame = 0; frame < 120; ++frame) s.Update();
+		assert(Util::tileVisits == visits && RE::BSSpinLockGuard::acquisitions == locks);
+		slots[7] = &second;
+		s.Update();
+		assert(!tiles.front()->culled && tiles.back()->culled);
+		slots[4] = &first;
+		s.Update();
+		assert(tiles.front()->culled && tiles.back()->culled);
+	}
+}
+
+static void TestChildWorldGridVisibility()
+{
+	for (const int level : { 4, 8 }) {
+		Scene s;
+		RE::TESObjectCELL cell;
+		RE::GridCellArray grid{ 1, &cell };
+		RE::TES tes{ &grid };
+		s.world.child = true;
+		UnifiedWater::TES_SetWorldSpace::thunk(&tes, &s.world, true);
+		s.node.level = level;
+		s.Ready();
+		if (level == 8)
+			s.cache.instructions.front().size = 2;
+		s.Attach();
+		auto* tile = s.block.waterNode->children.front().get();
+		assert(tile->culled == (level == 4));
+		if (level == 8) {
+			// A covered centre cell cannot replace the rest of a merged tile.
+			cell.coordinates = { 3, 0 };
+			tes.currentGridX = 3;
+			tes.currentGridY = 0;
+			s.FinishLoading();
+			assert(!tile->culled && !s.uw.pendingGridRefresh);
+			continue;
+		}
+		cell.cellState = RE::TESObjectCELL::CellState::kUnattached;
+		s.FinishLoading();
+		assert(!tile->culled && s.uw.unresolvedWaterCells.size() == 1);
+		cell.cellState = RE::TESObjectCELL::CellState::kAttached;
+		s.Update();
+		assert(tile->culled && s.uw.unresolvedWaterCells.empty());
+	}
+}
+
 static void TestWaterOnlyReattachment()
 {
 	Scene s;
@@ -831,7 +1060,7 @@ static void TestWaterOnlyReattachment()
 	for (int visit = 1; visit <= 3; ++visit) {
 		// Native terrain selection can change while the water layer is detached.
 		const bool terrainHidden = visit == 2;
-		s.uw.exterior = false;
+		s.uw.exteriorWorldspaceActive = false;
 		s.uw.UpdateWaterLODCull();
 		// Native RemoveLODWater detaches the common parent while terrain stays attached.
 		s.lod->DetachChild2(water);
@@ -852,7 +1081,7 @@ static void TestWaterOnlyReattachment()
 		assert(water->parent == s.lod.get() && s.lod->children.size() == 1 && water->worldUpdated);
 		assert(s.system.enableCalls == enableBefore + visit && nativeLODRegistrations == registrationsBefore);
 		assert(water->culled && s.uw.materialInitializations == 2 && s.uw.reflectionCapture.sources == 1);
-		s.uw.exterior = true;
+		s.uw.exteriorWorldspaceActive = true;
 		s.uw.UpdateWaterLODCull();
 		assert(water->culled == terrainHidden && !water->children.front()->culled && water->children.back()->culled);
 	}
@@ -872,7 +1101,7 @@ static void TestInitialTerrainVisibility()
 			s.block.landMesh = nullptr;
 		s.Attach();
 		assert(s.block.waterNode->culled == hasLand);
-		s.uw.exterior = false;
+		s.uw.exteriorWorldspaceActive = false;
 		s.uw.UpdateWaterLODCull();
 		assert(s.block.waterNode->culled);
 		s.uw.mapMenuOpen = true;
@@ -897,12 +1126,16 @@ static void TestCachePublicationAndReload()
 	assert(s.original->children.front().get() == s.nativeTile.get());
 	assert(s.block.waterNode->parent == s.lod.get() && s.original->parent == nullptr);
 	assert(s.nativeTile->cloneCalls == 0);
+	RE::TESObjectCELL cell;
+	RE::GridCellArray grid{ 1, &cell };
+	RE::TES tes{ &grid };
+	globals::game::tes = &tes;
 	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(&s.node, s.block.waterNode.get());
-	assert(cullCalls == 1);
+	assert(s.block.waterNode->children.front()->culled);
 	// A native sibling keeps its own visibility while generated water is hidden.
 	RE::NiPointer<RE::BSMultiBoundNode> sibling{ new RE::BSMultiBoundNode };
 	s.lod->AttachChild(sibling.get(), true);
-	s.uw.exterior = false;
+	s.uw.exteriorWorldspaceActive = false;
 	s.uw.UpdateWaterLODCull();
 	assert(s.block.waterNode->culled && !sibling->culled && !s.lod->culled);
 	s.uw.mapMenuOpen = true;
@@ -953,6 +1186,10 @@ int main()
 	TestInitializationFailure();
 	TestVisibilityAndReparentedDetach();
 	TestLODRegistrationGate();
+	TestWaterCellCoverage();
+	TestRetainedGridVisibility();
+	TestUnresolvedGridCells();
+	TestChildWorldGridVisibility();
 	TestWaterOnlyReattachment();
 	TestInitialTerrainVisibility();
 	assert(RE::NiObject::live == live);

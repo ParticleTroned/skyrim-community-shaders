@@ -3,6 +3,10 @@
 #include "Buffer.h"
 #include "Utils/LazyShader.h"
 #include <filesystem>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
 
 struct TerrainShadows : public Feature
 {
@@ -38,17 +42,23 @@ public:
 	bool hasPreviousLightDirection = false;
 	RE::NiPoint3 previousLightDirection{};
 
+private:
 	struct HeightMapMetadata
 	{
-		std::wstring dir;
-		std::string filename;
+		std::filesystem::path path;
 		std::string worldspace;
 		float3 pos0, pos1;  // left-top-z=0 vs right-bottom-z=1
 		float2 zRange;
 	};
-	std::unordered_map<std::string, HeightMapMetadata> heightmaps;
-	HeightMapMetadata* cachedHeightmap;
+	std::once_flag heightmapDiscovery;
+	std::map<std::string, HeightMapMetadata, std::less<>> heightmaps;
+	const HeightMapMetadata* cachedHeightmap = nullptr;
+	ID3D11Device* resourceDevice = nullptr;
+	void DiscoverHeightmaps();
+	void ParseHeightmapPath(const std::filesystem::path& path, bool xlodgenStyle);
+	bool IsHeightMapReadyFor(std::string_view worldspace) const;
 
+public:
 	struct ShadowUpdateCB
 	{
 		float2 LightPxDir;   // direction on which light descends, from one pixel to next via dda
@@ -88,7 +98,6 @@ public:
 	bool IsShadowMapReady();
 
 	virtual void SetupResources() override;
-	void ParseHeightmapPath(std::filesystem::path p, bool xlodgen_style);
 	void CompileComputeShaders();
 	ID3D11ComputeShader* GetShadowUpdateProgram();
 

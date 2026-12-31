@@ -3046,6 +3046,36 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/actor_collision_traversal.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/grass_collision_candidates.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/terrain_variation_mesh.cmake")
+    set(_terrain_shadows_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-shadows"
+    )
+    set(_terrain_shadows_headers
+        "${_terrain_shadows_dir}/terrain_heightmap_members.h"
+        "${_terrain_shadows_dir}/terrain_heightmap_setup.h"
+    )
+    add_custom_command(
+        OUTPUT ${_terrain_shadows_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_shadows_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_shadows.cmake"
+        DEPENDS
+            src/Features/TerrainShadows.h
+            src/Features/TerrainShadows.cpp
+            tests/extract_terrain_shadows.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(terrain_heightmaps_test TerrainHeightmaps tests/terrain_heightmaps_test.cpp)
+    target_sources(terrain_heightmaps_test PRIVATE ${_terrain_shadows_headers})
+    target_include_directories(
+        terrain_heightmaps_test
+        PRIVATE "${_terrain_shadows_dir}"
+    )
+    set_tests_properties(
+        TerrainHeightmaps
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
     add_controller_test(
         terrain_tessellation_settings_test
         TerrainTessellationSettings

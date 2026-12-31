@@ -33,6 +33,7 @@ namespace FSRTemporalTuningPolicy
 	OP(dlssPreset)                                  \
 	OP(renderScaleMode)                             \
 	OP(renderScaleLinkedToUpscaling)                \
+	OP(renderScaleStartupTargets)                   \
 	OP(perfMode)                                    \
 	OP(streamlineLogLevel)                          \
 	OP(sharpnessFSR)                                \

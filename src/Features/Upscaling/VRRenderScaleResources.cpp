@@ -819,6 +819,9 @@ namespace UpscalingDetail
 			context->upscaling->PrepareVRRenderScaleCommonTargetResidencyDrain(
 				context->transitionEpoch,
 				context->trimReason);
+		// CSX is about to rebuild the targets, and Skyrim asks for the size again while
+		// doing so. Forget the startup size now, or the rebuild would get the old answer.
+		context->upscaling->startupRenderTargetSize.Retire();
 	}
 
 	bool VRRenderScaleRelatchSignatureEquals(

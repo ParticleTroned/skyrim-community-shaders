@@ -40,6 +40,7 @@
 #include "Upscaling/VRRenderScaleResourceOwners.h"
 #include "Upscaling/VRRenderScaleTransitionTypes.h"
 #include "Upscaling/VRSubmitCamera.h"
+#include "Upscaling/VRStartupRenderTargetSize.h"
 #include "Upscaling/VRSubmitColorContract.h"
 #include "Upscaling/VRSubmitInputFreshnessPolicy.h"
 #include "Upscaling/VRSubmitInputReusePolicy.h"
@@ -430,6 +431,7 @@ public:
 		uint dlssPreset = kDLSSPresetK;  // Settings ids: J, K, L, M, F, E (default K)
 		uint renderScaleMode = 1;
 		bool renderScaleLinkedToUpscaling = true;
+		bool renderScaleStartupTargets = false;  // Create reduced targets at startup; needs a restart
 		uint perfMode = 1;
 		uint streamlineLogLevel = 0;  // 0=Off, 1=Default, 2=Verbose
 		float sharpnessFSR = 0.9f;
@@ -1319,6 +1321,7 @@ public:
 	};
 
 	PerfModeState perfMode;
+	VRStartupRenderTargetSize startupRenderTargetSize;  // The small size given to Skyrim at startup, if any
 	RuntimeResolutionPlan runtimeResolutionPlan;
 	void ServiceNeuralRenderingPrewarm();
 	std::uint64_t neuralPrewarmOpportunity = 0, neuralPrewarmServiceAtMs = 0;
@@ -1876,6 +1879,8 @@ public:
 	bool ConsumePerfModeBootLatchCreate();
 	bool AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const;
 	bool UseActiveFoveatedPeripheryTAAProfile() const;
+	/** Decide on the first size query whether Skyrim creates its startup targets at the Render Scale size. */
+	bool DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight);
 	bool IsActiveUpscalingFoveatedProfileAvailable() const;
 	bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod upscaleMethod) const;
 	/** Tests FOV execution readiness using the effective runtime upscaler. */

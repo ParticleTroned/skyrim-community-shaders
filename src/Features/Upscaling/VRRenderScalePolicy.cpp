@@ -1533,6 +1533,36 @@ bool Upscaling::AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RE
 		return false;
 	if (g_vrNativeRenderTargetRecreateOverrideActive)
 		return false;
+bool Upscaling::DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight)
+{
+	// Only the first question counts: after it the targets exist, and changing the
+	// answer would no longer describe them.
+	if (startupRenderTargetSize.IsDecided())
+		return false;
+
+	// The same size Render Scale itself would pick for the saved quality level.
+	const float renderScale = GetQualityModeResolutionScale(settings.qualityMode);
+	const uint32_t width = ScaleVRRenderDimension(a_eyeWidth, renderScale);
+	const uint32_t height = ScaleVRRenderDimension(a_eyeHeight, renderScale);
+	// Every condition has to hold; otherwise Skyrim starts with full-size targets as before.
+	const bool admitted = VRStartupRenderTargetSize::IsAdmitted({
+		.loaded = loaded,
+		.isVR = REL::Module::IsVR(),
+		.requested = settings.renderScaleStartupTargets,
+		.shadersRequested = !globals::shaderCache || globals::shaderCache->IsEnableRequested(),
+		.renderScaleEligible = perfMode.IsEligible(settings, GetConfiguredUpscaleMethodForTransition()),
+		.upscalingBlocked = IsOpenCompositeUpscalingBlocked() || IsRenderDocUpscalingBlocked(),
+		.establishedContract = perfMode.GetBootSnapshot().valid,
+	});
+	if (!startupRenderTargetSize.Decide(admitted, a_eyeWidth, a_eyeHeight, width, height))
+		return false;
+
+	logger::info(
+		"[VRRenderScale] Startup render targets use {}x{} per eye instead of {}x{} (quality {}).",
+		width, height, a_eyeWidth, a_eyeHeight, settings.qualityMode);
+	return true;
+}
+
 
 	auto setSize = [a_properties](float2 a_size) {
 		const uint32_t width = ClampPositiveDimension(a_size.x);

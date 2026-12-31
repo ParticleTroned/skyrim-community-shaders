@@ -1766,6 +1766,13 @@ struct BSOpenVR_GetRenderTargetSize
 		if (g_vrNativeRenderTargetRecreateOverrideActive)
 			return;
 
+		// Skyrim asks for the headset size here, right before it creates its render
+		// targets. On the first question we may answer with the smaller Render Scale
+		// size. Dynamic resolution would shrink the picture a second time, so it is
+		// switched off once when that happens.
+		if (upscaling.DecideStartupRenderTargetSize(trueEyeWidth, trueEyeHeight))
+			(void)SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
+
 		uint32_t perfModeWidth = trueEyeWidth;
 		uint32_t perfModeHeight = trueEyeHeight;
 		const bool allowPerfModeBootLatchCreate =
@@ -1778,6 +1785,11 @@ struct BSOpenVR_GetRenderTargetSize
 			(void)SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
 			*a_width = perfModeWidth;
 			*a_height = perfModeHeight;
+		} else {
+			// Render Scale does not own the targets yet. If they were created small at
+			// startup, keep answering with that small size, so the answer always matches
+			// the targets that really exist. Otherwise the real headset size stays.
+			(void)upscaling.startupRenderTargetSize.TryGet(*a_width, *a_height);
 		}
 	}
 	static inline REL::Relocation<decltype(thunk)> func;

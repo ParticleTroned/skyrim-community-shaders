@@ -95,6 +95,7 @@ PRELUDE = r'''
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include "Features/Upscaling/VRStartupRenderTargetSize.h"
 #include "Features/Upscaling/VRLoadingState.cpp"
 using UpscalingDetail::VRLoadingState;
 bool injectedRenderDoc = false;
@@ -216,7 +217,7 @@ struct Upscaling {
     enum class VRRenderScaleTransitionState { Active, Stabilizing };
     enum class VRUpscalingTransitionOrigin { CSMenu, VRAPI, PostLoadSync, RecoveryRelatch };
     enum class VRPostLoadCompositorHoldState { Idle, Armed, Holding };
-    enum class VRPostLoadCompositorHoldRoute { None, MainMenuLoad, InGameLoad };
+    enum class VRPostLoadCompositorHoldRoute { None, MainMenuLoad, InGameLoad, RenderTransition };
     struct VRRenderScaleDesiredProfile {
         VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
         uint64_t transitionEpoch = 4, stabilizerDoorHandoffSerial = 0;
@@ -376,6 +377,11 @@ struct Upscaling {
     void RecordTrueHMDRenderTargetSize(uint32_t, uint32_t) {}
     bool ConsumePerfModeBootLatchCreate() { return perfModeAllowBootLatchCreate.exchange(false); }
     bool TryGetPerfModeOpenVRRenderTargetSize(uint32_t&, uint32_t&, bool);
+    bool DecideStartupRenderTargetSize(uint32_t w, uint32_t h) {
+        return startupRenderTargetSize.Decide(startupTargets, w, h, w / 2, h / 2);
+    }
+    bool startupTargets = false;
+    VRStartupRenderTargetSize startupRenderTargetSize;
 };
 bool DeferVRPerfModeBootLatchForPendingDLSS(const Upscaling&) { return false; }
 bool IsCurrentVRFpsStabilizerDoorHandoff(const Upscaling&, uint64_t) { return doorHandoff; }
@@ -476,6 +482,28 @@ void NativeRenderSizeCallback(bool reduced = true) {
     Require(width == (reduced ? 500u : 1000u) && height == (reduced ? 600u : 1200u) &&
             dynamicResolutionDisabled == reduced,
         "Reentrant render-size callback violated render-scale admission");
+}
+void CheckStartupRenderTargetSize() {
+    auto& u = globals::features::upscaling;
+    const auto restart = [&](bool enabled) {
+        Reset();
+        u.latched = false;
+        fixtureState.lastCompletedWorldRenderFrame = 0;  // no world frame yet
+        u.startupTargets = enabled;
+        std::destroy_at(&u.startupRenderTargetSize);
+        std::construct_at(&u.startupRenderTargetSize);
+    };
+    restart(false);
+    NativeRenderSizeCallback(false);
+    u.startupTargets = true;
+    NativeRenderSizeCallback(false);
+    restart(true);
+    NativeRenderSizeCallback();
+    NativeRenderSizeCallback();
+    u.startupRenderTargetSize.Retire();
+    dynamicResolutionDisabled = false;
+    NativeRenderSizeCallback(false);
+    u.startupTargets = false;
 }
 void CheckRecreationCallbacks() {
     for (bool sync : {false, true}) {
@@ -1043,6 +1071,7 @@ int main() {
 }
 '''
 
+        CheckStartupRenderTargetSize();
 
 class VRStabilizerReentryTests(unittest.TestCase):
     def test_renderdoc_preference_does_not_change_live_upscaling(self):

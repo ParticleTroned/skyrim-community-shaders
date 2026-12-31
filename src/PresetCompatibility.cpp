@@ -15,11 +15,12 @@
 
 namespace
 {
+	constexpr auto kRuntime = "VR";
+
 	struct Version
 	{
 		std::uint32_t major{ 0 };
 		std::uint32_t minor{ 0 };
-		std::string runtime;
 
 		auto operator<=>(const Version&) const = default;
 	};
@@ -54,7 +55,7 @@ namespace
 			runtime = a_value.substr(separator + 1);
 			a_value = a_value.substr(0, separator);
 		}
-		if (a_requireRuntime && runtime.empty())
+		if (a_requireRuntime && runtime != kRuntime)
 			return std::nullopt;
 
 		const auto dot = a_value.find('.');
@@ -70,7 +71,7 @@ namespace
 		if (!major || !minor)
 			return std::nullopt;
 
-		return Version{ *major, *minor, std::string(runtime) };
+		return Version{ *major, *minor };
 	}
 
 	std::string ValidateSettingsFormat(const nlohmann::json& settings)
@@ -79,7 +80,8 @@ namespace
 			return "Settings must be a JSON object.";
 		if (const auto version = settings.find("Version"); version != settings.end() && !version->is_string())
 			return "Settings Version must be a string.";
-		const std::string_view objectSections[]{ "Menu", "General", "Advanced", "Disable at Boot", "Replace Original Shaders",
+		// Disable at Boot can safely inherit defaults when its container is malformed.
+		const std::string_view objectSections[]{ "Menu", "General", "Advanced", "Replace Original Shaders",
 			"Performance Selection", "Upscaling", "VR", "Reverse Z", SettingsMigrations::kEditorSettingsName,
 			SettingsMigrations::kLegacyEditorSettingsName, SettingsMigrations::kAdaptiveBalanceSettingsName,
 			SettingsMigrations::kLegacyAdaptiveBalanceSettingsName, SettingsMigrations::kLegacyAdaptiveBrightnessSettingsName,
@@ -137,10 +139,10 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 			!format->contains("settingsRevision") || !(*format)["settingsRevision"].is_number_unsigned() ||
 			(*format)["settingsRevision"].get<std::uint64_t>() == 0 ||
 			(*format)["settingsRevision"].get<std::uint64_t>() > kSettingsContractRevision ||
-			!current || format->value("runtime", nlohmann::json{}) != current->runtime)
+			!current || format->value("runtime", nlohmann::json{}) != kRuntime)
 			return Reject(std::move(evaluation), "Saved settings format or runtime is not supported by this build.");
 		evaluation.settingsContractRevision = (*format)["settingsRevision"].get<std::uint32_t>();
-		evaluation.targetRuntime = current->runtime;
+		evaluation.targetRuntime = kRuntime;
 	}
 
 	const auto contractIt = a_settings.find(kSettingsKey);
@@ -220,13 +222,13 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 		return Reject(std::move(evaluation), "This CSX build has an unrecognized version label; marked preset was not applied.");
 	if (!minimum || !maximum || *minimum >= *maximum)
 		return Reject(std::move(evaluation), "Preset compatibility version range is invalid.");
-	if (current->runtime != evaluation.targetRuntime) {
+	if (kRuntime != evaluation.targetRuntime) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
-				"Preset targets the {} runtime, but the loaded CSX build is {}.",
+				"Preset targets the {} runtime. This build requires {}.",
 				evaluation.targetRuntime,
-				current->runtime));
+				kRuntime));
 	}
 
 	if (evaluation.settingsContractRevision == 0 || evaluation.settingsContractRevision > kSettingsContractRevision) {
@@ -238,8 +240,7 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 				kSettingsContractRevision));
 	}
 
-	const Version currentWithoutRuntime{ current->major, current->minor, {} };
-	if (currentWithoutRuntime < *minimum) {
+	if (*current < *minimum) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
@@ -263,7 +264,8 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 bool PresetCompatibility::NeedsUserMigration(const nlohmann::json& settings)
 {
 	const auto format = settings.find(kUserFormatKey);
-	return settings.contains(kSettingsKey) || format == settings.end() || !format->is_object() ||
+	return SettingsMigrations::HasMalformedBootSettings(settings) ||
+	       settings.contains(kSettingsKey) || format == settings.end() || !format->is_object() ||
 	       format->value("version", nlohmann::json{}) != kUserFormatVersion ||
 	       format->value("settingsRevision", nlohmann::json{}) != kSettingsContractRevision;
 }
@@ -290,11 +292,12 @@ bool PresetCompatibility::PrepareUserSave(
 			o_error = "This CSX build has an unrecognized version label.";
 			return false;
 		}
+		SettingsMigrations::NormalizeBootSettings(a_settings);
 		if (const auto source = a_settings.find(kSettingsKey); source != a_settings.end())
 			a_settings[std::string(kSourcePresetKey)] = *source;
 		a_settings.erase(std::string(kSettingsKey));
 		a_settings[std::string(kUserFormatKey)] = { { "version", kUserFormatVersion },
-			{ "settingsRevision", kSettingsContractRevision }, { "runtime", current->runtime } };
+			{ "settingsRevision", kSettingsContractRevision }, { "runtime", kRuntime } };
 		a_settings["Version"] = a_currentVersionLabel;
 	}
 	return true;

@@ -1,5 +1,6 @@
 #include "Common/DepthOrder.hlsli"
 #include "Upscaling/FoveatedBlend.hlsli"
+#include "Upscaling/FoveatedExterior.hlsli"
 
 // Custom CSX VR periphery-only TAA.
 // Source lineage and required attribution for adapted MIT-licensed ideas:
@@ -34,7 +35,7 @@ cbuffer PeripheryTAACB : register(b0)
 	row_major float4x4 PreviousViewProj;
 	float4 CurrentCameraPosAdjust;
 	float4 PreviousCameraPosAdjust;
-	float4 BlendTuning;  // x=blendFalloff
+	float4 BlendTuning;  // x=blendFalloff, y=discardExterior, z=rounded exterior support padding
 };
 
 Texture2D<float4> CurrentColor : register(t0);
@@ -71,7 +72,7 @@ static const float kCameraVelocityRelaxThresholdPixels = 0.50;
 static const float kCameraVelocityRelaxScale = 0.10;
 static const uint kCurrentCacheDim = 16;
 
-groupshared float4 gCurrentColorCache[kCurrentCacheDim * kCurrentCacheDim];
+groupshared float3 gCurrentColorCache[kCurrentCacheDim * kCurrentCacheDim];
 groupshared float gCurrentDepthCache[kCurrentCacheDim * kCurrentCacheDim];
 groupshared int2 gCurrentCacheBase;
 groupshared uint gTileFastPathMode;
@@ -79,6 +80,8 @@ groupshared uint gTileFastPathMode;
 static const uint kTileFastPathNone = 0;
 static const uint kTileFastPathOutsideTAA = 1;
 static const uint kTileFastPathCenter = 2;
+static const uint kTileFastPathExteriorFill = 3;
+static const uint kExteriorFillTileFlag = 0x80000000u;
 
 float3 Reinhard(float3 color)
 {
@@ -207,22 +210,6 @@ bool TryGetCurrentCachePos(int2 pos, out int2 cachePos)
 	return all(cachePos >= int2(0, 0)) && all(cachePos < int2((int)kCurrentCacheDim, (int)kCurrentCacheDim));
 }
 
-float LoadCachedDepthClamped(int2 pos)
-{
-	int2 cachePos = int2(0, 0);
-	if (TryGetCurrentCachePos(pos, cachePos))
-		return gCurrentDepthCache[FlattenCurrentCachePos(cachePos)];
-	return LoadDepthClamped(pos);
-}
-
-float3 LoadCachedCurrentColorClamped(int2 pos)
-{
-	int2 cachePos = int2(0, 0);
-	if (TryGetCurrentCachePos(pos, cachePos))
-		return gCurrentColorCache[FlattenCurrentCachePos(cachePos)].rgb;
-	return LoadCurrentColorClamped(pos);
-}
-
 struct NeighborhoodStats
 {
 	float depth;
@@ -247,13 +234,22 @@ NeighborhoodStats GatherNeighborhoodStats3x3(float2 inputUV)
 	[unroll] for (uint i = 0; i < 9; ++i)
 	{
 		int2 samplePos = int2(inputPos) + kOffsets3x3[i];
-		float sampleDepth = LoadCachedDepthClamped(samplePos);
+		int2 cachePos;
+		float sampleDepth;
+		float3 sampleColor;
+		if (TryGetCurrentCachePos(samplePos, cachePos)) {
+			uint index = FlattenCurrentCachePos(cachePos);
+			sampleDepth = gCurrentDepthCache[index];
+			sampleColor = gCurrentColorCache[index];
+		} else {
+			sampleDepth = LoadDepthClamped(samplePos);
+			sampleColor = LoadCurrentColorClamped(samplePos);
+		}
 		if (DepthOrder::IsNearer(sampleDepth, minDepth)) {
 			minDepth = sampleDepth;
 			minPos = samplePos;
 		}
 
-		float3 sampleColor = LoadCachedCurrentColorClamped(samplePos);
 		meanColor += sampleColor;
 		meanSquare += sampleColor * sampleColor;
 		minColor = min(minColor, sampleColor);
@@ -388,8 +384,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	uint2 localPos;
 	uint2 outputPos;
 	bool pixelValid;
+	bool exteriorFillTile = false;
 	if (tileDispatch) {
 		tileOrigin = DispatchTiles[tileIndex];
+		exteriorFillTile = (tileOrigin.x & kExteriorFillTileFlag) != 0u;
+		tileOrigin.x &= ~kExteriorFillTileFlag;
 		localPos = groupThreadID.xy;
 		outputPos = tileOrigin + groupThreadID.xy;
 		pixelValid = !any(outputPos >= uint2(OutputDim));
@@ -398,6 +397,13 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		localPos = dispatchID.xy;
 		outputPos = localPos + uint2(OutputOffset + 0.5);
 		pixelValid = !any(localPos >= uint2(DispatchDim)) && !any(outputPos >= uint2(OutputDim));
+	}
+	const bool discardExterior = BlendTuning.y > 0.5;
+	// Cached classification is uniform and retains every possible 4x4 history-filter tap.
+	if (discardExterior && exteriorFillTile) {
+		if (pixelValid && IsInsideTAAColorWriteBounds(outputPos))
+			OutColor[outputPos] = 0.0.xxxx;
+		return;
 	}
 
 	float centerScale = Tuning0.x;
@@ -416,6 +422,9 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 			float outerMinDistance = FoveatedTileMinDistance(tileOrigin, tileMax, taaOuterScale, centerHorizontalScale);
 			if (outerMinDistance > 1.0 + 1e-4) {
 				fastPathMode = kTileFastPathOutsideTAA;
+				// Tile-list failure keeps the same protection in the rectangular fallback.
+				if (!tileDispatch && discardExterior && FoveatedOutsideProtectedSupport((float2(tileOrigin) + 0.5) * InvOutputDim, (float2(tileMax) - 0.5) * InvOutputDim, taaOuterScale, 0.0, centerHorizontalScale, CenterOffset, BlendTuning.z * InvOutputDim))
+					fastPathMode = kTileFastPathExteriorFill;
 			} else {
 				float centerMaxDistance = FoveatedTileMaxDistance(tileOrigin, tileMax, centerScale, centerHorizontalScale);
 				if (centerMaxDistance <= 1.0 - 1e-4)
@@ -431,6 +440,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		}
 	}
 	GroupMemoryBarrierWithGroupSync();
+	if (gTileFastPathMode == kTileFastPathExteriorFill) {
+		if (pixelValid && IsInsideTAAColorWriteBounds(outputPos))
+			OutColor[outputPos] = 0.0.xxxx;
+		return;
+	}
 
 	float2 outputUV = (float2(outputPos) + 0.5) * InvOutputDim;
 	float2 inputUV = ClampInputUV(outputUV - (Jitter * InvInputDim));
@@ -444,7 +458,7 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		for (uint cacheIndex = groupThreadIndex; cacheIndex < kCurrentCacheDim * kCurrentCacheDim; cacheIndex += 64u) {
 			int2 cacheOffset = int2((int)(cacheIndex % kCurrentCacheDim), (int)(cacheIndex / kCurrentCacheDim));
 			int2 samplePos = gCurrentCacheBase + cacheOffset;
-			gCurrentColorCache[cacheIndex] = LoadCurrentSampleClamped(samplePos);
+			gCurrentColorCache[cacheIndex] = LoadCurrentColorClamped(samplePos);
 			gCurrentDepthCache[cacheIndex] = LoadDepthClamped(samplePos);
 		}
 		GroupMemoryBarrierWithGroupSync();
@@ -496,16 +510,10 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	NeighborhoodStats neighborhood = GatherNeighborhoodStats3x3(inputUV);
 	float currentDepth = neighborhood.depth;
 	float2 currentVelocity = neighborhood.velocity;
-	float2 hmdHistoryDeltaLookup = 0.0.xx;
-	hmdHistoryDeltaLookup = ComputeHmdHistoryDelta(neighborhood.uv, currentDepth);
 	// Per-eye motion vectors already include camera motion as well as object motion.
 	float2 historyVelocity = currentVelocity;
 	float2 rejectionVelocity = currentVelocity;
-	float velocityPixels = length(rejectionVelocity * OutputDim);
 	float2 historyUV = outputUV + historyVelocity;
-	float reactiveMask = CurrentReactiveMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
-	float transparencyMask = CurrentTransparencyMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
-	float reactivity = saturate(max(reactiveMask, transparencyMask) * Tuning2.x);
 
 	float3 resolvedColor = currentColor;
 	float currentBlend = 1.0;
@@ -519,6 +527,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	if (historyValid) {
 		bool historyAuxValid = IsHistoryAuxValid(historyUV, centerScale, centerFeather, centerHorizontalScale, taaOuterScale);
 		if (historyAuxValid) {
+			float2 hmdHistoryDeltaLookup = ComputeHmdHistoryDelta(neighborhood.uv, currentDepth);
+			float velocityPixels = length(rejectionVelocity * OutputDim);
+			float reactiveMask = CurrentReactiveMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
+			float transparencyMask = CurrentTransparencyMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
+			float reactivity = saturate(max(reactiveMask, transparencyMask) * Tuning2.x);
 			float3 rawHistoryColor = SampleHistoryCatmullRom(historyUV);
 			float3 clippedHistory = VarianceClipHistory3x3(neighborhood, rawHistoryColor, rejectionVelocity);
 

@@ -46,7 +46,7 @@ namespace
 	__declspec(noinline) void RecordEngineInitialBatches(RE::BSBatchRenderer* This, uint32_t StartRange, uint32_t EndRanges, uint32_t RenderFlags, int GeometryGroup)
 	{
 		const auto& func = Deferred::Hooks::Main_RenderWorld_Start::func;
-		const CSX::ProfilerRecording::InitialBatchesDetail::RootScope detail(globals::state->frameCount, StartRange, EndRanges, RenderFlags, GeometryGroup, REL::Module::IsVR());
+		const CSX::ProfilerRecording::InitialBatchesDetail::RootScope detail(globals::state->frameCount, StartRange, EndRanges, RenderFlags, GeometryGroup);
 		const CSX::ProfilerRecording::InitialBatchesDetail::ShaderObservers shaders(CSX::ProfilerRecording::InitialBatchesDetail::Active());
 		if (CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
 			CS_GPU_PASS("WorldDetail::InitialBatches");
@@ -142,7 +142,7 @@ struct BlendStates
 
 	static BlendStates* GetSingleton()
 	{
-		static auto blendStates = reinterpret_cast<BlendStates*>(REL::RelocationID(524749, 411364).address());
+		static auto blendStates = reinterpret_cast<BlendStates*>(REL::ID(524749).address());
 		return blendStates;
 	}
 };
@@ -560,10 +560,7 @@ void Deferred::CopyShadowLightData()
 		dd.EndSplitDistances = { dirData.endSplitDistances[0], dirData.endSplitDistances[1] };
 		dd.StartSplitDistances = { dirData.startSplitDistances[0], dirData.startSplitDistances[1] };
 
-		if (globals::game::isVR)
-			SetShadowCascadeParameters(sunShadowLight->GetVRRuntimeData(), dd);
-		else
-			SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd);
+		SetShadowCascadeParameters(sunShadowLight->GetVRRuntimeData(), dd);
 	}
 
 	const auto upload = [&]<bool Detailed>() {
@@ -717,25 +714,7 @@ void Deferred::StartDeferred()
 	stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);  // Run OMSetRenderTargets again
 
 	deferredPass = true;
-
-	{
-		auto context = globals::d3d::context;
-
-		ID3D11Buffer* buffers[1] = { *globals::game::perFrame.get() };
-
-		ID3D11Buffer* vrBuffer = nullptr;
-
-		if (REL::Module::IsVR()) {
-			static REL::Relocation<ID3D11Buffer**> VRValues{ REL::Offset(0x3180688) };
-			vrBuffer = *VRValues.get();
-		}
-		if (vrBuffer) {
-			context->CSSetConstantBuffers(12, 1, buffers);
-			context->CSSetConstantBuffers(13, 1, &vrBuffer);
-		} else {
-			context->CSSetConstantBuffers(12, 1, buffers);
-		}
-	}
+	Util::BindFrameBufferConstantBuffersForCS(globals::d3d::context, *globals::game::perFrame.get());
 
 	PrepassPasses();
 
@@ -866,7 +845,7 @@ void Deferred::DeferredPasses()
 			REX::W32::AsReal(albedo.SRV),
 			REX::W32::AsReal(normalRoughness.SRV),
 			REX::W32::AsReal(masks.SRV),
-			dynamicCubemaps.loaded || REL::Module::IsVR() || ssgi_ao ? Util::GetCurrentSceneDepthSRV(false) : nullptr,
+			Util::GetCurrentSceneDepthSRV(false),
 			dynamicCubemaps.loaded ? REX::W32::AsReal(reflectance.SRV) : nullptr,
 			dynamicCubemaps.loaded ? dynamicCubemaps.GetPublishedCubemap() : nullptr,
 			dynamicCubemaps.loaded ? dynamicCubemaps.GetPublishedCubemap(true) : nullptr,
@@ -909,7 +888,7 @@ void Deferred::DeferredPasses()
 	context->CSSetShaderResources(16, 1, &inputView);
 	context->CSSetConstantBuffers(0, 1, &inputBuffer);
 
-	if (globals::game::isVR && globals::features::vr.loaded) {
+	if (globals::features::vr.loaded) {
 		CS_GPU_PASS("VR::StereoBlend");
 		globals::features::vr.DrawStereoBlend();
 	}
@@ -1086,8 +1065,7 @@ static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bo
 	}
 	if (globals::features::ibl.loaded)
 		defines.push_back({ "IBL", nullptr });
-	if (REL::Module::IsVR())
-		defines.push_back({ "FRAMEBUFFER", nullptr });
+	defines.push_back({ "FRAMEBUFFER", nullptr });
 	if (globals::features::terrainBlending.loaded)
 		defines.push_back({ "TERRAIN_BLENDING", nullptr });
 	return defines;
@@ -1135,12 +1113,9 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 	state->inWorld = true;
 	state->lastWorldRenderFrame = state->frameCount;
 	auto& upscaling = globals::features::upscaling;
-	const auto resolutionPlan = globals::game::isVR ?
-	                                upscaling.BeginVRWorldResolutionObservation() :
-	                                VRVendorRelatchPolicy::WorldResolutionPlanWitness{};
+	const auto resolutionPlan = upscaling.BeginVRWorldResolutionObservation();
 	func(a1);
-	if (globals::game::isVR)
-		upscaling.CompleteVRWorldResolutionObservation(resolutionPlan);
+	upscaling.CompleteVRWorldResolutionObservation(resolutionPlan);
 	state->lastCompletedWorldRenderFrame = state->frameCount;
 	state->inWorld = false;
 	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
@@ -1282,14 +1257,6 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 	} else {
 		func(camera, a2, a3, a4, a5);
 	}
-}
-
-void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)
-{
-	auto* const state = globals::state;
-	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
-	func(a1, a2);
-	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 }
 
 void Deferred::Hooks::Renderer_ResetState::thunk(void* This)

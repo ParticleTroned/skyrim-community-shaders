@@ -44,6 +44,8 @@ cbuffer RCASConfig : register(b0)
 	uint outputSplitX;
 	float pad;
 #endif
+	float4 foveatedGeometry;
+	float4 foveatedSupport;
 };
 
 Texture2D<float4> Source : register(t0);
@@ -58,6 +60,7 @@ RWTexture2D<float4> Dest : register(u0);
 		return;
 	uint2 localOutput = DTid.xy;
 	DTid.xy += outputRect.xy;
+	uint2 texDim = outputRect.zw;
 #else
 	uint2 texDim;
 	Dest.GetDimensions(texDim.x, texDim.y);
@@ -65,6 +68,11 @@ RWTexture2D<float4> Dest : register(u0);
 	if (DTid.x >= texDim.x || DTid.y >= texDim.y)
 		return;
 #endif
+	// The submit owner proves this is final foveated colour and retains filter input support.
+	if (SharpeningOutsideFoveatedSupport(DTid.xy, texDim, foveatedGeometry, foveatedSupport)) {
+		Dest[DTid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+		return;
+	}
 
 	// Algorithm uses minimal 3x3 pixel neighborhood.
 	//    b

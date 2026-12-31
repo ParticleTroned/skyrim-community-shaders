@@ -12,7 +12,6 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
-#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -64,9 +63,8 @@ namespace
 				return cameras.at(eye);
 			}
 		}
-		void Update(bool isVR, Constants& data, std::array<float4x4, 2>& prevInvView)
+		void Update(Constants& data, std::array<float4x4, 2>& prevInvView)
 		{
-			const bool useUnjitteredCamera = isVR;
 #include "camera_upload_under_test.h"
 		}
 	}
@@ -84,11 +82,10 @@ namespace
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
 
-		Harness(ID3D11Device* device, TestPass pass, bool vr, bool temporal, UINT scale)
+		Harness(ID3D11Device* device, TestPass pass, bool temporal, UINT scale)
 		{
 			std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			if (temporal)
 				defines.push_back({ "TEMPORAL_DENOISER", "1" });
 			if (scale != 1)
@@ -240,14 +237,14 @@ RWStructuredBuffer<float4> Result : register(u6);
 		}
 	};
 
-	void CheckPositions(Fixture& fixture, Harness& harness, bool vr)
+	void CheckPositions(Fixture& fixture, Harness& harness)
 	{
 		ConstantBuffer input(fixture.device.Get(), harness.reflection.Get(), "TestInput");
 		ConstantBuffer constants(fixture.device.Get(), harness.reflection.Get(), "SSGICB");
 		Pixel mul{}, add{};
 		for (UINT eye = 0; eye < 2; ++eye) {
-			const auto f = vr ? Frustums[eye] : Frustum{ 1.2f, 0.9f, 0, 0 };
-			const auto transform = Util::ProjectionMath::MakeScreenToView(f.xScale, f.yScale, f.xOffset, f.yOffset, vr);
+			const auto f = Frustums[eye];
+			const auto transform = Util::ProjectionMath::MakeScreenToView(f.xScale, f.yScale, f.xOffset, f.yOffset);
 			mul[2 * eye] = transform.mulX;
 			mul[2 * eye + 1] = transform.mulY;
 			add[2 * eye] = transform.addX;
@@ -256,7 +253,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 		constants.SetVariable("NDCToViewMul", mul);
 		constants.SetVariable("NDCToViewAdd", add);
 		input.SetVariable("TestMotion", 0u);
-		for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
+		for (UINT eye = 0; eye < 2u; ++eye)
 			for (float depth : { 25.0f, 284.0f, 600.0f })
 				for (float u : { 0.05f, 0.25f, 0.5f, 0.75f, 0.95f })
 					for (float v : { 0.1f, 0.5f, 0.9f }) {
@@ -266,14 +263,14 @@ RWStructuredBuffer<float4> Result : register(u6);
 						input.Bind(fixture.context.Get());
 						constants.Bind(fixture.context.Get());
 						const auto result = fixture.Run(harness);
-						const auto f = vr ? Frustums[eye] : Frustum{ 1.2f, 0.9f, 0, 0 };
+						const auto f = Frustums[eye];
 						Near((f.xScale * result[0] / depth + f.xOffset) * 0.5f + 0.5f, u, "Reconstructed x must project to its original eye-local pixel");
 						Near(0.5f - (f.yScale * result[1] / depth + f.yOffset) * 0.5f, v, "Reconstructed y must include the off-axis projection");
 						Near(result[2], depth, "Reconstruction must preserve view depth");
 					}
 	}
 
-	void CheckUploadedHistory(Fixture& fixture, Harness& harness, bool vr)
+	void CheckUploadedHistory(Fixture& fixture, Harness& harness)
 	{
 		using DirectX::SimpleMath::Vector3;
 		using CameraMatrix = DirectX::SimpleMath::Matrix;
@@ -287,7 +284,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 			CameraUpload::Constants uploaded{};
 			std::array<Vector3, 2> expected;
 			for (UINT eye = 0; eye < 2; ++eye) {
-				const auto f = vr ? Frustums[eye] : Frustum{ 1.2f, 0.9f, 0, 0 };
+				const auto f = Frustums[eye];
 				const auto inverse = CameraMatrix::CreateRotationY(yaw + eye * 0.03f) * CameraMatrix::CreateRotationX(0.07f) *
 				                     CameraMatrix::CreateTranslation(3.0f + eye, -2.0f, 5.0f);
 				expected[eye] = Vector3::Transform(viewPoint, inverse);
@@ -301,20 +298,20 @@ RWStructuredBuffer<float4> Result : register(u6);
 				cache.projections[eye]._23 = f.yOffset;
 			}
 			CameraUpload::Util::cameraReads = 0;
-			CameraUpload::Update(vr, uploaded, previous);
+			CameraUpload::Update(uploaded, previous);
 			for (UINT eye = 0; eye < 2; ++eye) {
 				const auto nextInverse = CameraMatrix::CreateRotationY(-yaw) * CameraMatrix::CreateTranslation(-5, 6, 8);
 				CameraUpload::Util::cameras[eye].viewMat = nextInverse.Invert();
 				CameraUpload::globals::game::frameBufferCached.inverseViews[eye] = nextInverse.Transpose();
 			}
-			CameraUpload::Update(vr, uploaded, previous);
-			if (CameraUpload::Util::cameraReads != (vr ? 0u : 2u))
+			CameraUpload::Update(uploaded, previous);
+			if (CameraUpload::Util::cameraReads != 0u)
 				throw std::runtime_error("VR must consume cached camera matrices without reading or inverting the camera table");
 			constants.SetVariable("PrevInvViewMat", uploaded.PrevInvViewMat);
 			constants.SetVariable("NDCToViewMul", uploaded.NDCToViewMul);
 			constants.SetVariable("NDCToViewAdd", uploaded.NDCToViewAdd);
-			for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
-				const auto f = vr ? Frustums[eye] : Frustum{ 1.2f, 0.9f, 0, 0 };
+			for (UINT eye = 0; eye < 2u; ++eye) {
+				const auto f = Frustums[eye];
 				input.SetVariable("Screen", std::array{ (f.xScale * viewPoint.x / viewPoint.z + f.xOffset) * 0.5f + 0.5f,
 												0.5f - (f.yScale * viewPoint.y / viewPoint.z + f.yOffset) * 0.5f });
 				input.SetVariable("Eye", eye);
@@ -328,12 +325,10 @@ RWStructuredBuffer<float4> Result : register(u6);
 		}
 	}
 
-	void CheckCameraMotion(Fixture& fixture, Harness& harness, bool vr)
+	void CheckCameraMotion(Fixture& fixture, Harness& harness)
 	{
 		ConstantBuffer input(fixture.device.Get(), harness.reflection.Get(), "TestInput");
-		std::unique_ptr<ConstantBuffer> camera;
-		if (vr)
-			camera = std::make_unique<ConstantBuffer>(fixture.device.Get(), harness.reflection.Get(), "FrameBuffer::PerFrame");
+		ConstantBuffer camera(fixture.device.Get(), harness.reflection.Get(), "FrameBuffer::PerFrame");
 		input.SetVariable("TestMotion", 1u);
 		const std::array screen{ 0.4f, 0.6f };
 		const std::array position{ 30.125f, -20.375f, 700.0625f };
@@ -350,57 +345,49 @@ RWStructuredBuffer<float4> Result : register(u6);
 				previousMatrices[eye] = { f.xScale * c - f.xOffset * s, 0, f.xScale * s + f.xOffset * c, 0,
 					-f.yOffset * s, f.yScale, f.yOffset * c, 0, -s, 0, c, -1, -s, 0, c, 0 };
 			}
-			if (camera) {
-				camera->SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", previousMatrices);
-				camera->SetVariable("FrameBuffer::CameraPosAdjust", origins);
-				camera->SetVariable("FrameBuffer::CameraPreviousPosAdjust", previousOrigins);
-			}
-			for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+			camera.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", previousMatrices);
+			camera.SetVariable("FrameBuffer::CameraPosAdjust", origins);
+			camera.SetVariable("FrameBuffer::CameraPreviousPosAdjust", previousOrigins);
+			for (UINT eye = 0; eye < 2u; ++eye) {
 				input.SetVariable("Eye", eye);
 				input.Bind(fixture.context.Get());
-				if (camera)
-					camera->Bind(fixture.context.Get());
+				camera.Bind(fixture.context.Get());
 				const auto result = fixture.Run(harness);
-				std::array<float, 2> expected = screen;
-				if (vr) {
-					const auto f = Frustums[eye];
-					const float x = position[0] + (origins[eye][0] - previousOrigins[eye][0]);
-					const float y = position[1] + (origins[eye][1] - previousOrigins[eye][1]);
-					const float z = position[2] + (origins[eye][2] - previousOrigins[eye][2]);
-					const float previousX = c * x + s * z, previousZ = -s * x + c * z;
-					expected = { (f.xScale * previousX / previousZ + f.xOffset) * 0.5f + 0.5f,
-						0.5f - (f.yScale * y / previousZ + f.yOffset) * 0.5f };
-				}
+				const auto f = Frustums[eye];
+				const float x = position[0] + (origins[eye][0] - previousOrigins[eye][0]);
+				const float y = position[1] + (origins[eye][1] - previousOrigins[eye][1]);
+				const float z = position[2] + (origins[eye][2] - previousOrigins[eye][2]);
+				const float previousX = c * x + s * z, previousZ = -s * x + c * z;
+				const std::array expected{ (f.xScale * previousX / previousZ + f.xOffset) * 0.5f + 0.5f,
+					0.5f - (f.yScale * y / previousZ + f.yOffset) * 0.5f };
 				Near(result[0], expected[0], "Camera motion must use the previous projection and the matching eye origin");
 				Near(result[1], expected[1], "Camera motion must preserve stationary surfaces during head turns");
 			}
 		}
-		if (camera) {
-			for (float invalidW : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
-				std::array<Matrix, 2> invalid{};
-				invalid[0][15] = invalid[1][15] = invalidW;
-				camera->SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", invalid);
-				input.Bind(fixture.context.Get());
-				camera->Bind(fixture.context.Get());
-				const auto result = fixture.Run(harness);
-				Near(result[0], screen[0], "Invalid camera projection must retain the conservative motion limit");
-				Near(result[1], screen[1], "Invalid camera projection must not publish nonfinite coordinates");
-			}
-			std::array<Matrix, 2> overflow{};
-			for (auto& matrix : overflow) {
-				matrix[3] = matrix[7] = std::numeric_limits<float>::max();
-				matrix[15] = std::numeric_limits<float>::min();
-			}
-			camera->SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", overflow);
+		for (float invalidW : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			std::array<Matrix, 2> invalid{};
+			invalid[0][15] = invalid[1][15] = invalidW;
+			camera.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", invalid);
 			input.Bind(fixture.context.Get());
-			camera->Bind(fixture.context.Get());
+			camera.Bind(fixture.context.Get());
 			const auto result = fixture.Run(harness);
-			Near(result[0], screen[0], "Overflow during perspective division must retain conservative history limits");
-			Near(result[1], screen[1], "Overflow during perspective division must not publish nonfinite coordinates");
+			Near(result[0], screen[0], "Invalid camera projection must retain the conservative motion limit");
+			Near(result[1], screen[1], "Invalid camera projection must not publish nonfinite coordinates");
 		}
+		std::array<Matrix, 2> overflow{};
+		for (auto& matrix : overflow) {
+			matrix[3] = matrix[7] = std::numeric_limits<float>::max();
+			matrix[15] = std::numeric_limits<float>::min();
+		}
+		camera.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", overflow);
+		input.Bind(fixture.context.Get());
+		camera.Bind(fixture.context.Get());
+		const auto result = fixture.Run(harness);
+		Near(result[0], screen[0], "Overflow during perspective division must retain conservative history limits");
+		Near(result[1], screen[1], "Overflow during perspective division must not publish nonfinite coordinates");
 	}
 
-	void CheckHistoryLimit(Fixture& fixture, bool vr)
+	void CheckHistoryLimit(Fixture& fixture)
 	{
 		enum class Scenario
 		{
@@ -411,8 +398,8 @@ RWStructuredBuffer<float4> Result : register(u6);
 			OutsideEye,
 			FirstPerson
 		};
-		Harness harness(fixture.device.Get(), TestPass::History, vr, true, 1);
-		Harness readback(fixture.device.Get(), TestPass::HistoryResult, vr, true, 1);
+		Harness harness(fixture.device.Get(), TestPass::History, true, 1);
+		Harness readback(fixture.device.Get(), TestPass::HistoryResult, true, 1);
 		ConstantBuffer input(fixture.device.Get(), readback.reflection.Get(), "TestInput");
 		ConstantBuffer constants(fixture.device.Get(), harness.reflection.Get(), "SSGICB");
 		ConstantBuffer camera(fixture.device.Get(), harness.reflection.Get(), "FrameBuffer::PerFrame");
@@ -426,10 +413,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 		constants.SetVariable("MaxAccumFrames", 64u);
 		const Matrix identity{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 		constants.SetVariable("PrevInvViewMat", std::array{ identity, identity });
-		if (vr)
-			camera.SetVariable("FrameBuffer::CameraViewInverse", std::array{ identity, identity });
-		else
-			camera.SetVariable("FrameBuffer::CameraViewInverse", identity);
+		camera.SetVariable("FrameBuffer::CameraViewInverse", std::array{ identity, identity });
 		std::array<float, width * height> depths;
 		depths.fill(1000.0f);
 		std::array<Pixel, width * height> geometry;
@@ -445,12 +429,12 @@ RWStructuredBuffer<float4> Result : register(u6);
 		HistoryTexture previousAO(fixture.device.Get(), width, height, DXGI_FORMAT_R32_FLOAT, sizeof(float), ao.data(), "PreviousAO");
 		HistoryTexture outputFrames(fixture.device.Get(), width, height, DXGI_FORMAT_R8_UNORM, sizeof(unsigned char), nullptr, "Frames", true);
 		HistoryTexture outputAO(fixture.device.Get(), width, height, DXGI_FORMAT_R32_FLOAT, sizeof(float), nullptr, "AO", true);
-		for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
-			const auto f = vr ? Frustums[eye] : Frustum{ 1.2f, 0.9f, 0, 0 };
-			const std::array<UINT, 2> pixel{ 1 + (vr ? eye * width / 2 : 0), 1 };
-			const float u = (pixel[0] + 0.5f) / width * (vr ? 2 : 1) - eye, v = (pixel[1] + 0.5f) / height;
+		for (UINT eye = 0; eye < 2u; ++eye) {
+			const auto f = Frustums[eye];
+			const std::array<UINT, 2> pixel{ 1 + (eye * width / 2), 1 };
+			const float u = (pixel[0] + 0.5f) / width * 2 - eye, v = (pixel[1] + 0.5f) / height;
 			const float x = (2 * u - 1 - f.xOffset) / f.xScale, y = (1 - 2 * v - f.yOffset) / f.yScale;
-			const auto transform = Util::ProjectionMath::MakeScreenToView(f.xScale, f.yScale, f.xOffset, f.yOffset, vr);
+			const auto transform = Util::ProjectionMath::MakeScreenToView(f.xScale, f.yScale, f.xOffset, f.yOffset);
 			constants.SetVariable("NDCToViewMul", Pixel{ transform.mulX, transform.mulY, transform.mulX, transform.mulY });
 			constants.SetVariable("NDCToViewAdd", Pixel{ transform.addX, transform.addY, transform.addX, transform.addY });
 			input.SetVariable("PixelCoord", pixel);
@@ -465,8 +449,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 					Matrix projection = previousProjection;
 					if (scenario == Scenario::InvalidProjection)
 						projection = {};
-					if (vr)
-						camera.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", std::array{ projection, projection });
+					camera.SetVariable("FrameBuffer::CameraPreviousViewProjUnjittered", std::array{ projection, projection });
 					const float residual = scenario == Scenario::MovingObject ? 0.04f : 0.0f;
 					Pixel velocity{ staticScreen[0] - u + residual, staticScreen[1] - v, 0, 0 };
 					if (scenario == Scenario::NonfiniteMotion)
@@ -492,7 +475,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 					input.Bind(fixture.context.Get());
 					const auto result = fixture.Run(readback);
 					const bool rejectHistory = scenario == Scenario::NonfiniteMotion || scenario == Scenario::OutsideEye || scenario == Scenario::FirstPerson;
-					const float expectedFrames = rejectHistory ? 1.0f : (vr && scenario == Scenario::Stationary ? 32.0f : 2.0f);
+					const float expectedFrames = rejectHistory ? 1.0f : (scenario == Scenario::Stationary ? 32.0f : 2.0f);
 					Near(result[0], expectedFrames, "Production history must cancel only valid VR camera motion and reject invalid motion or first-person depth", 0.01f);
 					Near(result[1], rejectHistory ? 0.0f : 0.75f, "Production reprojection must retain valid AO and reject invalid history");
 				}
@@ -500,26 +483,23 @@ RWStructuredBuffer<float4> Result : register(u6);
 		}
 	}
 
-	void CheckNoise(Fixture& fixture, bool vr, bool temporal, UINT scale)
+	void CheckNoise(Fixture& fixture, bool temporal, UINT scale)
 	{
-		Harness harness(fixture.device.Get(), TestPass::Noise, vr, temporal, scale);
+		Harness harness(fixture.device.Get(), TestPass::Noise, temporal, scale);
 		ConstantBuffer input(fixture.device.Get(), harness.reflection.Get(), "TestInput");
 		ConstantBuffer shared(fixture.device.Get(), harness.reflection.Get(), "SharedData::SharedData");
-		std::unique_ptr<ConstantBuffer> constants;
-		if (vr)
-			constants = std::make_unique<ConstantBuffer>(fixture.device.Get(), harness.reflection.Get(), "SSGICB");
+		ConstantBuffer constants(fixture.device.Get(), harness.reflection.Get(), "SSGICB");
 		for (UINT width : { 1536u, 1200u, 31u, 29u, 7u, 3u, 1u }) {
-			if (constants)
-				constants->SetVariable("FrameDim", std::array{ float(width), 768.0f });
+			constants.SetVariable("FrameDim", std::array{ float(width), 768.0f });
 			const UINT outputWidth = width / scale;
 			if (outputWidth == 0)
 				continue;
 			const UINT split = static_cast<UINT>(std::ceil(float(width) / scale * 0.5f - 0.5f));
 			for (UINT frame : { 0u, 1u, 63u, 64u, 69u })
 				for (UINT taaFrame : { 0u, 7u })
-					for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+					for (UINT eye = 0; eye < 2u; ++eye) {
 						const UINT start = eye == 0 ? 0u : split;
-						const UINT count = (vr && eye == 0 ? split : outputWidth) - start;
+						const UINT count = (eye == 0 ? split : outputWidth) - start;
 						if (count == 0)
 							continue;
 						for (UINT x : { 0u, std::min(1u, count - 1), count - 1 }) {
@@ -529,8 +509,7 @@ RWStructuredBuffer<float4> Result : register(u6);
 							shared.SetVariable("SharedData::FrameCountAlwaysActive", frame);
 							input.Bind(fixture.context.Get());
 							shared.Bind(fixture.context.Get());
-							if (constants)
-								constants->Bind(fixture.context.Get());
+							constants.Bind(fixture.context.Get());
 							auto* noise = fixture.noiseView.Get();
 							fixture.context->CSSetShaderResources(3, 1, &noise);
 							const auto result = fixture.Run(harness);
@@ -548,15 +527,15 @@ int main()
 {
 	try {
 		Fixture fixture;
-		for (bool vr : { false, true }) {
-			Harness harness(fixture.device.Get(), TestPass::Projection, vr, true, 1);
-			CheckPositions(fixture, harness, vr);
-			CheckUploadedHistory(fixture, harness, vr);
-			CheckCameraMotion(fixture, harness, vr);
-			CheckHistoryLimit(fixture, vr);
+		{
+			Harness harness(fixture.device.Get(), TestPass::Projection, true, 1);
+			CheckPositions(fixture, harness);
+			CheckUploadedHistory(fixture, harness);
+			CheckCameraMotion(fixture, harness);
+			CheckHistoryLimit(fixture);
 			for (UINT scale : { 1u, 2u, 4u })
 				for (bool temporal : { false, true })
-					CheckNoise(fixture, vr, temporal, scale);
+					CheckNoise(fixture, temporal, scale);
 		}
 		std::cout << "Passed off-axis reconstruction, previous-view upload, production history limits and per-eye temporal noise cases\n";
 		return 0;

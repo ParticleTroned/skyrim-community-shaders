@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <mutex>
@@ -433,7 +434,6 @@ namespace Util::ShaderCachePack
 
 	std::optional<ManifestContract> ParseManifestContract(
 		const nlohmann::json& a_manifest,
-		std::string_view a_expectedRuntime,
 		std::string* a_error,
 		InstallationIssue* a_issue)
 	{
@@ -460,8 +460,8 @@ namespace Util::ShaderCachePack
 				return reject("managed shader pack manifest metadata does not match the required format");
 			}
 			const auto runtime = a_manifest.value("runtime", std::string{});
-			if ((runtime != "SE" && runtime != "VR") || (a_expectedRuntime != "SE" && a_expectedRuntime != "VR"))
-				return reject("managed shader pack manifest has an unknown or missing runtime");
+			if (runtime.size() != 2 || runtime.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+				return reject("managed shader pack manifest has an invalid or missing runtime");
 
 			const auto packSetValue = a_manifest.find("packSetId");
 			if (packSetValue == a_manifest.end() || !packSetValue->is_string())
@@ -554,10 +554,10 @@ namespace Util::ShaderCachePack
 																	  !ReadDepthVariants(*depths, uniqueVariants, *optimizedRecordCount, optimizedHashes))
 				return reject("managed shader pack depth coverage is invalid or disagrees with the optimized baseline");
 
-			if (runtime != a_expectedRuntime) {
+			if (runtime != "VR") {
 				if (a_issue)
-					*a_issue = runtime == "VR" ? InstallationIssue::VRCacheInFlat : InstallationIssue::FlatCacheInVR;
-				return reject(std::format("managed shader pack was built for {} but this install requires {}", runtime, a_expectedRuntime));
+					*a_issue = InstallationIssue::WrongRuntime;
+				return reject(std::format("managed shader pack was built for {} but this install requires VR", runtime));
 			}
 			if (a_issue)
 				*a_issue = InstallationIssue::None;

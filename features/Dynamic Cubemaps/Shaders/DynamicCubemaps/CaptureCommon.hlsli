@@ -110,20 +110,14 @@ bool SampleCaptureEye(float3 direction, uint eyeIndex, out float3 position, out 
 	uint2 activeDimensions = uint2(dimensions * scale);
 	if (any(activeDimensions == 0))
 		return false;
-#if defined(VR)
 	if (activeDimensions.x < 2)
 		return false;
-#endif
 	float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(Stereo::ConvertToStereoUV(uv, eyeIndex), 0);
 	if (!all(Finite::IsFinite(sampleUV)))
 		return false;
 	int2 samplePixel = int2(floor(sampleUV * dimensions));
-#if defined(VR)
 	// The shared integer viewport policy also assigns odd-width seam texels to one eye.
 	samplePixel = Stereo::ClampToEyeBounds(samplePixel, eyeIndex, float2(activeDimensions));
-#else
-	samplePixel = clamp(samplePixel, int2(0, 0), int2(activeDimensions) - 1);
-#endif
 	float depth = DepthTexture.Load(int3(samplePixel, 0));
 	if (!Finite::IsFinite(depth) || depth < 0 || depth > 1 || (excludeSky && (DepthOrder::Reversed ? depth <= 0 : depth >= 1)))
 		return false;
@@ -159,11 +153,7 @@ bool SampleCapture(uint3 texel, out float3 position, out float3 color, out float
 	uv = 0.0;
 	float totalWeight = 0.0;
 	float3 direction = -GetSamplingVector(texel);
-#if defined(VR)
 	const uint eyeCount = 2;
-#else
-	const uint eyeCount = 1;
-#endif
 	[unroll] for (uint eye = 0; eye < eyeCount; eye++)
 	{
 		float3 eyePosition, eyeColor;

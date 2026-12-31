@@ -102,11 +102,11 @@ extract_between(
     "inline constexpr float DirectionalLightDiscontinuityThreshold" _pointer
 )
 extract_between(
-    "${_d3d}" "inline int GetRenderTargetCount()"
-    "inline int GetDepthStencilCount()" _count
+    "${_d3d}" "constexpr int GetRenderTargetCount()"
+    "constexpr int GetDepthStencilCount()" _count
 )
 extract_between(
-    "${_d3d}" "[[nodiscard]] inline bool IsValidRenderTargetIndex("
+    "${_d3d}" "[[nodiscard]] constexpr bool IsValidRenderTargetIndex("
     "HRESULT SaveTextureToFile(" _index
 )
 file(

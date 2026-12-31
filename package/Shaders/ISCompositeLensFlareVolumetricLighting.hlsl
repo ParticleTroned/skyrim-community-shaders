@@ -45,7 +45,8 @@ PS_OUTPUT main(PS_INPUT input)
 	color += hazeColor * processedPower;
 	bool tuneShafts = intensity != 1.0 || SharedData::VolumetricLightingOpacity != 1.0 ||
 	                  SharedData::VolumetricLightingSaturation != 1.0 || SharedData::VolumetricLightingCustomColor.w > 0.0;
-	[branch] if (clarity > 0.0 || tuneShafts)
+	// Zero power has no haze or shafts to separate; keep the later flare sample in all lanes.
+	[branch] if (processedPower != 0.0 && (clarity > 0.0 || tuneShafts))
 	{
 		float2 hazeAndShafts;
 		if (VolumetricLighting::SeparateLighting(VLSourceTex, SharedData::DepthTexture, VLSourceSampler,

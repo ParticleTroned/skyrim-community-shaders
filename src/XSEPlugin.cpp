@@ -162,8 +162,18 @@ void InitializeLog([[maybe_unused]] spdlog::level::level_enum a_level = spdlog::
 	spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] [%s:%#] %v");
 }
 
+namespace
+{
+	bool IsSupportedRuntime(const SKSE::QueryInterface* skse)
+	{
+		return skse && !skse->IsEditor() && REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+	}
+}
+
 SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
+	if (!IsSupportedRuntime(a_skse))
+		return false;
 #ifndef NDEBUG
 	while (!REX::W32::IsDebuggerPresent()) {};
 #endif
@@ -182,13 +192,14 @@ extern "C" DLLEXPORT constinit auto SKSEPlugin_Version = []() noexcept {
 	SKSE::PluginVersionData v;
 	v.PluginName(Plugin::NAME.data());
 	v.PluginVersion(Plugin::VERSION);
-	v.UsesAddressLibrary();
-	v.UsesNoStructs();
+	v.CompatibleVersions({ SKSE::RUNTIME_VR_1_4_15 });
 	return v;
 }();
 
-SKSE_PLUGIN_QUERY(const SKSE::QueryInterface*, SKSE::PluginInfo* pluginInfo)
+SKSE_PLUGIN_QUERY(const SKSE::QueryInterface* skse, SKSE::PluginInfo* pluginInfo)
 {
+	if (!pluginInfo || !IsSupportedRuntime(skse))
+		return false;
 	pluginInfo->name = SKSEPlugin_Version.pluginName;
 	pluginInfo->infoVersion = SKSE::PluginInfo::kVersion;
 	pluginInfo->version = SKSEPlugin_Version.pluginVersion;
@@ -419,9 +430,7 @@ bool Load()
 		return true;
 	}
 
-	if (REL::Module::IsVR()) {
-		REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.269.0", true);
-	}
+	REL::IDDB::get().IsVRAddressLibraryAtLeastVersion("0.269.0", true);
 
 	auto privateProfileRedirectorVersion = Util::GetDllVersion(L"Data/SKSE/Plugins/PrivateProfileRedirector.dll");
 	if (privateProfileRedirectorVersion.has_value() && privateProfileRedirectorVersion.value().compare(REL::Version(0, 6, 2)) == std::strong_ordering::less) {
@@ -467,14 +476,8 @@ bool Load()
 	};
 
 	// Engine Fixes: VR accepts either EngineFixesVR.dll or the EngineFixes.dll NG
-	if (REL::Module::IsVR()) {
-		if (!LoadLibrary(L"Data/SKSE/Plugins/EngineFixesVR.dll") && !LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")) {
-			pushMissingDllError("EngineFixesVR.dll or EngineFixes.dll");
-		}
-	} else {
-		if (!LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")) {
-			pushMissingDllError(stl::utf16_to_utf8(L"Data/SKSE/Plugins/EngineFixes.dll").value_or("<unicode conversion error>"s));
-		}
+	if (!LoadLibrary(L"Data/SKSE/Plugins/EngineFixesVR.dll") && !LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")) {
+		pushMissingDllError("EngineFixesVR.dll or EngineFixes.dll");
 	}
 
 	// Empty RequiredDLLs array, if necessary we can add a dll here in the future without needing to modify the plugin loading logic.

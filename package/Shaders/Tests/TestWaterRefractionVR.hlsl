@@ -1,4 +1,3 @@
-#define VR
 #define COMPUTESHADER
 #include "/Shaders/Common/WaterRefraction.hlsli"
 #include "/Test/STF/ShaderTestFramework.hlsli"

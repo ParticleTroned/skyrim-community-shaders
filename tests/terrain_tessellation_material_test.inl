@@ -11,29 +11,27 @@ uint32_t materialFixtureActiveLayer = 0, materialFixtureWeightLayer = 0;
 
 void VerifyMaterialPixelShaders(const std::filesystem::path& root)
 {
-	for (bool vr : { false, true })
-		for (bool pbr : { false, true })
-			for (bool variation : { false, true }) {
-				auto includes = PackageIncludes::AllFeatures(root);
-				std::vector<D3D_SHADER_MACRO> definitions{ { "PSHADER", "1" }, { "LANDSCAPE", "1" }, { "VC", "1" },
-					{ "EXTENDED_MATERIALS", "1" }, { "TERRAIN_TESSELLATION", "1" } };
-				if (vr)
-					definitions.push_back({ "VR", "1" });
-				if (pbr)
-					definitions.push_back({ "TRUE_PBR", "1" });
-				if (variation)
-					definitions.push_back({ "TERRAIN_VARIATION", "1" });
-				definitions.push_back({ nullptr, nullptr });
-				ComPtr<ID3DBlob> code, errors;
-				const auto result = D3DCompileFromFile((root / "package/Shaders/Lighting.hlsl").c_str(), definitions.data(), &includes,
-					"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-				if (errors)
-					std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-				Check(result);
-				ComPtr<ID3D11PixelShader> shader;
-				Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
-				Util::SetResourceName(shader.Get(), "TerrainMaterialTest::ProductionPS");
-			}
+	for (bool pbr : { false, true })
+		for (bool variation : { false, true }) {
+			auto includes = PackageIncludes::AllFeatures(root);
+			std::vector<D3D_SHADER_MACRO> definitions{ { "PSHADER", "1" }, { "LANDSCAPE", "1" }, { "VC", "1" },
+				{ "EXTENDED_MATERIALS", "1" }, { "TERRAIN_TESSELLATION", "1" } };
+			definitions.push_back({ "VR", "1" });
+			if (pbr)
+				definitions.push_back({ "TRUE_PBR", "1" });
+			if (variation)
+				definitions.push_back({ "TERRAIN_VARIATION", "1" });
+			definitions.push_back({ nullptr, nullptr });
+			ComPtr<ID3DBlob> code, errors;
+			const auto result = D3DCompileFromFile((root / "package/Shaders/Lighting.hlsl").c_str(), definitions.data(), &includes,
+				"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+			if (errors)
+				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+			Check(result);
+			ComPtr<ID3D11PixelShader> shader;
+			Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
+			Util::SetResourceName(shader.Get(), "TerrainMaterialTest::ProductionPS");
+		}
 }
 
 void VerifyResidualParallax(const std::filesystem::path& root)
@@ -179,44 +177,43 @@ void VerifyMaterialDisplacement(const std::filesystem::path& root)
 	parameters.bounds = { -1024, -1024, 1024, 1024 };
 	parameters.quality[0] = 8;
 	size_t checked = 0;
-	for (bool vr : { false, true })
-		for (bool lighting : { false, true })
-			for (bool decal : { false, true })
-				for (bool variation : { false, true }) {
-					parameters.material = { 1, 8, 1, variation ? 1.0f : 0.0f };
-					materialFixtureHeight = .5f;
-					const auto reference = CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal);
-					materialFixtureHeight = .75f;
-					const auto displaced = CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal);
-					parameters.material[0] = 2;
-					const auto aggressive = CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal);
-					Check(reference.size() == displaced.size() && displaced.size() == aggressive.size(), "Material modes changed fixed topology");
-					for (size_t i = 0; i < reference.size(); ++i) {
-						Check(std::abs(displaced[i].position[2] - reference[i].position[2] - 3.2f * .004f) < 2e-5f,
-							"Material-only displacement differs across native passes or stereo");
-						Check(displaced[i].position == aggressive[i].position && displaced[i].previous == aggressive[i].previous,
-							"Aggressive material mode must retain conservative geometry and motion");
-						if (lighting && !decal) {
-							for (size_t axis = 0; axis < 4; ++axis)
-								Check(std::abs(displaced[i].previous[axis] - reference[i].previous[axis]) < 2e-4f, "New material admission moved previous-frame geometry");
-							Check(std::abs(displaced[i].material[0] - .025f) < 1e-6f && displaced[i].material[1] == 1 && displaced[i].material[2] == 1,
-								"Pixel replacement metadata does not match displaced geometry");
-						}
-						++checked;
+	for (bool lighting : { false, true })
+		for (bool decal : { false, true })
+			for (bool variation : { false, true }) {
+				parameters.material = { 1, 8, 1, variation ? 1.0f : 0.0f };
+				materialFixtureHeight = .5f;
+				const auto reference = CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal);
+				materialFixtureHeight = .75f;
+				const auto displaced = CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal);
+				parameters.material[0] = 2;
+				const auto aggressive = CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal);
+				Check(reference.size() == displaced.size() && displaced.size() == aggressive.size(), "Material modes changed fixed topology");
+				for (size_t i = 0; i < reference.size(); ++i) {
+					Check(std::abs(displaced[i].position[2] - reference[i].position[2] - 3.2f * .004f) < 2e-5f,
+						"Material-only displacement differs across native passes or stereo");
+					Check(displaced[i].position == aggressive[i].position && displaced[i].previous == aggressive[i].previous,
+						"Aggressive material mode must retain conservative geometry and motion");
+					if (lighting && !decal) {
+						for (size_t axis = 0; axis < 4; ++axis)
+							Check(std::abs(displaced[i].previous[axis] - reference[i].previous[axis]) < 2e-4f, "New material admission moved previous-frame geometry");
+						Check(std::abs(displaced[i].material[0] - .025f) < 1e-6f && displaced[i].material[1] == 1 && displaced[i].material[2] == 1,
+							"Pixel replacement metadata does not match displaced geometry");
 					}
+					++checked;
 				}
+			}
 	parameters.material = { 1, 8, 1, 0 };
 	parameters.previousMaterial = parameters.material;
-	const auto previous = CaptureNativeContract(root, parameters, true, true);
+	const auto previous = CaptureNativeContract(root, parameters, true);
 	parameters.previousMaterial = {};
-	const auto admitted = CaptureNativeContract(root, parameters, true, true);
+	const auto admitted = CaptureNativeContract(root, parameters, true);
 	for (size_t i = 0; i < previous.size(); ++i)
 		Check(std::abs(previous[i].previous[2] - admitted[i].previous[2] - 3.2f) < 1e-4f, "Previous material surface did not retain displacement");
 	parameters.materialBlend = { .25f, .5f, 0, 0 };
 	parameters.previousMaterial = parameters.material;
-	const auto fading = CaptureNativeContract(root, parameters, true, true);
+	const auto fading = CaptureNativeContract(root, parameters, true);
 	materialFixtureHeight = .5f;
-	const auto unfaded = CaptureNativeContract(root, parameters, true, true);
+	const auto unfaded = CaptureNativeContract(root, parameters, true);
 	materialFixtureHeight = .75f;
 	for (size_t i = 0; i < fading.size(); ++i) {
 		Check(std::abs(fading[i].position[2] - unfaded[i].position[2] - .8f * .004f) < 2e-5f &&
@@ -226,44 +223,43 @@ void VerifyMaterialDisplacement(const std::filesystem::path& root)
 	parameters.materialBlend = { 1, 1, 0, 0 };
 	parameters.previousMaterial = {};
 	materialFixtureScale = 64;
-	const auto clamped = CaptureNativeContract(root, parameters, false, true);
+	const auto clamped = CaptureNativeContract(root, parameters, true);
 	materialFixtureHeight = .5f;
-	const auto native = CaptureNativeContract(root, parameters, false, true);
+	const auto native = CaptureNativeContract(root, parameters, true);
 	for (size_t i = 0; i < native.size(); ++i)
 		Check(std::abs(clamped[i].position[2] - native[i].position[2] - 32 * .004f) < 2e-5f, "Authored height escaped the material bound");
 	materialFixtureScale = 1;
 	materialFixtureHeight = .75f;
 	parameters.quality[0] = 1;
 	parameters.material = { 1, 4, 1, 0 };
-	const auto floor = CaptureNativeContract(root, parameters, false, true);
+	const auto floor = CaptureNativeContract(root, parameters, true);
 	parameters.material = {};
-	const auto coarse = CaptureNativeContract(root, parameters, false, true);
+	const auto coarse = CaptureNativeContract(root, parameters, true);
 	Check(floor.size() > coarse.size() * 4, "Nearby material detail was not applied without smoothing");
 	parameters.material = { 1, 4, 1, 0 };
 	parameters.quality[3] = 1;
 	parameters.quality[1] = 16;
-	Check(CaptureNativeContract(root, parameters, false, true).size() == floor.size(),
+	Check(CaptureNativeContract(root, parameters, true).size() == floor.size(),
 		"Material-only adaptive mode must skip shape probes and match material detail");
 	parameters = {};
 	parameters.bounds = { -1024, -1024, 1024, 1024 };
 	parameters.materialBlend = { 1, 1, 1, 0 };
 	parameters.surface[0] = 0;
 	parameters.previousSurface[0] = 0;
-	for (bool vr : { false, true })
-		for (bool variation : { false, true }) {
-			parameters.material = { 1, 8, 1, variation ? 1.0f : 0.0f };
-			const auto colour = CaptureNativeContract(root, parameters, vr, true);
-			const auto depth = CaptureNativeContract(root, parameters, vr, false);
-			Check(colour.size() == depth.size(), "Mixed material colour/depth topology diverged");
-			for (size_t index = 0; index < colour.size(); ++index)
-				for (size_t component = 0; component < 4; ++component)
-					Check(std::abs(colour[index].position[component] - depth[index].position[component]) < 2e-5f,
-						"Packed native attributes and colour controls produced different material surfaces");
-		}
+	for (bool variation : { false, true }) {
+		parameters.material = { 1, 8, 1, variation ? 1.0f : 0.0f };
+		const auto colour = CaptureNativeContract(root, parameters, true);
+		const auto depth = CaptureNativeContract(root, parameters, false);
+		Check(colour.size() == depth.size(), "Mixed material colour/depth topology diverged");
+		for (size_t index = 0; index < colour.size(); ++index)
+			for (size_t component = 0; component < 4; ++component)
+				Check(std::abs(colour[index].position[component] - depth[index].position[component]) < 2e-5f,
+					"Packed native attributes and colour controls produced different material surfaces");
+	}
 	VerifyMaterialPixelShaders(root);
 	VerifyResidualParallax(root);
 	VerifyDrawState();
-	std::cout << "Material geometry: " << checked << " vertices; flat/VR, colour/depth, variation, aggressive equality, previous surface, bounds, mixed-layer colour/depth parity and material-only subdivision passed.\n";
+	std::cout << "Material geometry: " << checked << " vertices; VR, colour/depth, variation, aggressive equality, previous surface, bounds, mixed-layer colour/depth parity and material-only subdivision passed.\n";
 }
 
 void VerifyMaterialSubdivision(const std::filesystem::path& root)
@@ -276,7 +272,7 @@ void VerifyMaterialSubdivision(const std::filesystem::path& root)
 	parameters.quality[2] = .125f;
 	for (uint32_t factor = 4; factor <= 16; ++factor) {
 		parameters.material[1] = float(factor);
-		Check(CaptureNativeContract(root, parameters, false, false).size() == PatchCount * 6 * factor * factor,
+		Check(CaptureNativeContract(root, parameters, false).size() == PatchCount * 2 * 6 * factor * factor,
 			"Nearby material did not retain the requested subdivision maximum");
 	}
 	parameters.quality[2] = 1;
@@ -285,46 +281,45 @@ void VerifyMaterialSubdivision(const std::filesystem::path& root)
 	controls = CreateControls({ Vector{ -128, -128, 30000, 1 }, { 0, -128, 0, 1 }, { -128, 0, 0, 1 }, { 0, 0, 30000, 1 } });
 	const auto originalEye = parameters.eye;
 	parameters.eye = { -64, -64, 0, 0 };
-	const auto valley = CaptureNativeContract(root, parameters, false, false, false, false, false, 0, false, nullptr, nullptr, 1);
+	const auto valley = CaptureNativeContract(root, parameters, false, false, false, false, 0, false, nullptr, nullptr, 1);
 	controls = originalControls;
 	parameters.eye = originalEye;
 	Check(!valley.empty() && valley.front().tangent[3] == parameters.material[1], "Interior detail used the off-surface diagonal height");
-	const auto nearby = CaptureNativeContract(root, parameters, false, false);
+	const auto nearby = CaptureNativeContract(root, parameters, false);
 	parameters.eye[2] = 8192;
-	const auto distant = CaptureNativeContract(root, parameters, false, false);
+	const auto distant = CaptureNativeContract(root, parameters, false);
 	Check(distant.size() < nearby.size(), "Distant material retained uniform maximum subdivision");
-	for (bool vr : { false, true })
-		for (bool lighting : { false, true })
-			for (bool decal : { false, true })
-				Check(CaptureNativeContract(root, parameters, vr, lighting, false, false, false, 0, decal).size() == distant.size() * (vr ? 2 : 1),
-					"Selective material topology diverged across passes, decals or stereo");
+	for (bool lighting : { false, true })
+		for (bool decal : { false, true })
+			Check(CaptureNativeContract(root, parameters, lighting, false, false, false, 0, decal).size() == distant.size(),
+				"Selective material topology diverged across passes, decals or stereo");
 	parameters.eye[2] = 256;
 	materialFixtureActiveLayer = 5;
-	Check(CaptureNativeContract(root, parameters, false, false).size() == PatchCount * 6, "Absent material layers allocated subdivisions");
+	Check(CaptureNativeContract(root, parameters, false).size() == PatchCount * 2 * 6, "Absent material layers allocated subdivisions");
 	materialFixtureWeightLayer = 5;
-	Check(CaptureNativeContract(root, parameters, false, false).size() == nearby.size(), "The sixth material layer lost subdivision coverage");
+	Check(CaptureNativeContract(root, parameters, false).size() == nearby.size(), "The sixth material layer lost subdivision coverage");
 	materialFixtureActiveLayer = materialFixtureWeightLayer = 0;
 	materialFixtureScale = 0;
-	const auto inactive = CaptureNativeContract(root, parameters, false, false);
-	Check(inactive.size() == PatchCount * 6, "Inactive height layers allocated material subdivisions");
+	const auto inactive = CaptureNativeContract(root, parameters, false);
+	Check(inactive.size() == PatchCount * 2 * 6, "Inactive height layers allocated material subdivisions");
 	materialFixtureScale = 1;
 	parameters.materialBlend = {};
-	Check(CaptureNativeContract(root, parameters, false, false).size() == inactive.size(), "Zero material influence retained subdivisions");
+	Check(CaptureNativeContract(root, parameters, false).size() == inactive.size(), "Zero material influence retained subdivisions");
 	parameters.previousMaterial = parameters.material;
 	parameters.materialBlend[1] = 1;
-	Check(CaptureNativeContract(root, parameters, false, false).size() == nearby.size(), "Previous material surface lost subdivision during fade-out");
+	Check(CaptureNativeContract(root, parameters, false).size() == nearby.size(), "Previous material surface lost subdivision during fade-out");
 	parameters.previousMaterial = {};
 	parameters.materialBlend = { 1, 1, 0, 0 };
 	parameters.surface[0] = 1;
 	parameters.quality[0] = 8;
 	materialFixtureScale = 0;
-	Check(CaptureNativeContract(root, parameters, false, false).size() == nearby.size(), "Inactive materials reduced fixed smoothing detail");
+	Check(CaptureNativeContract(root, parameters, false).size() == nearby.size(), "Inactive materials reduced fixed smoothing detail");
 	materialFixtureScale = 1;
 	parameters.surface[0] = 0;
 	parameters.quality[0] = 1;
 	parameters.range = { -256, -256, 0, 256 };
 	parameters.eye[2] = 1024;
-	const auto transition = CaptureNativeContract(root, parameters, false, false);
+	const auto transition = CaptureNativeContract(root, parameters, false);
 	std::vector<Vector> edges;
 	for (const auto& vertex : transition)
 		edges.push_back({ vertex.native[0], vertex.native[1], vertex.position[2], vertex.bitangent[3] });
@@ -342,37 +337,36 @@ void VerifyDetailSurface(const std::filesystem::path& root)
 	original.previousMaterial = original.material;
 	original.materialBlend = { 1, 1, 1, 0 };
 	uint64_t checked = 0;
-	for (bool vr : { false, true })
-		for (bool reversed : { false, true })
-			for (bool decal : { false, true })
-				for (uint32_t pass = 0; pass < 5; ++pass)
-					for (bool adaptive : { false, true }) {
-						original.quality[3] = adaptive ? 1.0f : 0.0f;
-						auto view = CullView();
-						view.shadow = pass >= 2 ? pass - 1 : 0;
-						const bool lighting = pass == 0;
-						const auto full = CaptureNativeContract(root, original, vr, lighting, false, reversed, false, 0, decal, nullptr, &view);
-						for (float cap : { 1.0f, 2.0f, 4.0f }) {
-							auto limited = original;
-							limited.quality[0] = limited.quality[1] = limited.material[1] = cap;
-							const auto coarse = CaptureNativeContract(root, limited, vr, lighting, false, reversed, false, 0, decal, nullptr, &view);
-							Check(!coarse.empty() && coarse.size() < full.size() && coarse.size() <= PatchCount * 6 * cap * cap * (vr ? 2 : 1),
-								"Terrain geometry escaped its subdivision budget");
-							for (const auto& vertex : coarse) {
-								const auto match = std::ranges::find_if(full, [&](const auto& candidate) {
-									return candidate.native == vertex.native && candidate.bitangent[3] == vertex.bitangent[3];
-								});
-								Check(match != full.end(), "Capped terrain geometry lost the common surface lattice");
-								Check(match->material == vertex.material, "Detail cap changed residual pixel parallax coverage");
-								for (uint32_t axis = 0; axis < 4; ++axis)
-									Check(std::abs(match->position[axis] - vertex.position[axis]) < 1e-5f &&
-											  std::abs(match->previous[axis] - vertex.previous[axis]) < 1e-5f,
-										"Detail cap changed displacement or history at a shared vertex");
-							}
-							checked += coarse.size();
+	for (bool reversed : { false, true })
+		for (bool decal : { false, true })
+			for (uint32_t pass = 0; pass < 5; ++pass)
+				for (bool adaptive : { false, true }) {
+					original.quality[3] = adaptive ? 1.0f : 0.0f;
+					auto view = CullView();
+					view.shadow = pass >= 2 ? pass - 1 : 0;
+					const bool lighting = pass == 0;
+					const auto full = CaptureNativeContract(root, original, lighting, false, reversed, false, 0, decal, nullptr, &view);
+					for (float cap : { 1.0f, 2.0f, 4.0f }) {
+						auto limited = original;
+						limited.quality[0] = limited.quality[1] = limited.material[1] = cap;
+						const auto coarse = CaptureNativeContract(root, limited, lighting, false, reversed, false, 0, decal, nullptr, &view);
+						Check(!coarse.empty() && coarse.size() < full.size() && coarse.size() <= PatchCount * 6 * cap * cap * 2,
+							"Terrain geometry escaped its subdivision budget");
+						for (const auto& vertex : coarse) {
+							const auto match = std::ranges::find_if(full, [&](const auto& candidate) {
+								return candidate.native == vertex.native && candidate.bitangent[3] == vertex.bitangent[3];
+							});
+							Check(match != full.end(), "Capped terrain geometry lost the common surface lattice");
+							Check(match->material == vertex.material, "Detail cap changed residual pixel parallax coverage");
+							for (uint32_t axis = 0; axis < 4; ++axis)
+								Check(std::abs(match->position[axis] - vertex.position[axis]) < 1e-5f &&
+										  std::abs(match->previous[axis] - vertex.previous[axis]) < 1e-5f,
+									"Detail cap changed displacement or history at a shared vertex");
 						}
+						checked += coarse.size();
 					}
-	std::cout << "Stable detail surface: " << checked << " vertices; flat/VR, standard/reverse Z, fixed/adaptive, colour/depth/shadows, decals, history and common surface heights passed.\n";
+				}
+	std::cout << "Stable detail surface: " << checked << " vertices; VR, standard/reverse Z, fixed/adaptive, colour/depth/shadows, decals, history and common surface heights passed.\n";
 }
 
 void BenchmarkMaterial(const std::filesystem::path& root)

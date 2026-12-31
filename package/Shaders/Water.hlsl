@@ -89,9 +89,7 @@ struct VS_INPUT
 	float4 Color: COLOR0;
 #			endif
 #		endif
-#		if defined(VR)
 	uint InstanceID: SV_INSTANCEID;
-#		endif  // VR
 };
 #	endif
 
@@ -139,21 +137,15 @@ struct VS_OUTPUT
 #	endif
 
 	float4 NormalsScale: TEXCOORD8;
-#	if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
-#	endif  // VR
 };
 
 #	ifdef VSHADER
 
 cbuffer PerTechnique : register(b0)
 {
-#		if !defined(VR)
-	float4 QPosAdjust[1] : packoffset(c0);
-#		else
 	float4 QPosAdjust[2] : packoffset(c0);
-#		endif  // VR
 };
 
 cbuffer PerMaterial : register(b1)
@@ -168,19 +160,11 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#		if !defined(VR)
-	row_major float4x4 World[1] : packoffset(c0);
-	row_major float4x4 PreviousWorld[1] : packoffset(c4);
-	row_major float4x4 WorldViewProj[1] : packoffset(c8);
-	float3 ObjectUV : packoffset(c12);
-	float4 CellTexCoordOffset : packoffset(c13);
-#		else   // VR has 25 vs 13 entries
 	row_major float4x4 World[2] : packoffset(c0);
 	row_major float4x4 PreviousWorld[2] : packoffset(c8);
 	row_major float4x4 WorldViewProj[2] : packoffset(c16);
 	float3 ObjectUV : packoffset(c24);
 	float4 CellTexCoordOffset : packoffset(c25);
-#		endif  // VR
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -188,10 +172,7 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#		if defined(VR)
-		input.InstanceID
-#		endif
-	);
+		input.InstanceID);
 	vsout.NormalsScale = NormalsScale;
 
 	float4 inputPosition = float4(input.Position.xyz, 1.0);
@@ -319,12 +300,10 @@ VS_OUTPUT main(VS_INPUT input)
 #			endif
 #		endif
 
-#		ifdef VR
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.HPosition, eyeIndex);
 	vsout.HPosition = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#		endif  // VR
 	return vsout;
 }
 
@@ -381,19 +360,11 @@ Texture2D<float4> RawSSRReflectionTex : register(t11);
 
 cbuffer PerTechnique : register(b0)
 {
-#		if !defined(VR)
-	float4 VPOSOffset : packoffset(c0);    // inverse main render target width and height in xy, 0 in zw
-	float4 PosAdjust[1] : packoffset(c1);  // inverse framebuffer range in w
-	float4 CameraDataWater : packoffset(c2);
-	float4 SunDir : packoffset(c3);
-	float4 SunColor : packoffset(c4);
-#		else
 	float4 VPOSOffset : packoffset(c0);    // inverse main render target width and height in xy, 0 in zw
 	float4 PosAdjust[2] : packoffset(c1);  // inverse framebuffer range in w
 	float4 CameraDataWater : packoffset(c3);
 	float4 SunDir : packoffset(c4);
 	float4 SunColor : packoffset(c5);
-#		endif
 }
 
 cbuffer PerMaterial : register(b1)
@@ -416,23 +387,14 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#		if !defined(VR)
-	float4x4 TextureProj[1] : packoffset(c0);
-	float4 ReflectPlane[1] : packoffset(c4);
-	float4 ProjData : packoffset(c5);
-	float4 LightPos[8] : packoffset(c6);
-	float4 LightColor[8] : packoffset(c14);
-#		else
 	float4x4 TextureProj[2] : packoffset(c0);
 	float4 ReflectPlane[2] : packoffset(c8);
 	float4 ProjData : packoffset(c10);
 	// The native VR buffer reserves c11 for the light count before the two arrays.
 	float4 LightPos[8] : packoffset(c12);
 	float4 LightColor[8] : packoffset(c20);
-#		endif  //VR
 }
 
-#		if defined(VR)
 /**
 Calculates the depthMultiplier as used in Water.hlsl
 
@@ -453,7 +415,6 @@ float CalculateDepthMultFromUV(float2 uv, float depth, uint eyeIndex = 0)
 	temp.xyz /= temp.w;
 	return length(temp.xyz);
 }
-#		endif  // VR
 
 #		define SampColorSampler Normals01Sampler
 #		define LinearSampler Normals01Sampler
@@ -667,40 +628,17 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 
 #			if defined(LOD)
 #				undef WATER_EFFECTS
-#				undef WETNESS_EFFECTS
 #			endif
 
 #			if defined(WETTERNESS)
-#				define CS_WETNESS_SETTINGS SharedData::wetternessSettings
 #				include "Wetterness/Wetterness.hlsli"
-#				define CS_GET_FLOW_AWARE_RIPPLE_OFFSET(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale) Wetterness::GetFlowAwareRippleOffset(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale)
-#				define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) Wetterness::GetRainDrops(worldPos, time, normal, strength)
-#				define CS_REORIENT_NORMAL(n1, n2) Wetterness::ReorientNormal(n1, n2)
-#				define CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorSpecular(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorUnderwater(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_STANDARD(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorStandard(rippleInfo, rippleMultiplier, splashMultiplier)
-#				if defined(DEBUG_WETTERNESS) || defined(DEBUG_WETNESS_EFFECTS)
-#					define CS_DEBUG_WETNESS
-#				endif
-#			elif defined(WETNESS_EFFECTS)
-#				define CS_WETNESS_SETTINGS SharedData::wetnessEffectsSettings
-#				include "WetnessEffects/WetnessEffects.hlsli"
-#				define CS_GET_FLOW_AWARE_RIPPLE_OFFSET(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale) WetnessEffects::GetFlowAwareRippleOffset(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale)
-#				define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) WetnessEffects::GetRainDrops(worldPos, time, normal, strength)
-#				define CS_REORIENT_NORMAL(n1, n2) WetnessEffects::ReorientNormal(n1, n2)
-#				define CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorSpecular(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorUnderwater(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_STANDARD(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorStandard(rippleInfo, rippleMultiplier, splashMultiplier)
-#				if defined(DEBUG_WETNESS_EFFECTS)
-#					define CS_DEBUG_WETNESS
-#				endif
 #			endif
 
 #			if defined(WATER_EFFECTS) && !defined(VC)
 #				define WATER_PARALLAX
 #				include "WaterEffects/WaterParallax.hlsli"
 #			endif
-#			if defined(VR) && (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
+#			if (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
 #				include "Common/FoveatedShaderDetail.hlsli"
 #			endif
 
@@ -708,14 +646,15 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 #				include "DynamicCubemaps/DynamicCubemaps.hlsli"
 #			endif
 
-// Structure to return both normal and ripple/splash color information
 struct WaterNormalData
 {
 	float3 normal;
+#			if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	float4 rippleInfo;  // xyz = scaled ripple normal (normalized normal * intensity), w = splash effect intensity
+#			endif
 };
 
-#			if defined(VR) && (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
+#			if (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
 float GetVRWaterFoveatedDetailWeight(float foveationMode, float2 eyeUv, uint eyeIndex)
 {
 	float2 centerOffset = eyeIndex == 0 ? SharedData::VRFoveationCenterOffsets.xy : SharedData::VRFoveationCenterOffsets.zw;
@@ -729,7 +668,7 @@ float GetVRWaterFoveatedDetailWeight(float foveationMode, float2 eyeUv, uint eye
 }
 #			endif
 
-#			if defined(VR) && defined(WATER_PARALLAX)
+#			if defined(WATER_PARALLAX)
 float GetVRWaterParallaxDetailWeight(float2 eyeUv, uint eyeIndex)
 {
 	return GetVRWaterFoveatedDetailWeight(SharedData::VRFoveationModes.y, eyeUv, eyeIndex);
@@ -739,7 +678,9 @@ float GetVRWaterParallaxDetailWeight(float2 eyeUv, uint eyeIndex)
 WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float normalsDepthFactor, float3 viewDirection, float depth, uint eyeIndex, float waterParallaxDetailWeight)
 {
 	WaterNormalData result;
+#			if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	result.rippleInfo = float4(0, 0, 0, 0);
+#			endif
 	float3 normalScalesRcp = rcp(input.NormalsScale.xyz);
 
 #			if defined(WATER_PARALLAX)
@@ -859,42 +800,29 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	}
 #			endif
 
-#			if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
-	// Wetness Effects Debug System:
-	// DEBUG_WETNESS_EFFECTS Color Legend:
-	// - BRIGHT MAGENTA: Ripples, BRIGHT GREEN: Splashes, CYAN: Both effects
+#			if defined(WETTERNESS)
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
-#				if defined(WETTERNESS)
-	[branch] if (inWorld && finalNormal.z > 0 && CS_WETNESS_SETTINGS.Raining > 0.0f && CS_WETNESS_SETTINGS.EnableRaindropFx)
+	[branch] if (inWorld && finalNormal.z > 0 && SharedData::wetternessSettings.Raining > 0.0f && SharedData::wetternessSettings.EnableRaindropFx)
 	{
-		float maxRainDropDistance = CS_WETNESS_SETTINGS.RaindropFxRange * CS_WETNESS_SETTINGS.RaindropFxRange * 3;
+		const bool needsRainDrops = SharedData::wetternessSettings.EnableRipples || Wetterness::RainSplashesEnabled();
+		float maxRainDropDistance = SharedData::wetternessSettings.RaindropFxRange * SharedData::wetternessSettings.RaindropFxRange * 3;
 		float rainDropDistance = dot(input.WPosition.xyz, input.WPosition.xyz);
-		[branch] if (rainDropDistance < maxRainDropDistance)
+		[branch] if (needsRainDrops && rainDropDistance < maxRainDropDistance)
 		{
-#				endif
 #				if defined(SKYLIGHTING)
-#					if defined(VR)
 			float3 positionMSSkylight = input.WPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-			float3 positionMSSkylight = input.WPosition.xyz;
-#					endif
 			sh2 skylightingSH = Skylighting::Sample(positionMSSkylight, float3(0, 0, 1));
 			float skylighting = SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1));
 
 			float skylightingWetness = saturate(skylighting);
-			float wetnessOcclusion = inWorld ? skylightingWetness * skylightingWetness : 0;
+			float wetnessOcclusion = skylightingWetness * skylightingWetness;
 #				else
-	float wetnessOcclusion = inWorld;
+			float wetnessOcclusion = inWorld;
 #				endif
 
 			float4 raindropInfo = float4(0, 0, 1, 0);
-#				if !defined(WETTERNESS)
-			float maxRainDropDistance = CS_WETNESS_SETTINGS.RaindropFxRange * CS_WETNESS_SETTINGS.RaindropFxRange * 3;
-			float rainDropDistance = dot(input.WPosition.xyz, input.WPosition.xyz);
-#				endif
 			float distanceFadeout = saturate((1 - saturate(rainDropDistance / maxRainDropDistance)) * 3);
-			if (finalNormal.z > 0 && CS_WETNESS_SETTINGS.Raining > 0.0f && CS_WETNESS_SETTINGS.EnableRaindropFx &&
-				(rainDropDistance < maxRainDropDistance) && wetnessOcclusion > 0.05) {
+			if (wetnessOcclusion > 0.05) {
 				float rippleStrengthModifier = (wetnessOcclusion * wetnessOcclusion) * distanceFadeout;
 				float3 rippleWPosition = input.WPosition.xyz + finalNormal * 16;
 #				if defined(WATER_PARALLAX)
@@ -907,7 +835,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 				// Calculate flow-aware ripple offset using centralized timing logic
 				// Parameters: avgFlowmapMultiplier=9.26 (average of GetWaterNormal flowmap normal multipliers: 9.92, 10.64, 8, 8.48)
 				// uvToWorldScale=0.125 (1/8 - relates to 64× texture coordinate scaling factor)
-				float2 flowOffset = CS_GET_FLOW_AWARE_RIPPLE_OFFSET(
+				float2 flowOffset = Wetterness::GetFlowAwareRippleOffset(
 					worldFlowData.flowVector,
 					worldFlowData.color.w,      // Flow strength from flowmap alpha
 					0.001 * ReflectionColor.w,  // Reflection timing scale (matches GetFlowmapNormal)
@@ -917,24 +845,20 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 
 				rippleWPosition.xy += flowOffset;
 #				endif
-				raindropInfo = CS_GET_RAIN_DROPS(rippleWPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, finalNormal, rippleStrengthModifier);
+				raindropInfo = Wetterness::GetRainDrops(rippleWPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, SharedData::wetternessSettings.Time, finalNormal, rippleStrengthModifier);
 
-				// Calculate ripple and splash color intensities
+#				if defined(DEBUG_WETTERNESS)
 				float rippleIntensity = length(raindropInfo.xy) * rippleStrengthModifier;
-				float splashIntensity = raindropInfo.w * distanceFadeout;
-
-				// Store ripple and splash information for color effects
 				result.rippleInfo.xyz = raindropInfo.xyz * rippleIntensity;
-				result.rippleInfo.w = splashIntensity;
+				result.rippleInfo.w = raindropInfo.w * distanceFadeout;
+#				endif
 			}
 			if (any(raindropInfo.xyz != float3(0, 0, 1))) {
 				float3 rippleNormal = normalize(raindropInfo.xyz);
-				finalNormal = CS_REORIENT_NORMAL(rippleNormal, finalNormal);
+				finalNormal = NormalBlending::Reorient(rippleNormal, finalNormal);
 			}
-#				if defined(WETTERNESS)
 		}
 	}
-#				endif
 #			endif
 
 	[branch] if (SharedData::waterAppearanceSettings.Enabled)
@@ -973,11 +897,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 				reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
 			} else {
 #				if defined(SKYLIGHTING)
-#					if defined(VR)
 				float3 positionMSSkylight = input.WPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-				float3 positionMSSkylight = input.WPosition.xyz;
-#					endif
 
 				float skylightingFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
 				sh2 skylighting = Skylighting::GetUnoccludedProbe();
@@ -1000,9 +920,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 
 				if (skylightingSpecular > 0.0) {
 					bool useEngineCubemap = hasEngineReflections && !SharedData::HideSky;
-#				if defined(VR)
 					useEngineCubemap = useEngineCubemap && !(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior);
-#				endif
 					float reflectionAmount = 0.0;
 					if (useEngineCubemap) {
 #				if defined(SKYLIGHTING)
@@ -1070,11 +988,7 @@ float GetRawScreenDepthWater(float2 screenPosition)
 
 float ResolveScreenDepthWater(float rawDepth)
 {
-#			if defined(VR)  // VR appears to use hard coded values
 	return FrameBuffer::ToStandardDepth(rawDepth) * 1.01 + -0.01;
-#			else
-	return CameraDataWater.w / (DepthOrder::Reversed ? CameraDataWater.y + rawDepth * CameraDataWater.z : CameraDataWater.x - rawDepth * CameraDataWater.z);
-#			endif
 }
 
 float GetScreenDepthWater(float2 screenPosition)
@@ -1218,12 +1132,8 @@ DiffuseOutput GetWaterDiffuseColor(
 			// Refraction fading stays anchored to the surface in the probe grid's shared eye space.
 			float3 surfacePositionMSSkylight = input.WPosition.xyz;
 
-#					if defined(VR)
 			float3 positionMSSkylight = skylightingPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
 			surfacePositionMSSkylight += FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#					else
-			float3 positionMSSkylight = skylightingPosition;
-#					endif
 
 			sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
 			skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(surfacePositionMSSkylight));
@@ -1327,11 +1237,7 @@ PS_OUTPUT main(PS_INPUT input)
 	depth = ResolveScreenDepthWater(primaryRawDepth);
 	primaryDepthLogicalUV =
 		FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy * VPOSOffset.xy + VPOSOffset.zw;
-#					if !defined(VR)
-	float depthMul = length(float3((primaryDepthLogicalUV * 2 - 1) * depth / ProjData.xy, depth));
-#					else
 	float depthMul = CalculateDepthMultFromUV(Stereo::ConvertFromStereoUV(primaryDepthLogicalUV, eyeIndex, 1), depth, eyeIndex);
-#					endif  //VR
 	float3 depthAdjustedViewDirection = -viewDirection * depthMul;
 	float viewSurfaceAngle = dot(depthAdjustedViewDirection, ReflectPlane[eyeIndex].xyz);
 
@@ -1350,10 +1256,8 @@ PS_OUTPUT main(PS_INPUT input)
 #			if defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD) && !defined(INTERIOR)
 	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior)) {
 		float3 eyeToHeadOffset = 0.0.xxx;
-#				if defined(VR)
 		eyeToHeadOffset = FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
 		                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
-#				endif
 		float primaryColumnDepthUnits = planeMul * abs(viewSurfaceAngle);
 		distanceFade = WaterDistanceFade::DistanceWeight(input.WPosition.xyz, eyeToHeadOffset);
 		distantWaterFade = distanceFade * WaterDistanceFade::DepthWeight(primaryColumnDepthUnits);
@@ -1374,7 +1278,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
 
 	float waterParallaxDetailWeight = 1.0;
-#			if defined(VR) && defined(WATER_PARALLAX)
+#			if defined(WATER_PARALLAX)
 	float waterParallaxFoveationMode = SharedData::VRFoveationModes.y;
 	[branch] if (waterParallaxFoveationMode >= FOVEATED_SHADER_DETAIL_MODE_FEATHERED)
 	{
@@ -1405,9 +1309,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	finalColor *= fresnel;
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
-#				if defined(CS_DEBUG_WETNESS)
+#				if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override specular color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(waterData.rippleInfo, 2.5, 4.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorSpecular(waterData.rippleInfo, 2.5, 4.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1518,22 +1422,21 @@ PS_OUTPUT main(PS_INPUT input)
 	// main-view depth buffer, and the packed flags already honor point/particle
 	// and interiors-only settings.
 	const bool contactShadowsEnabled =
-		SharedData::lightLimitFixSettings.ContactShadowFlags != 0 && inWorld && !inReflection;
+		SharedData::lightLimitFixSettings.ContactShadowFlags != 0 && inWorld && !inReflection &&
+		LightLimitFix::IsContactShadowReceiverInRange(viewPosition.z,
+			(SharedData::lightLimitFixSettings.ContactShadowFlags & LightLimitFix::ContactShadowFlags::Point) == 0);
 	uint contactShadowOffset = 0;
 	uint contactShadowCount = 0;
+	uint2 contactShadowFilter = 0;
 	float contactShadowNoise = 0.0;
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
 	float contactShadowDetailWeight = 1.0;
-#					if defined(VR)
 	contactShadowDetailWeight = GetVRWaterFoveatedDetailWeight(
 		SharedData::VRFoveationData0.w,
 		saturate(screenUV),
 		eyeIndex);
 	const bool contactShadowDetailEnabled = FoveatedIsShaderDetailActive(contactShadowDetailWeight);
-#					else
-	const bool contactShadowDetailEnabled = true;
-#					endif
 	[branch] if (contactShadowsEnabled && contactShadowDetailEnabled)
 		contactShadowScreenDim = LightLimitFix::GetContactShadowScreenDim();
 
@@ -1542,7 +1445,7 @@ PS_OUTPUT main(PS_INPUT input)
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
 		uint lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;
 		[branch] if (contactShadowsEnabled && contactShadowDetailEnabled)
-			LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount);
+			LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
 		[loop] for (uint i = 0; i < lightCount; i++)
 		{
 			uint clusteredLightIndex = LightLimitFix::lightList[lightOffset + i];
@@ -1581,6 +1484,7 @@ PS_OUTPUT main(PS_INPUT input)
 				contactShadowsEnabled &&
 				contactShadowDetailEnabled &&
 				contactShadowCount > 0 &&
+				LightLimitFix::IsContactShadowReceiverInRange(viewPosition.z, isParticleLight) &&
 				intensityMultiplier > 1e-5 &&
 				LightLimitFix::CanUseContactShadows(light, isParticleLight))
 			{
@@ -1588,7 +1492,7 @@ PS_OUTPUT main(PS_INPUT input)
 				const float3 lightMagnitude = abs(lightColor);
 				[branch] if (max(lightMagnitude.x, max(lightMagnitude.y, lightMagnitude.z)) > 1e-4)
 				{
-					[branch] if (LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount))
+					[branch] if (LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount, contactShadowFilter))
 					{
 						if (!hasContactShadowNoise) {
 							contactShadowNoise = Random::InterleavedGradientNoise(
@@ -1605,9 +1509,7 @@ PS_OUTPUT main(PS_INPUT input)
 							contactShadowScreenDim,
 							isParticleLight,
 							eyeIndex);
-#					if defined(VR)
 						contactShadow = lerp(1.0, contactShadow, contactShadowDetailWeight);
-#					endif
 					}
 				}
 			}
@@ -1623,9 +1525,9 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 finalColor = saturate(1 - length(input.WPosition.xyz) * 0.002) * ((1 - fresnel) * (diffuseColor - finalSpecularColor)) + finalSpecularColor;
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
 	// Add ripple and splash color effects for underwater
-#					if defined(CS_DEBUG_WETNESS)
+#					if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization (darker for underwater)
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(waterData.rippleInfo, 1.5, 2.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorUnderwater(waterData.rippleInfo, 1.5, 2.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1662,9 +1564,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
 
-#						if defined(CS_DEBUG_WETNESS)
+#						if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_STANDARD(waterData.rippleInfo, 2.0, 3.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1705,9 +1607,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 finalColor = lerp(refractionColor, finalColorPreFog, diffuseOutput.refractionMul);
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
-#						if defined(CS_DEBUG_WETNESS)
+#						if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_STANDARD(waterData.rippleInfo, 2.0, 3.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}

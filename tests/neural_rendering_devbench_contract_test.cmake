@@ -168,7 +168,14 @@ foreach(_required_path IN ITEMS
 endforeach()
 
 file(READ "${_bridge_path}" _bridge)
-file(READ "${_upscaling_path}" _upscaling)
+include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
+read_upscaling_sources(_upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _facade)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _menu_impl)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _submit_impl)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScalePolicy.cpp" _policy_impl)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostPasses.cpp" _passes)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveatedVendorDispatch.cpp" _vendor)
 file(READ "${_upscaling_header_path}" _upscaling_header)
 file(READ "${_deferred_path}" _deferred)
 file(READ "${_hooks_path}" _hooks)
@@ -534,7 +541,7 @@ foreach(_unsupported_roi_token IN ITEMS
     endif()
 endforeach()
 
-function(_extract_upscaling_section _begin_marker _end_marker _output_variable)
+function(_extract_upscaling_section _upscaling _begin_marker _end_marker _output_variable)
     string(FIND "${_upscaling}" "${_begin_marker}" _section_begin)
     string(FIND "${_upscaling}" "${_end_marker}" _section_end)
     if(_section_begin EQUAL -1 OR _section_end EQUAL -1 OR
@@ -554,9 +561,9 @@ function(_extract_upscaling_section _begin_marker _end_marker _output_variable)
     set(${_output_variable} "${_section_normalized}" PARENT_SCOPE)
 endfunction()
 
-_extract_upscaling_section(
+_extract_upscaling_section("${_passes}"
     [[bool CopyNeuralOutputSubrect(]]
-    [[bool IsDefaultFoveatedMaskGeometry(]]
+    [[bool Upscaling::PrepareSubmitNeuralFloatResources(]]
     _region_output_copy_section
 )
 foreach(_region_output_contract IN ITEMS
@@ -575,32 +582,32 @@ if(_region_copy_position LESS_EQUAL _region_validation_position)
     message(FATAL_ERROR "The produced subrect must be validated before any copy is issued")
 endif()
 
-_extract_upscaling_section(
+_extract_upscaling_section("${_passes}"
     [[bool Upscaling::PrepareSubmitNeuralFloatResources(]]
     [[ID3D11Resource* Upscaling::GetSubmitNeuralFloatEvaluationOutput(]]
     _submit_float_resource_section
 )
-_extract_upscaling_section(
+_extract_upscaling_section("${_passes}"
     [[ID3D11Resource* Upscaling::GetSubmitNeuralFloatEvaluationOutput(]]
     [[bool Upscaling::CommitSubmitNeuralFloatOutput(]]
     _submit_float_output_section
 )
-_extract_upscaling_section(
+_extract_upscaling_section("${_passes}"
     [[bool Upscaling::CommitSubmitNeuralFloatOutput(]]
-    [[bool Upscaling::EnsureFoveatedDepthGuideSRV(]]
+    [[bool Upscaling::EnsureReducedResolutionNeuralSelected(]]
     _submit_float_commit_section
 )
-_extract_upscaling_section(
+_extract_upscaling_section("${_vendor}"
     [[FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(]]
-    [[bool Upscaling::ApplyFinalLdrNeuralStereo(]]
+    [[FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(]]
     _upscaled_center_section
 )
-_extract_upscaling_section(
+_extract_upscaling_section("${_passes}"
     [[bool Upscaling::ApplyFinalLdrNeuralStereo(]]
     [[void Upscaling::ApplyMainFinalLdrNeuralStereo()]]
     _final_ldr_section
 )
-_extract_upscaling_section(
+_extract_upscaling_section("${_vendor}"
     [[FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(]]
     [[FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(]]
     _upscaled_center_composite_section
@@ -642,7 +649,7 @@ foreach(_submit_float_resource_contract IN ITEMS
     endif()
 endforeach()
 string(REGEX MATCHALL
-    [[neuralFormat\)]]
+    [[neuralFormat, sourceDescription\)]]
     _submit_float_format_bindings
     "${_submit_float_resource_section}"
 )
@@ -725,7 +732,8 @@ endforeach()
 
 foreach(_final_ldr_float_contract IN ITEMS
     [[args.insertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi]]
-    [[("NeuralRendering::FinalLdrColorIn" + suffix).c_str(), targetUavDescs[eye].Format]]
+    [[const char* inputName = eye == 0 ? "NeuralRendering::FinalLdrColorInLeft" : "NeuralRendering::FinalLdrColorInRight"]]
+    [[inputName, targetUavDescs[eye].Format]]
     [[PrepareSubmitNeuralFloatResources( eye, target.resource, rect.outputWidth, rect.outputHeight, directCommit, false)]]
     [[DispatchSubmitStageColorRegion( neuralFinalLdrColorIn[eye]->srv.get(), submitNeuralFloatColorIn[eye]->uav.get()]]
     [[args.colorInput = submitNeuralFloatColorIn[eye]->resource.get()]]
@@ -736,7 +744,7 @@ foreach(_final_ldr_float_contract IN ITEMS
     [[const uint32_t finalLdrColorMode = UpscalingComposite::GetOutputType(targetUavDescs[0].Format) == UpscalingComposite::OutputType::Unorm ? 2u : 1u]]
     [[constexpr UINT requiredUavFormatSupport = D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE]]
     [[if (FAILED(formatSupportResult) || (formatSupport.OutFormatSupport2 & requiredUavFormatSupport) != requiredUavFormatSupport) { return false; }]]
-    [[characterSelections[eye].mask.Get(), finalLdrColorMode, sharedFullResolutionFovMask && !FoveatedCommon::IsActiveCoverage(foveatedRectCache.centerScale), characterSelections[eye].mask ? &characterSelections[eye].maskSupport : nullptr, characterSelections[eye].providerBlending)]]
+    [[characterSelections[eye].mask.Get(), finalLdrColorMode, sharedFullResolutionFovMask && !FoveatedCommon::IsActiveCoverage(foveatedRectCache.CenterScale()), characterSelections[eye].mask ? &characterSelections[eye].maskSupport : nullptr, characterSelections[eye].providerBlending)]]
 )
     string(FIND
         "${_final_ldr_section}"
@@ -954,28 +962,226 @@ if(NOT _binocular_gap_type STREQUAL "boolean")
 endif()
 string(JSON _disable_outer_type GET "${_descriptor_json}" inputSchema properties disableOuterFeather type)
 string(JSON _disable_outer_default GET "${_descriptor_json}" inputSchema properties disableOuterFeather default)
-string(JSON _disable_outer_status GET "${_descriptor_json}" outputSchema properties foveation properties settings properties disableOuterFeather type)
-if(NOT _disable_outer_type STREQUAL "boolean" OR _disable_outer_default OR NOT _disable_outer_status STREQUAL "boolean")
-    message(FATAL_ERROR "The saved outer-fade experiment must default off and expose its active preference")
-endif()
-foreach(_saved_outer_contract IN ITEMS
-    [[OP(foveatedDisableOuterFeather)]]
-    [[OP(foveatedMaskSetup)]]
-    [[o_json.erase("foveatedDisableOuterFeather");]]
-    [[if (globals::state && globals::state->IsDeveloperMode()) {]]
-    [[Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);]]
+string(
+    JSON _disable_outer_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    disableOuterFeather
+    const
 )
-    string(FIND "${_upscaling}" "${_saved_outer_contract}" _outer_contract_position)
-    if(_outer_contract_position EQUAL -1)
-        message(FATAL_ERROR "Outer-fade persistence or debug visibility contract missing: ${_saved_outer_contract}")
+string(JSON _disable_outer_status GET "${_descriptor_json}" outputSchema properties foveation properties settings properties disableOuterFeather type)
+string(
+    JSON _disable_outer_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    disableOuterFeather
+    const
+)
+if(
+    NOT _disable_outer_type STREQUAL "boolean"
+    OR NOT _disable_outer_default
+    OR NOT _disable_outer_const
+    OR NOT _disable_outer_status STREQUAL "boolean"
+    OR NOT _disable_outer_status_const
+)
+    message(
+        FATAL_ERROR
+        "Hard outer boundaries must be fixed, default on, and expose an always-true compatibility assertion"
+    )
+endif()
+foreach(
+    _removed_outer_control
+    IN
+    ITEMS
+        [[Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);]]
+        [[a_settings.foveatedOuterBlendFeather = *a_request.fovOnlyOuterFeather;]]
+        [[a_settings.foveatedDisableOuterFeather = *a_request.disableOuterFeather;]]
+        [[a_settings.neuralRenderingBlendFeather = *a_request.neuralFinalLdrBlendFeather;]]
+)
+    string(
+        FIND "${_upscaling}${_bridge}"
+        "${_removed_outer_control}"
+        _outer_contract_position
+    )
+    if(NOT _outer_contract_position EQUAL -1)
+        message(
+            FATAL_ERROR
+            "Retired outer-fade controls must not mutate settings: ${_removed_outer_control}"
+        )
     endif()
 endforeach()
-string(JSON _outer_feather_min GET "${_descriptor_json}" inputSchema properties fovOnlyOuterFeather minimum)
-string(JSON _outer_feather_max GET "${_descriptor_json}" inputSchema properties fovOnlyOuterFeather maximum)
+string(
+    JSON _outer_feather_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    fovOnlyOuterFeather
+    const
+)
+string(
+    JSON _outer_feather_default
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    fovOnlyOuterFeather
+    default
+)
+string(
+    JSON _outer_feather_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    fovOnlyOuterFeather
+    const
+)
+string(
+    JSON _effective_outer_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    effectiveOuterFeather
+    const
+)
+string(
+    JSON _preview_includes_feather
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    visualization
+    properties
+    includesFeather
+    const
+)
 string(JSON _scaling_conflicts LENGTH "${_descriptor_json}" inputSchema allOf 1 then allOf 0 then not anyOf)
-if(NOT _outer_feather_min EQUAL 0 OR NOT _outer_feather_max EQUAL 0.1 OR NOT _scaling_conflicts EQUAL 13)
-    message(FATAL_ERROR "Outer feather bounds and automatic/manual exclusions must match the runtime contract")
+if(
+    NOT _outer_feather_const EQUAL 0
+    OR NOT _outer_feather_default EQUAL 0
+    OR NOT _outer_feather_status_const EQUAL 0
+    OR NOT _effective_outer_status_const EQUAL 0
+    OR _preview_includes_feather
+    OR NOT _scaling_conflicts EQUAL 11
+)
+    message(
+        FATAL_ERROR
+        "Outer feather must be fixed at zero; compatibility assertions must not conflict with automatic scaling"
+    )
 endif()
+string(
+    JSON _nr_feather_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    neuralFinalLdrBlendFeather
+    const
+)
+string(
+    JSON _nr_feather_default
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    neuralFinalLdrBlendFeather
+    default
+)
+string(
+    JSON _nr_feather_status
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    neuralFinalLdrBlendFeather
+    const
+)
+if(
+    NOT _nr_feather_const EQUAL 0
+    OR NOT _nr_feather_default EQUAL 0
+    OR NOT _nr_feather_status EQUAL 0
+)
+    message(
+        FATAL_ERROR
+        "Retired NR outer-feather control must be a fixed zero compatibility assertion"
+    )
+endif()
+string(JSON _cycle_rule_count LENGTH "${_descriptor_json}" inputSchema allOf)
+math(EXPR _cycle_rule_last "${_cycle_rule_count} - 1")
+set(_retired_cycle_rule_found FALSE)
+foreach(_rule RANGE 0 ${_cycle_rule_last})
+    string(
+        JSON _control
+        ERROR_VARIABLE _control_error
+        GET "${_descriptor_json}"
+        inputSchema
+        allOf
+        ${_rule}
+        if
+        properties
+        control
+        const
+    )
+    if(
+        NOT _control_error
+        AND _control STREQUAL "neural_final_ldr_blend_feather"
+    )
+        string(
+            JSON _retired_cycle_max
+            GET "${_descriptor_json}"
+            inputSchema
+            allOf
+            ${_rule}
+            then
+            properties
+            valueIndex
+            maximum
+        )
+        if(NOT _retired_cycle_max EQUAL 0)
+            message(
+                FATAL_ERROR
+                "Retired NR feather cycle must expose only its effective zero value"
+            )
+        endif()
+        set(_retired_cycle_rule_found TRUE)
+    endif()
+endforeach()
+if(NOT _retired_cycle_rule_found)
+    message(
+        FATAL_ERROR
+        "Retired NR feather cycle is missing its one-value schema contract"
+    )
+endif()
+foreach(
+    _fixed_nr_contract
+    IN
+    ITEMS
+        [[constexpr std::array<float, 1> kBlendFeatherCycleValues{ 0.0f };]]
+        [[{ "finalLdrBlendFeather", 0.0f }]]
+        [[{ "neuralFinalLdrBlendFeather", 0.0f }]]
+)
+    string(FIND "${_bridge}" "${_fixed_nr_contract}" _fixed_nr_position)
+    if(_fixed_nr_position EQUAL -1)
+        message(
+            FATAL_ERROR
+            "Retired NR feather must report effective zero: ${_fixed_nr_contract}"
+        )
+    endif()
+endforeach()
 string(JSON _calibrate_true GET "${_descriptor_json}" inputSchema properties calibrateMasks const)
 string(JSON _headset_true GET "${_descriptor_json}" inputSchema properties automaticHeadsetSetup const)
 string(JSON _headset_conflicts LENGTH "${_descriptor_json}" inputSchema allOf 1 then allOf 1 then not anyOf)
@@ -1013,7 +1219,36 @@ if(NOT _calibrate_true OR NOT _scaling_min EQUAL 25 OR NOT _scaling_max EQUAL 10
 endif()
 string(JSON _scaling_output_min GET "${_descriptor_json}" outputSchema properties foveation properties calibration properties automaticMaskScaling minimum)
 string(JSON _scaling_output_max GET "${_descriptor_json}" outputSchema properties foveation properties calibration properties automaticMaskScaling maximum)
-if(NOT _scaling_output_min EQUAL _scaling_min OR NOT _scaling_output_max EQUAL _scaling_max)
+string(
+    JSON _scaling_limit_min
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    calibration
+    properties
+    minimumPercent
+    const
+)
+string(
+    JSON _scaling_limit_max
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    calibration
+    properties
+    maximumPercent
+    const
+)
+if(
+    NOT _scaling_output_min EQUAL _scaling_min
+    OR NOT _scaling_output_max EQUAL _scaling_max
+    OR NOT _scaling_limit_min EQUAL _scaling_min
+    OR NOT _scaling_limit_max EQUAL _scaling_max
+)
     message(FATAL_ERROR "FOV calibration input and status ranges must agree")
 endif()
 
@@ -1210,20 +1445,20 @@ foreach(_status_contract IN ITEMS
     [["fov_not_configured");]]
     [[nr_configure accepts valid settings even when FOV is unavailable]]
     [[{ "character", true }]]
-    [[{ "stereoSubmission", globals::game::isVR }]]
-    [[A/C and Actor NR single ROI support SE/AE/VR]]
+    [[{ "stereoSubmission", true }]]
+    [[A/C and Actor NR single ROI support stereo submission]]
     [[{ "fullResolution", true }]]
     [[{ "reducedResolution", true }]]
-    [[{ "foveated", globals::game::isVR }]]
+    [[{ "foveated", true }]]
     [[Reduced-resolution NR runs before DLSS, which owns temporal reconstruction.]]
-    [[eyeIndex < (globals::game::isVR ? 2u : 1u)]]
+    [[eyeIndex < 2u]]
     [[{ "plan", FoveatedPlanJson(a_upscaling, activeProfile) }]]
     [[{ "observedFrame", observedFrame }]]
     [[{ "currentWorkFrame", std::move(currentWorkFrameJson) }]]
     [[{ "measurementSafeFromFrame", std::move(measurementSafeFromFrame) }]]
     [[{ "matchesRequestedSettings", FoveatedPlanMatchesSettings(]]
-    [[{ "finalLdrNeuralSupportRequested", finalLdrNeuralSupportRequested }]]
-    [[{ "finalLdrNeuralSupportLatched", finalLdrNeuralSupportLatched }]]
+        [[{ "finalLdrNeuralSupportRequested", false }]]
+        [[{ "finalLdrNeuralSupportLatched", false }]]
     [[{ "output", FoveatedRectJson(a_eye.output) }]]
     [[{ "input", FoveatedRectJson(a_eye.input) }]]
 )
@@ -1236,12 +1471,12 @@ foreach(_status_contract IN ITEMS
 endforeach()
 
 string(FIND
-    "${_upscaling}"
+    "${_submit_impl}"
     [[bool Upscaling::SubmitVRUpscaledFrame(]]
     _submit_stage_begin
 )
 string(FIND
-    "${_upscaling}"
+    "${_submit_impl}"
     [[bool Upscaling::TryReplaceVanillaDynamicResolutionUpsample(]]
     _submit_stage_end
 )
@@ -1251,7 +1486,7 @@ if(_submit_stage_begin EQUAL -1 OR _submit_stage_end EQUAL -1 OR
 endif()
 math(EXPR _submit_stage_length "${_submit_stage_end} - ${_submit_stage_begin}")
 string(SUBSTRING
-    "${_upscaling}"
+    "${_submit_impl}"
     ${_submit_stage_begin}
     ${_submit_stage_length}
     _submit_stage
@@ -1326,6 +1561,7 @@ foreach(_named_menu_decision IN ITEMS
     replayMenuContinuityAllowed
     menuContinuityAllowed
     neuralMenuContinuityDispatch
+    foveationEligible
     foveatedRequested
 )
     string(FIND
@@ -1484,12 +1720,12 @@ if(_save_only_guard_position EQUAL -1 OR _save_notification_guard_position EQUAL
 endif()
 
 string(FIND
-    "${_upscaling}"
+    "${_menu_impl}"
     [[void Upscaling::BeginVRMenuFinalCompositeFrame(]]
     _menu_frame_begin
 )
 string(FIND
-    "${_upscaling}"
+    "${_menu_impl}"
     [[void Upscaling::PoisonVRMenuFrameTransaction(]]
     _menu_frame_end
 )
@@ -1499,7 +1735,7 @@ if(_menu_frame_begin EQUAL -1 OR _menu_frame_end EQUAL -1 OR
 endif()
 math(EXPR _menu_frame_length "${_menu_frame_end} - ${_menu_frame_begin}")
 string(SUBSTRING
-    "${_upscaling}"
+    "${_menu_impl}"
     ${_menu_frame_begin}
     ${_menu_frame_length}
     _menu_frame_section
@@ -1547,11 +1783,24 @@ foreach(_neural_menu_dispatch_term IN ITEMS
     endif()
 endforeach()
 
-foreach(_foveated_menu_term IN ITEMS
-    [[!sceneFeatureMenuPauseContext]]
-    [[neuralMenuContinuityDispatch]]
+foreach(_gate IN ITEMS
+    [[!fullResolutionNeural]]
     [[!presentationOnly]]
     [[!vendorLifecycleMutationDeferred]]
+    [[!foveatedTransitionBypass]]
+    [[!foveatedFailureBackoffActive]]
+)
+    string(FIND "${_foveationEligible_expression}" "${_gate}" _gate_position)
+    if(_gate_position EQUAL -1)
+        message(FATAL_ERROR "Foveation eligibility is missing: ${_gate}")
+    endif()
+endforeach()
+
+foreach(_foveated_menu_term IN ITEMS
+    [[foveationEligible]]
+    [[!sceneFeatureMenuPauseContext]]
+    [[neuralMenuContinuityDispatch]]
+    [[dialogueContinuityDispatch]]
 )
     string(FIND
         "${_foveatedRequested_expression}"
@@ -1583,12 +1832,12 @@ if(_late_menu_ready_position EQUAL -1 OR _foveated_requested_position EQUAL -1 O
 endif()
 
 string(FIND
-    "${_upscaling}"
+    "${_menu_impl}"
     [[void Upscaling::NotifyVRMenuPresentationContextChange(]]
     _menu_notification_begin
 )
 string(FIND
-    "${_upscaling}"
+    "${_menu_impl}"
     [[bool Upscaling::SealVRMenuFrameTransaction(]]
     _menu_notification_end
 )
@@ -1601,14 +1850,14 @@ math(EXPR
     "${_menu_notification_end} - ${_menu_notification_begin}"
 )
 string(SUBSTRING
-    "${_upscaling}"
+    "${_menu_impl}"
     ${_menu_notification_begin}
     ${_menu_notification_length}
     _menu_notification
 )
 string(FIND
     "${_menu_notification}"
-    [[g_neuralMenuQueryEpoch.fetch_add(]]
+    [[GetVRLoadingState().InvalidateMenuQueries()]]
     _menu_epoch_advance_position
 )
 if(_menu_epoch_advance_position EQUAL -1)
@@ -1627,7 +1876,7 @@ endif()
 
 foreach(_source_contract IN ITEMS
     [[neuralPrepared = true;]]
-    [[submitStageNeuralStereoState.outputsReady = false;]]
+    [[submitStageNeuralStereoState.InvalidateOutputs();]]
     [[bool IsNeuralRenderingHardMenuBlocked(]]
     [[neuralTemporalAdmissionLatch.compare_exchange_weak(]]
     [[phase == NeuralCenterPhase::Resolve ?]]
@@ -1673,7 +1922,6 @@ foreach(_source_contract IN ITEMS
     [[OP(neuralRenderingInsertionPoint)]]
     [[uint neuralRenderingInsertionPoint =]]
     [[settings.neuralRenderingInsertionPoint = static_cast<uint>(]]
-    [[o_json.erase("neuralRenderingInsertionPoint");]]
     [[a_settings.neuralRenderingInsertionPoint]]
     [[const bool insertionPointChanged =]]
     [[neuralInsertionPointTransitionFrame = globals::state ?]]
@@ -1762,9 +2010,16 @@ foreach(_source_world_frame_threading_contract IN ITEMS
 	[[a_eyeState.temporalAdmissionAdmitted ==]]
 	[[a_eyeState.retainedWorldFrame ==]]
 	[[a_eyeState.neuralSettingsKey == neuralSettingsKey]]
-	[[eyeState.sourceWorldFrame =]]
-	[[submitStageVendorEyeState[eyeIndex].sourceWorldFrame =]]
-	[[vendorEyeStateMatchesCurrentContract(targetEyeState)]]
+	[[.admission = neuralTemporalAdmission,]]
+	[[eyeState.sourceWorldFrame = input.admission.sourceWorldFrame;]]
+	[[eyeState.compositorCycle = input.cycle;]]
+	[[pairedSubmit.Publish(stereoEye, vendorPublication(region, !fullResolutionNeural), presentation);]]
+	[[pairedSubmit.Publish(eyeIndex, singleEyePublication, vendorPresentation(submitDLSSSharpening));]]
+	[[pairedSubmit.ReplayFullEye(targetEyeIndex, targetEyeState, vendorPresentation(replaySubmitDLSSSharpening));]]
+	[[vendorEyeStateMatchesCurrentContract(peer)]]
+	[[a_eyeState.colorContract == sourceColorContract]]
+	[[eyeState.foveatedBlendFalloff = input.blendFalloff;]]
+	[[.blendFalloff = foveated ? GetFoveatedBlendFalloff() : FoveatedBlendPolicy::NeutralFalloff,]]
 	[[params.neuralGeneration = std::max<uint64_t>(neuralGeneration, 1u);]]
 )
     string(FIND
@@ -2523,7 +2778,7 @@ string(FIND
 if(_vr_tuple_format_position EQUAL -1 OR _vr_tuple_precision_position EQUAL -1 OR
    _vr_capture_tuple_format_position EQUAL -1 OR _selection_mask_format_position EQUAL -1)
     message(FATAL_ERROR
-        "SE/AE/VR category provenance must preserve R16 AO using shared RG16 UNORM and the selection mask R8 UNORM"
+        "VR category provenance must preserve R16 AO using shared RG16 UNORM and the selection mask R8 UNORM"
     )
 endif()
 
@@ -2625,7 +2880,7 @@ function(_require_deferred_producer
     string(FIND "${_shader_text}" [=[#include "Common/CharacterCategoryMask.hlsli"]=]
         _shared_category_include)
     if(_shared_category_include EQUAL -1)
-        message(FATAL_ERROR "${_label} category encoding must be available to flat and VR permutations")
+        message(FATAL_ERROR "${_label} category encoding must be available to all VR permutations")
     endif()
     string(FIND "${_shader_text}" [[SV_Target7]] _target7_position)
     string(FIND
@@ -2851,6 +3106,12 @@ math(EXPR _blended_decal_thunk_length
 )
 string(SUBSTRING "${_deferred}" ${_blended_decal_thunk_begin}
     ${_blended_decal_thunk_length} _blended_decal_thunk)
+# The reflections path returns before any deferred world passes.
+string(FIND "${_blended_decal_thunk}" "auto deferred = globals::deferred;" _world_path)
+if(_world_path LESS 0)
+    message(FATAL_ERROR "Deferred world path could not be isolated")
+endif()
+string(SUBSTRING "${_blended_decal_thunk}" ${_world_path} -1 _blended_decal_thunk)
 string(FIND "${_blended_decal_thunk}"
     "terrainBlending.RenderTerrainBlendingPasses();"
     _terrain_blending_replay)
@@ -2952,31 +3213,30 @@ if(NOT _late_blend_telemetry_site_count EQUAL 2)
 endif()
 
 string(FIND
-    "${_upscaling}"
+    "${_menu_impl}"
     "void Upscaling::MenuManagerDrawInterfaceStartHook::thunk"
     _main_hook_start
 )
 if(_main_hook_start EQUAL -1)
     message(FATAL_ERROR "Main final-LDR presentation hook is missing")
 endif()
-string(SUBSTRING "${_upscaling}" ${_main_hook_start} 9000 _main_hook)
+string(SUBSTRING "${_menu_impl}" ${_main_hook_start} 9000 _main_hook)
 string(FIND "${_main_hook}" "upscaling.ApplyMainFinalLdrNeuralStereo();" _main_apply)
 string(FIND "${_main_hook}" "upscaling.BeginVRMenuDrawInterface();" _menu_begin)
 string(FIND "${_main_hook}" "func(a1);" _menu_draw)
-if(_main_apply EQUAL -1 OR _menu_begin EQUAL -1 OR _menu_draw EQUAL -1 OR
-    NOT _main_apply LESS _menu_begin OR NOT _menu_begin LESS _menu_draw OR
-    NOT _main_hook MATCHES "if \\(!globals::game::isVR\\)[\n\r\t ]+upscaling.ApplyMainFinalLdrNeuralStereo\\(\\);")
+if(NOT _main_apply EQUAL -1 OR _menu_begin EQUAL -1 OR _menu_draw EQUAL -1 OR
+    NOT _menu_begin LESS _menu_draw)
     message(FATAL_ERROR
-        "Desktop interface drawing must only consume flat NR; VR owns a pre-submit scene boundary"
+        "Final scene NR belongs at pre-submit and must stay outside desktop interface drawing"
     )
 endif()
-string(FIND "${_upscaling}" "struct VRFinalLdrPresentationHook" _vr_main_hook_start)
-string(FIND "${_upscaling}" "void Upscaling::PostPostLoad()" _vr_main_hook_end)
+string(FIND "${_facade}" "struct VRFinalLdrPresentationHook" _vr_main_hook_start)
+string(FIND "${_facade}" "void Upscaling::PostPostLoad()" _vr_main_hook_end)
 if(_vr_main_hook_start LESS 0 OR _vr_main_hook_end LESS _vr_main_hook_start)
     message(FATAL_ERROR "VR final scene presentation hook is missing")
 endif()
 math(EXPR _vr_main_hook_length "${_vr_main_hook_end} - ${_vr_main_hook_start}")
-string(SUBSTRING "${_upscaling}" ${_vr_main_hook_start} ${_vr_main_hook_length} _vr_main_hook)
+string(SUBSTRING "${_facade}" ${_vr_main_hook_start} ${_vr_main_hook_length} _vr_main_hook)
 foreach(_required IN ITEMS
     "a_target == RE::RENDER_TARGETS::kVR_FRAMEBUFFER"
     "upscaling.ApplyMainFinalLdrNeuralStereo();"
@@ -2990,15 +3250,15 @@ foreach(_required IN ITEMS
 endforeach()
 
 string(FIND
-    "${_upscaling}"
+    "${_submit_impl}"
     "neuralPairApplied = ApplyFinalLdrNeuralStereo("
     _submit_neural_apply
 )
 if(_submit_neural_apply EQUAL -1)
     message(FATAL_ERROR "Submit final-LDR Neural Rendering evaluation is missing")
 endif()
-string(SUBSTRING "${_upscaling}" 0 ${_submit_neural_apply} _before_submit_neural_apply)
-string(SUBSTRING "${_upscaling}" ${_submit_neural_apply} -1 _after_submit_neural_apply)
+string(SUBSTRING "${_submit_impl}" 0 ${_submit_neural_apply} _before_submit_neural_apply)
+string(SUBSTRING "${_submit_impl}" ${_submit_neural_apply} -1 _after_submit_neural_apply)
 string(FIND
     "${_before_submit_neural_apply}"
     "if (!finalizeSubmitStageEyeOutput("
@@ -3105,7 +3365,6 @@ foreach(_cycle_contract IN ITEMS
     [["nr_matrix_index_invalid"]]
     [[{ "selectedLane", NeuralImplementationJson(]]
     [[{ "executionClaimed", false }]]
-    [[neural-rendering stereo implementation cycling requires Skyrim VR]]
     [[nr_cycle_modes preserves the VR-only four-lane stereo implementation cycle]]
     [[{ "implementationMatrix", NeuralImplementationMatrixJson() }]]
     [["nr_cycle_modes","nr_reset"]]
@@ -3353,11 +3612,10 @@ foreach(_adaptive_setting_contract IN ITEMS
     [[visit("neuralCharacterAdaptiveRoiSelectionEnabled", settings.neuralCharacterAdaptiveRoiSelectionEnabled, policy.adaptiveRoiSelection);]]
     [[NeuralRendering::ReadUpscalingCharacterSettingsJson(a_json, parsed);]]
     [[NeuralRendering::WriteUpscalingCharacterSettingsJson(a_json, a_settings);]]
-    [[settings.neuralCharacterAdaptiveRoiSelectionEnabled =]]
-    [[o_json.erase("neuralCharacterAdaptiveRoiSelectionEnabled");]]
+    [[bool neuralCharacterAdaptiveRoiSelectionEnabled =]]
     [[add(a_settings.neuralCharacterAdaptiveRoiSelectionEnabled);]]
 )
-    string(FIND "${_upscaling}\n${_character_settings_json}" "${_adaptive_setting_contract}"
+    string(FIND "${_upscaling}\n${_upscaling_header}\n${_character_settings_json}" "${_adaptive_setting_contract}"
         _adaptive_setting_position)
     if(_adaptive_setting_position EQUAL -1)
         message(FATAL_ERROR
@@ -3504,7 +3762,7 @@ foreach(_region_stage IN ITEMS
     [[activeStage_ = RendererStage::ColorInputCopy;]]
     [[activeStage_ = RendererStage::ControlMaskCopy;]]
     [[Runtime::Instance().Execute(]]
-    [[if (!interop_.EndD3D12(!startupIndex))]]
+    [[const bool submitted = interop_.EndD3D12(!startupIndex);]]
     [[activeStage_ = RendererStage::OutputCommit;]]
 )
     string(FIND "${_region_batch}" "${_region_stage}" _region_stage_position)
@@ -3542,10 +3800,10 @@ foreach(_field IN ITEMS required available locked)
 endforeach()
 
 # Reject incompatible selections before settings or transition mutation.
-string(FIND "${_upscaling}" "Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransition(" _transition_start)
-string(FIND "${_upscaling}" "void Upscaling::SetVRUpscalingTransitionProfile(" _transition_end)
+string(FIND "${_policy_impl}" "Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransition(" _transition_start)
+string(FIND "${_policy_impl}" "void Upscaling::SetVRUpscalingTransitionProfile(" _transition_end)
 math(EXPR _transition_length "${_transition_end} - ${_transition_start}")
-string(SUBSTRING "${_upscaling}" ${_transition_start} ${_transition_length} _transition)
+string(SUBSTRING "${_policy_impl}" ${_transition_start} ${_transition_length} _transition)
 string(FIND "${_transition}" "UpscalingTransitionApplyRejection::NeuralRenderScaleRequired" _dependency_guard)
 foreach(_mutation IN ITEMS "QueueVRRenderScaleRequest(" "settings.renderScaleMode =" "settings.qualityMode =" "*currentUpscaleMode =")
     string(FIND "${_transition}" "${_mutation}" _mutation_position)

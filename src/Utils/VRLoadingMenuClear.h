@@ -16,7 +16,6 @@ namespace Util::VRLoadingMenuClear
 	enum class Installation
 	{
 		NotInstalled,
-		NotApplicable,
 		UnsupportedRuntime,
 		UnexpectedMessageCall,
 		UnexpectedRenderRetry,
@@ -43,12 +42,10 @@ namespace Util::VRLoadingMenuClear
 
 	/** @brief Return why installation must be skipped, or nullopt when both native calls match. */
 	[[nodiscard]] constexpr std::optional<Installation> ValidateAdmission(
-		bool a_isVR, bool a_supportedRuntime,
+		bool a_supportedRuntime,
 		std::span<const std::uint8_t> a_messageCall,
 		std::span<const std::uint8_t> a_renderRetryCall) noexcept
 	{
-		if (!a_isVR)
-			return Installation::NotApplicable;
 		if (!a_supportedRuntime)
 			return Installation::UnsupportedRuntime;
 		if (a_messageCall.size() != kMessageCall.size() || !std::equal(a_messageCall.begin(), a_messageCall.end(), kMessageCall.begin()))
@@ -58,12 +55,10 @@ namespace Util::VRLoadingMenuClear
 		return std::nullopt;
 	}
 
-	/** @brief Report readiness only after installation or when the runtime does not need this guard. */
+	/** @brief Report readiness only after installation. */
 	[[nodiscard]] constexpr Status DescribeInstallation(Installation a_installation) noexcept
 	{
 		switch (a_installation) {
-		case Installation::NotApplicable:
-			return { .state = "not_applicable", .applicable = false, .ready = true };
 		case Installation::UnsupportedRuntime:
 			return { .state = "unsupported_runtime" };
 		case Installation::UnexpectedMessageCall:
@@ -98,7 +93,7 @@ namespace Util::VRLoadingMenuClear
 		return Result::Executed;
 	}
 
-	/** @brief Guard the validated VR loading-message clear call without changing SE or AE. */
+	/** @brief Guard the validated VR loading-message clear call. */
 	void Install();
 
 	/** @brief Read installation and admission counters without touching the renderer or D3D context. */

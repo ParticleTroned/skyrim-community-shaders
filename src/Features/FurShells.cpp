@@ -416,16 +416,12 @@ void FurShells::DrawSettings()
 			Util::AddTooltip("How strongly contact flattens fur. Higher values deepen the dents; 0 removes visible touch deformation.");
 			changed |= Util::Widgets::Checkbox("Recovering Dents", &settings.EnableDentRecovery);
 			Util::AddTooltip("On: touch leaves dents that gradually recover. Off: dents disappear when contact ends.");
-			if (globals::game::isVR) {
-				changed |= Util::Widgets::Checkbox("Match VR hand shape", &settings.FitHandCapsules);
-				Util::AddTooltip("Matches contact more closely to the visible hand shape. Off uses a simpler estimate. More precise fitting adds processing work.");
-			}
+			changed |= Util::Widgets::Checkbox("Match VR hand shape", &settings.FitHandCapsules);
+			Util::AddTooltip("Matches contact more closely to the visible hand shape. Off uses a simpler estimate. More precise fitting adds processing work.");
 			changed |= Util::Widgets::Checkbox("Precise touch placement", &settings.PreciseContactSelection);
 			Util::AddTooltip("Chooses touches using the visible fur surface. Off uses a simpler estimate. Can improve contact placement at a higher processing cost.");
-			if (globals::game::isVR) {
-				changed |= Util::Widgets::Checkbox("HIGGS Held Objects (VR)", &settings.EnableHeldObjects);
-				Util::AddTooltip("On: objects held with HIGGS can press fur down. Off: contact comes from bodies and hands only. Requires HIGGS in VR.");
-			}
+			changed |= Util::Widgets::Checkbox("HIGGS Held Objects (VR)", &settings.EnableHeldObjects);
+			Util::AddTooltip("On: objects held with HIGGS can press fur down. Off: contact comes from bodies and hands only. Requires HIGGS in VR.");
 			int contacts = static_cast<int>(settings.ContactLimit);
 			if (Util::Widgets::SliderInt("Touches per object", &contacts, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp)) {
 				settings.ContactLimit = static_cast<uint32_t>(contacts);
@@ -1121,9 +1117,11 @@ void FurShells::FillDynamics(PerPass& a_perPass, const RE::BSGeometry* a_geometr
 	const auto wind = GetWind();
 	a_perPass.Current.Wind = { wind.x, wind.y, wind.z, 0.0f };
 	windSpeed = std::max(windSpeed, wind.Length());
-	if (settings.EnableWetFur && settings.WetStrength > 0.0f && GetWearer(a_geometry, true) != 0 && globals::features::wetterness.IsRuntimeActive()) {
-		const auto data = globals::features::wetterness.GetCommonBufferData();
-		a_perPass.Current.WetStrength = Util::ClampFinite(data.Wetness, 0.0f, 1.0f, 0.0f) * settings.WetStrength;
+	const auto& wetterness = globals::features::wetterness;
+	if (settings.EnableWetFur && settings.WetStrength > 0.0f && wetterness.IsRuntimeActive()) {
+		const float wetness = Util::ClampFinite(wetterness.GetCommonBufferData().Wetness, 0.0f, 1.0f, 0.0f);
+		if (wetness > 0.0f && GetWearer(a_geometry, true) != 0)
+			a_perPass.Current.WetStrength = wetness * settings.WetStrength;
 	}
 	a_perPass.Current.Inertia = GetInertia(a_geometry, a_perPass.Length, a_perPass.Droop);
 	if (IsTouchActive()) {
@@ -1302,7 +1300,7 @@ bool FurShells::DrawShells(UINT a_indexCount, UINT a_engineInstances, UINT a_sta
 {
 	if (instanceCount == 0)
 		return replaying;
-	if (a_engineInstances != 1 && !(globals::game::isVR && a_engineInstances == 2)) {
+	if (a_engineInstances != 1 && a_engineInstances != 2) {
 		EndPass();
 		return replaying;
 	}
@@ -1575,7 +1573,7 @@ json FurShells::GetDiagnostics()
 		{ "depthCopyWidth", depthDesc.Width },
 		{ "depthCopyHeight", depthDesc.Height },
 		{ "depthCopyFormat", static_cast<uint32_t>(depthDesc.Format) },
-		{ "vr", globals::game::isVR },
+		{ "vr", true },
 		{ "passesLastFrame", lastPassCount },
 		{ "stereoDrawsLastFrame", lastStereoDraws },
 		{ "monoDrawsLastFrame", lastMonoDraws },
@@ -1702,8 +1700,7 @@ void FurShells::SetupResources()
 	if (!drawHookInstalled && globals::d3d::context) {
 		drawHookInstalled = true;
 		stl::detour_vfunc<12, Hooks::ID3D11DeviceContext_DrawIndexed>(globals::d3d::context);
-		if (globals::game::isVR)
-			stl::detour_vfunc<20, Hooks::ID3D11DeviceContext_DrawIndexedInstanced>(globals::d3d::context);
+		stl::detour_vfunc<20, Hooks::ID3D11DeviceContext_DrawIndexedInstanced>(globals::d3d::context);
 		logger::info("[Fur Shells] Installed draw hook");
 	}
 }

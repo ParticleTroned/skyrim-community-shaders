@@ -202,14 +202,6 @@ namespace Util
 	static int g_lastWindowWidth = 0;
 	static int g_lastWindowHeight = 0;
 
-	float GetSearchUIScale()
-	{
-		if (globals::game::isVR)
-			return GetUIScale();
-		constexpr float baselineFontSize = kBaselineFontSize * (ThemeManager::Constants::FLAT_SEARCH_BASELINE_SCREEN_HEIGHT / ThemeManager::Constants::DEFAULT_SCREEN_HEIGHT);
-		return GetUIScaleForBaseline(baselineFontSize);
-	}
-
 	bool UIntCheckbox(const char* a_label, unsigned int& a_value)
 	{
 		bool enabled = a_value != 0;
@@ -593,12 +585,6 @@ namespace Util
 		if (percentageData != shownPercentage)
 			(*data) = percentageData * 1e-2f;
 		return retval;
-	}
-
-	ImVec2 GetNativeViewportSizeScaled(float scale)
-	{
-		const auto Size = ImGui::GetMainViewport()->Size;
-		return { Size.x * scale, Size.y * scale };
 	}
 
 	bool InitializeMenuIcons(Menu* menu)
@@ -1571,7 +1557,7 @@ namespace Util
 			state.needsFocus = false;
 		}
 
-		const float scale = GetSearchUIScale();
+		const float scale = GetUIScale();
 		const float iconSize = ThemeManager::Constants::COMBO_SEARCH_ICON_SIZE * scale;
 		constexpr float iconAlpha = ThemeManager::Constants::COMBO_SEARCH_ICON_ALPHA;
 		const float iconOffsetX = ThemeManager::Constants::COMBO_SEARCH_ICON_OFFSET_X * scale;
@@ -1605,7 +1591,7 @@ namespace Util
 	{
 		ImGui::PushID("FeatureSearchBar");
 
-		const float scale = GetSearchUIScale();
+		const float scale = GetUIScale();
 		const float iconSize = ThemeManager::Constants::SEARCH_ICON_SIZE * scale;
 		const float iconSpace = iconSize + ThemeManager::Constants::SEARCH_INPUT_PADDING_EXTRA * scale;
 
@@ -2166,7 +2152,7 @@ namespace Util
 				}
 			}
 
-			if (hasVRInput && REL::Module::IsVR()) {
+			if (hasVRInput) {
 				return InputCombo::GetVRString(combo);
 			}
 
@@ -2556,7 +2542,7 @@ namespace Util
 		}
 
 		// Draw VR-specific color coding if applicable
-		if (REL::Module::IsVR() && !combo.empty()) {
+		if (!combo.empty()) {
 			ImGui::SameLine();
 
 			// Check if we have mixed devices

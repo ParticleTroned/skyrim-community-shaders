@@ -25,7 +25,6 @@ namespace globals
 	namespace game
 	{
 		inline RE::Calendar* calendar = nullptr;
-		inline bool isVR = false;
 	}
 	namespace features
 	{
@@ -198,7 +197,6 @@ try {
 	editor.SetTimeRunningForMenu(false);
 	Require(editor.IsTimePaused(), "Reset during a protected menu retains the deferred request");
 
-	globals::game::isVR = true;
 	editor.open = false;
 	editor.UpdateOpenState();
 	editor.UpdateOpenState();

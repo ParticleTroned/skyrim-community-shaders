@@ -41,9 +41,8 @@ namespace
 	};
 	struct ShadowState
 	{
-		Shadow vr, flat;
+		Shadow vr;
 		Shadow& GetVRRuntimeData() { return vr; }
-		Shadow& GetRuntimeData() { return flat; }
 	};
 	namespace globals
 	{
@@ -53,7 +52,6 @@ namespace
 		}
 		namespace game
 		{
-			bool isVR = false;
 			ShadowState* shadowState = nullptr;
 		}
 	}
@@ -181,8 +179,8 @@ namespace
 			const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
 			Check(device->CreateQuery(&query, &work.retirement));
 			Util::SetResourceName(work.retirement.Get(), "TextureStreamingTest::PublicationFence");
-			shadow.vr.PSTexture[3] = shadow.flat.PSTexture[3] = engine.resourceView;
-			shadow.vr.CSTexture[4] = shadow.flat.CSTexture[4] = engine.resourceView;
+			shadow.vr.PSTexture[3] = engine.resourceView;
+			shadow.vr.CSTexture[4] = engine.resourceView;
 		}
 		~Fixture()
 		{
@@ -200,113 +198,109 @@ namespace
 }
 void CheckStreamingPublication(ID3D11Device* device, ID3D11DeviceContext* context)
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		for (unsigned failure = 0; failure < 3; ++failure) {
-			Fixture f(device, context);
-			auto* old = f.engine.resourceView;
-			for (unsigned stage = 0; stage < setters.size(); ++stage) f.Bind(stage);
-			if (failure) {
-				Check(StreamingTextures::WriteOrigin(f.engine.texture, { failure == 2 ? 99u : 42u, false, StreamingTextures::LandscapeStatics }));
-				if (failure == 1)
-					f.work.upload.texture.Reset();
-			}
-			f.state.Publish(f.record, f.work);
-			RequirePublication(f.state.cancelled && f.state.failures == 1 && !f.work.replacementCommitted && f.record.retryAfter > GetTickCount64(), "Provenance failure did not cancel publication");
-			RequirePublication(f.engine.resourceView == old && f.state.reducedRecords.contains(42), "Failed publication altered engine ownership or residency bookkeeping");
-			for (unsigned stage = 0; stage < getters.size(); ++stage) f.ExpectBound(stage, old);
-			RequirePublication(f.shadow.vr.PSTexture[3] == old && f.shadow.flat.PSTexture[3] == old, "Failed publication changed cached shader bindings");
+	for (unsigned failure = 0; failure < 3; ++failure) {
+		Fixture f(device, context);
+		auto* old = f.engine.resourceView;
+		for (unsigned stage = 0; stage < setters.size(); ++stage) f.Bind(stage);
+		if (failure) {
+			Check(StreamingTextures::WriteOrigin(f.engine.texture, { failure == 2 ? 99u : 42u, false, StreamingTextures::LandscapeStatics }));
+			if (failure == 1)
+				f.work.upload.texture.Reset();
 		}
-		{
-			Fixture f(device, context);
-			auto* old = f.engine.resourceView;
-			auto* replacement = f.work.upload.view.Get();
-			for (unsigned stage = 0; stage < setters.size(); ++stage) f.Bind(stage);
-			Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::LandscapeStatics }));
-			Check(StreamingTextures::WriteOrigin(f.work.upload.texture.Get(), { 42, false, 0 }));
-			Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::EmissiveStatics }));
-			f.record.protectedConsumer = true;
-			f.state.Publish(f.record, f.work);
-			RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.engine.resourceView == replacement && !f.state.reducedRecords.contains(42), "Full restoration did not publish atomically");
-			RequirePublication(f.work.oldView.Get() == old && f.work.oldTexture && f.engine.width == 1024 && f.engine.mips == 11, "Restoration lost retirement ownership or engine dimensions");
-			for (unsigned stage = 0; stage < getters.size(); ++stage) f.ExpectBound(stage, replacement);
-			const auto& active = vr ? f.shadow.vr : f.shadow.flat;
-			const auto& inactive = vr ? f.shadow.flat : f.shadow.vr;
-			RequirePublication(active.PSTexture[3] == replacement && active.CSTexture[4] == replacement && inactive.PSTexture[3] == old, "Publication updated the wrong runtime shadow state");
-			StreamingTextures::Origin observed;
-			RequirePublication(StreamingTextures::ReadOrigin(f.engine.texture, observed) && observed.serial == 42 && observed.protectedConsumer && observed.requiredCategories == (StreamingTextures::LandscapeStatics | StreamingTextures::EmissiveStatics), "Publication lost consumer requirements discovered during upload");
-		}
-		{
-			Fixture f(device, context, 2);
-			auto* replacement = f.work.upload.view.Get();
-			(vr ? f.shadow.vr : f.shadow.flat).CSTexture[4] = nullptr;
+		f.state.Publish(f.record, f.work);
+		RequirePublication(f.state.cancelled && f.state.failures == 1 && !f.work.replacementCommitted && f.record.retryAfter > GetTickCount64(), "Provenance failure did not cancel publication");
+		RequirePublication(f.engine.resourceView == old && f.state.reducedRecords.contains(42), "Failed publication altered engine ownership or residency bookkeeping");
+		for (unsigned stage = 0; stage < getters.size(); ++stage) f.ExpectBound(stage, old);
+		RequirePublication(f.shadow.vr.PSTexture[3] == old, "Failed publication changed cached shader bindings");
+	}
+	{
+		Fixture f(device, context);
+		auto* old = f.engine.resourceView;
+		auto* replacement = f.work.upload.view.Get();
+		for (unsigned stage = 0; stage < setters.size(); ++stage) f.Bind(stage);
+		Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::LandscapeStatics }));
+		Check(StreamingTextures::WriteOrigin(f.work.upload.texture.Get(), { 42, false, 0 }));
+		Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::EmissiveStatics }));
+		f.record.protectedConsumer = true;
+		f.state.Publish(f.record, f.work);
+		RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.engine.resourceView == replacement && !f.state.reducedRecords.contains(42), "Full restoration did not publish atomically");
+		RequirePublication(f.work.oldView.Get() == old && f.work.oldTexture && f.engine.width == 1024 && f.engine.mips == 11, "Restoration lost retirement ownership or engine dimensions");
+		for (unsigned stage = 0; stage < getters.size(); ++stage) f.ExpectBound(stage, replacement);
+		const auto& active = f.shadow.vr;
+		RequirePublication(active.PSTexture[3] == replacement && active.CSTexture[4] == replacement, "Publication updated the wrong runtime shadow state");
+		StreamingTextures::Origin observed;
+		RequirePublication(StreamingTextures::ReadOrigin(f.engine.texture, observed) && observed.serial == 42 && observed.protectedConsumer && observed.requiredCategories == (StreamingTextures::LandscapeStatics | StreamingTextures::EmissiveStatics), "Publication lost consumer requirements discovered during upload");
+	}
+	{
+		Fixture f(device, context, 2);
+		auto* replacement = f.work.upload.view.Get();
+		f.shadow.vr.CSTexture[4] = nullptr;
+		f.Bind(5);
+		Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::AlphaTestedStatics }));
+		f.state.Publish(f.record, f.work);
+		RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.engine.width == 256 && f.record.drop == 2 && f.state.reducedRecords.contains(42), "Ordinary pixel-only reduction was blocked");
+		f.ExpectBound(5, replacement);
+		for (unsigned stage = 0; stage < 5; ++stage)
+			f.ExpectBound(stage, nullptr);
+	}
+	for (unsigned target : { 0u, 2u }) {
+		for (unsigned fields = 0; fields < 8; ++fields) {
+			Fixture f(device, context, target);
+			f.engine.width = fields & 1 ? 512 : 0;
+			f.engine.height = fields & 2 ? 512 : 0;
+			f.engine.mips = fields & 4 ? 10 : 0;
+			f.shadow.vr.CSTexture[4] = nullptr;
 			f.Bind(5);
-			Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, StreamingTextures::AlphaTestedStatics }));
-			f.state.Publish(f.record, f.work);
-			RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.engine.width == 256 && f.record.drop == 2 && f.state.reducedRecords.contains(42), "Ordinary pixel-only reduction was blocked");
-			f.ExpectBound(5, replacement);
-			for (unsigned stage = 0; stage < 5; ++stage)
-				f.ExpectBound(stage, nullptr);
-		}
-		for (unsigned target : { 0u, 2u }) {
-			for (unsigned fields = 0; fields < 8; ++fields) {
-				Fixture f(device, context, target);
-				f.engine.width = fields & 1 ? 512 : 0;
-				f.engine.height = fields & 2 ? 512 : 0;
-				f.engine.mips = fields & 4 ? 10 : 0;
-				f.shadow.vr.CSTexture[4] = f.shadow.flat.CSTexture[4] = nullptr;
-				f.Bind(5);
-				Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, 0 }));
-				auto* old = f.engine.resourceView;
-				const auto expected = f.work.upload.desc;
-				f.state.Publish(f.record, f.work);
-				RequirePublication(target ? !f.record.restorationHold.restoredAtMs : f.record.restorationHold.restoredAtMs == f.record.stableSince,
-					"Publication failed to distinguish restoration protection from reduction");
-				RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.work.oldView.Get() == old,
-					"Unavailable engine metadata blocked publication or lost retirement ownership");
-				RequirePublication(f.engine.width == (fields & 1 ? expected.Width : 0) &&
-									   f.engine.height == (fields & 2 ? expected.Height : 0) && f.engine.mips == (fields & 4 ? expected.MipLevels : 0),
-					"Publication did not preserve unavailable engine fields or refresh populated metadata");
-				ComPtr<ID3D11Texture2D> actual;
-				Check(f.engine.texture->QueryInterface(IID_PPV_ARGS(&actual)));
-				D3D11_TEXTURE2D_DESC observed{};
-				actual->GetDesc(&observed);
-				RequirePublication(observed.Width == expected.Width && observed.Height == expected.Height && observed.MipLevels == expected.MipLevels,
-					"GPU residency depended on optional engine metadata");
-			}
-		}
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		for (const auto categories : { 0u, static_cast<std::uint32_t>(StreamingTextures::Parallax), static_cast<std::uint32_t>(StreamingTextures::Terrain | StreamingTextures::Parallax) }) {
-			Fixture f(device, context, 2);
-			f.shadow.vr.CSTexture[4] = f.shadow.flat.CSTexture[4] = nullptr;
-			f.Bind(5);
-			Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, categories }));
-			f.state.Publish(f.record, f.work);
-			const bool terrain = (categories & StreamingTextures::Terrain) != 0;
-			RequirePublication(f.work.replacementCommitted && f.state.terrainShrinks == (terrain ? 1u : 0u), "Parallax mesh was falsely attributed to terrain");
-			if (terrain)
-				RequirePublication(f.work.terrainConsumer && f.state.terrainReduction.requiredCategories == categories &&
-									   f.state.terrainReduction.width == 256 && f.state.terrainReduction.fullWidth == 1024 && f.state.terrainReduction.previousDrop == 1 && f.state.terrainReduction.drop == 2,
-					"Terrain/parallax attribution lost source or replacement dimensions");
-		}
-#endif
-		for (unsigned special = 0; special < 6; ++special) {
-			Fixture f(device, context, 2);
-			f.shadow.vr.CSTexture[4] = f.shadow.flat.CSTexture[4] = nullptr;
-			if (special < 5)
-				f.Bind(special);
-			else
-				(vr ? f.shadow.vr : f.shadow.flat).CSTexture[4] = f.engine.resourceView;
-			f.Bind(5);
-			auto* old = f.engine.resourceView;
 			Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, 0 }));
+			auto* old = f.engine.resourceView;
+			const auto expected = f.work.upload.desc;
 			f.state.Publish(f.record, f.work);
-			RequirePublication(f.state.cancelled && f.record.protectedConsumer && !f.work.replacementCommitted, "Special-stage consumer admitted a reduced texture");
-			if (special < 5)
-				f.ExpectBound(special, old);
-			f.ExpectBound(5, old);
-			StreamingTextures::Origin observed;
-			RequirePublication(StreamingTextures::ReadOrigin(f.engine.texture, observed) && observed.protectedConsumer, "Special-stage protection did not survive inventory removal");
+			RequirePublication(target ? !f.record.restorationHold.restoredAtMs : f.record.restorationHold.restoredAtMs == f.record.stableSince,
+				"Publication failed to distinguish restoration protection from reduction");
+			RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.work.oldView.Get() == old,
+				"Unavailable engine metadata blocked publication or lost retirement ownership");
+			RequirePublication(f.engine.width == (fields & 1 ? expected.Width : 0) &&
+								   f.engine.height == (fields & 2 ? expected.Height : 0) && f.engine.mips == (fields & 4 ? expected.MipLevels : 0),
+				"Publication did not preserve unavailable engine fields or refresh populated metadata");
+			ComPtr<ID3D11Texture2D> actual;
+			Check(f.engine.texture->QueryInterface(IID_PPV_ARGS(&actual)));
+			D3D11_TEXTURE2D_DESC observed{};
+			actual->GetDesc(&observed);
+			RequirePublication(observed.Width == expected.Width && observed.Height == expected.Height && observed.MipLevels == expected.MipLevels,
+				"GPU residency depended on optional engine metadata");
 		}
+	}
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	for (const auto categories : { 0u, static_cast<std::uint32_t>(StreamingTextures::Parallax), static_cast<std::uint32_t>(StreamingTextures::Terrain | StreamingTextures::Parallax) }) {
+		Fixture f(device, context, 2);
+		f.shadow.vr.CSTexture[4] = nullptr;
+		f.Bind(5);
+		Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, categories }));
+		f.state.Publish(f.record, f.work);
+		const bool terrain = (categories & StreamingTextures::Terrain) != 0;
+		RequirePublication(f.work.replacementCommitted && f.state.terrainShrinks == (terrain ? 1u : 0u), "Parallax mesh was falsely attributed to terrain");
+		if (terrain)
+			RequirePublication(f.work.terrainConsumer && f.state.terrainReduction.requiredCategories == categories &&
+								   f.state.terrainReduction.width == 256 && f.state.terrainReduction.fullWidth == 1024 && f.state.terrainReduction.previousDrop == 1 && f.state.terrainReduction.drop == 2,
+				"Terrain/parallax attribution lost source or replacement dimensions");
+	}
+#endif
+	for (unsigned special = 0; special < 6; ++special) {
+		Fixture f(device, context, 2);
+		f.shadow.vr.CSTexture[4] = nullptr;
+		if (special < 5)
+			f.Bind(special);
+		else
+			f.shadow.vr.CSTexture[4] = f.engine.resourceView;
+		f.Bind(5);
+		auto* old = f.engine.resourceView;
+		Check(StreamingTextures::WriteOrigin(f.engine.texture, { 42, false, 0 }));
+		f.state.Publish(f.record, f.work);
+		RequirePublication(f.state.cancelled && f.record.protectedConsumer && !f.work.replacementCommitted, "Special-stage consumer admitted a reduced texture");
+		if (special < 5)
+			f.ExpectBound(special, old);
+		f.ExpectBound(5, old);
+		StreamingTextures::Origin observed;
+		RequirePublication(StreamingTextures::ReadOrigin(f.engine.texture, observed) && observed.protectedConsumer, "Special-stage protection did not survive inventory removal");
 	}
 }

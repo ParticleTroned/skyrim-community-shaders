@@ -142,11 +142,7 @@ namespace Diagnostics::SunReceiverTrace
 			event.qpc = now.QuadPart;
 			event.frame = Frame();
 			if (auto* graphicsState = globals::game::graphicsState) {
-#	ifdef ENABLE_SKYRIM_AE
-				event.graphicsFrame = graphicsState->GetFrameCount();
-#	else
 				event.graphicsFrame = graphicsState->frameCount;
-#	endif
 			}
 			event.kind = static_cast<std::uint32_t>(kind);
 			event.after = after;
@@ -454,8 +450,8 @@ namespace Diagnostics::SunReceiverTrace
 				{ "appliedRepairs", repaired }, { "decisions", counts }, { "changedBeforeRepair", changedBeforeRepair.load() },
 				{ "countsAreUniqueObjects", false }, { "recordsMayBeDropped", true },
 				{ "allWriterCoverageVerified", false }, { "upstreamObserversAvailable", upstreamInstalled }, { "upstreamObserverError", upstreamError },
-				{ "coverage", upstreamInstalled ? "SE/AE/VR lighting GetRenderPasses; selected VR 1.4.15 also records two accumulator blocks, property helper and BSCullingProcess traversal/append/bound. Inline plane loops and other cullers are not intercepted." : "Only lighting GetRenderPasses coverage is guaranteed; upstream hooks may be absent or partial. Consult hooks and upstreamObserverError." },
-				{ "repairContract", "A bounded trace replaces ordinary repair globally; configured ordinary repair resumes after capture. Current primary-camera state with the sun mask cached at the render-frame boundary; sun pointers describe the live scene. Same receiver/exterior/LOD/range gates; invalid bounds fail closed. VR selects the first sun entry; SE/AE collect matching entries. Counters count calls, not unique meshes. Overflow does not stop repairs; missing detail cannot establish absence." },
+				{ "coverage", upstreamInstalled ? "VR lighting GetRenderPasses; selected VR 1.4.15 also records two accumulator blocks, property helper and BSCullingProcess traversal/append/bound. Inline plane loops and other cullers are not intercepted." : "Only lighting GetRenderPasses coverage is guaranteed; upstream hooks may be absent or partial. Consult hooks and upstreamObserverError." },
+				{ "repairContract", "A bounded trace replaces ordinary repair globally; configured ordinary repair resumes after capture. Current primary-camera state with the sun mask cached at the render-frame boundary; sun pointers describe the live scene. Same receiver/exterior/LOD/range gates; invalid bounds fail closed. VR selects the first sun entry. Counters count calls, not unique meshes. Overflow does not stop repairs; missing detail cannot establish absence." },
 				{ "rootCauseVerdict", "not_evaluated" }, { "boundaryPairsMayBeIncomplete", true }, { "frameDefinition", "CSX render frame; graphicsFrame is the native rendered-frame counter; neither is implicitly the DevBench update counter" }, { "eyeAttribution", "unavailable" }
 			};
 		}
@@ -589,8 +585,7 @@ namespace Diagnostics::SunReceiverTrace
 			return;
 		attempted = true;
 		try {
-			const bool vr = REL::Module::IsVR();
-			if (vr && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+			if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 				throw std::runtime_error("VR receiver diagnostics require verified Skyrim VR 1.4.15");
 			if (Compatibility::IsLoaded(Compatibility::shadowFixes))
 				throw std::runtime_error("ShadowFixes.dll owns receiver repair; disable it before using receiver diagnostics");
@@ -598,10 +593,6 @@ namespace Diagnostics::SunReceiverTrace
 				throw std::runtime_error(SunShadowReceiver::InstallationError());
 			hooks.push_back({ { "kind", "shared_receiver" }, { "slot", 0x2A }, { "owner", "SunShadowReceiverFix" } });
 			installed = true;
-			if (!vr) {
-				upstreamError = "Detailed culling and mask-writer probes are verified only for VR 1.4.15";
-				return;
-			}
 			try {
 				const auto base = REL::Module::get().base();
 				if (!Matches(base + 0x13086B7, ImmediateBytes) || !Matches(base + 0x13088AC, DeferredBytes) ||

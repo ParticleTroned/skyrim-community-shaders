@@ -19,9 +19,7 @@
 
 #include "Feature.h"
 #include "Features/PerformanceOverlay.h"
-#include "Features/Upscaling.h"
 #include "Globals.h"
-#include "RE/M/Misc.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/FeatureProfiling.h"
@@ -46,10 +44,8 @@ static constexpr float kTimingTablePercentColumnWidth = 45.0f;
 static constexpr float kStatsRefreshSeconds = 1.0f;
 static constexpr uint32_t kDisplayedRollingFrameCount = 60;
 static constexpr float kMaxDisplayTimingSampleMs = 1000.0f;
-#ifdef ENABLE_SKYRIM_VR
 static constexpr auto kOpenVRTimingRetryDelay = std::chrono::milliseconds(250);
 static constexpr auto kOpenVRTimingPollDelay = std::chrono::milliseconds(10);
-#endif
 
 static bool IsPositiveFinite(float value)
 {
@@ -61,51 +57,6 @@ static bool IsDisplayTimingSampleValid(float value)
 	return std::isfinite(value) && value >= 0.0f && value <= kMaxDisplayTimingSampleMs;
 }
 
-struct TimingAverage
-{
-	void Push(float value)
-	{
-		if (!IsPositiveFinite(value))
-			return;
-
-		sum += value;
-		count++;
-	}
-
-	[[nodiscard]] bool HasSamples() const { return count > 0; }
-	[[nodiscard]] float Get() const { return HasSamples() ? sum / static_cast<float>(count) : 0.0f; }
-
-	float sum = 0.0f;
-	uint32_t count = 0;
-};
-
-struct RollingTimingAverage
-{
-	void Push(float value)
-	{
-		if (!IsPositiveFinite(value))
-			return;
-
-		samples[head] = value;
-		head = (head + 1) % kDisplayedRollingFrameCount;
-		count = std::min<uint32_t>(count + 1, kDisplayedRollingFrameCount);
-	}
-
-	[[nodiscard]] float Get() const
-	{
-		TimingAverage average;
-		for (uint32_t i = 0; i < count; ++i)
-			average.Push(samples[i]);
-
-		return average.Get();
-	}
-
-	std::array<float, kDisplayedRollingFrameCount> samples{};
-	uint32_t head = 0;
-	uint32_t count = 0;
-};
-
-#ifdef ENABLE_SKYRIM_VR
 struct OpenVRGameTimingCache
 {
 	Util::VRFrameTiming::Cursor cursor;
@@ -117,72 +68,11 @@ struct OpenVRGameTimingCache
 	double observedSystemTime = 0.0;
 	uint32_t lastSampleFrame = 0;
 };
-#endif
-
-static float GetAverageGameFrameMs(float& sampleMs, bool& hasSample)
-{
-	static RollingTimingAverage frameMsAverage;
-	static uint32_t lastFrameCount = 0;
-	static uint32_t lastFrameSampleFrame = 0;
-	static float lastFrameSampleMs = 0.0f;
-	static LARGE_INTEGER frequency{};
-	static LARGE_INTEGER lastCounter{};
-
-	sampleMs = 0.0f;
-	hasSample = false;
-
-	const uint32_t frameCount = globals::state ? globals::state->frameCount : 0;
-	if (frameCount != 0 && frameCount != lastFrameCount) {
-		const bool consecutiveFrame = lastFrameCount != 0 && frameCount == lastFrameCount + 1;
-		if (!consecutiveFrame) {
-			frameMsAverage = {};
-			lastFrameSampleFrame = 0;
-			lastFrameSampleMs = 0.0f;
-		}
-
-		if (frequency.QuadPart == 0)
-			QueryPerformanceFrequency(&frequency);
-
-		LARGE_INTEGER currentCounter{};
-		QueryPerformanceCounter(&currentCounter);
-
-		float presentFrameMs = 0.0f;
-		if (consecutiveFrame && frequency.QuadPart > 0 && lastCounter.QuadPart != 0) {
-			presentFrameMs = static_cast<float>(
-				static_cast<double>(currentCounter.QuadPart - lastCounter.QuadPart) * 1000.0 /
-				static_cast<double>(frequency.QuadPart));
-		}
-
-		const float engineFrameMs = RE::GetSecondsSinceLastFrame() * 1000.0f;
-		const bool hasEngineFrame = IsPositiveFinite(engineFrameMs);
-		const bool hasPresentFrame = IsPositiveFinite(presentFrameMs);
-		if (hasEngineFrame || hasPresentFrame) {
-			lastFrameSampleMs =
-				hasEngineFrame && hasPresentFrame ?
-					std::max(engineFrameMs, presentFrameMs) :
-					(hasEngineFrame ? engineFrameMs : presentFrameMs);
-			lastFrameSampleFrame = frameCount;
-			frameMsAverage.Push(lastFrameSampleMs);
-		}
-
-		lastCounter = currentCounter;
-		lastFrameCount = frameCount;
-	}
-
-	if (frameCount != 0 && frameCount == lastFrameCount && frameCount == lastFrameSampleFrame && IsPositiveFinite(lastFrameSampleMs)) {
-		sampleMs = lastFrameSampleMs;
-		hasSample = true;
-	}
-
-	return frameMsAverage.Get();
-}
 
 static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary& summary,
 	std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(), bool includeSamples = true)
 {
-#ifdef ENABLE_SKYRIM_VR
 	static OpenVRGameTimingCache cache;
-	summary.vrTiming = true;
 	const uint32_t frameCount = summary.frameCount;
 	if (frameCount == 0)
 		return;
@@ -275,50 +165,6 @@ static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary&
 			summary.hasGameCpuSample = sample.hasCpu;
 		}
 	}
-#else
-	(void)summary;
-	(void)now;
-	(void)includeSamples;
-#endif
-}
-
-static void CaptureFlatGameTiming(Profiler& profiler, ProfilingRenderer::PerformanceTimingSummary& summary, bool includeSamples)
-{
-	summary.flatTiming = true;
-	const auto* history = profiler.GetFlatTiming();
-	if (!history)
-		return;
-	summary.flatPresentId = history->presentId;
-	summary.flatTimingEpoch = history->epoch;
-	// D3D11 timestamps cannot describe the frame-generation swap chain's D3D12 work.
-	if (globals::features::upscaling.IsFrameGenerationDx12PathActive())
-		return;
-	profiler.RequestFlatTiming();
-	if (includeSamples)
-		summary.flatSamples.assign(history->samples.begin(), history->samples.end());
-	TimingAverage gpuAverage, cpuAverage;
-	uint32_t count = 0;
-	for (auto it = history->samples.rbegin(); it != history->samples.rend() && count < kDisplayedRollingFrameCount; ++it) {
-		if (!it->resolved)
-			continue;
-		++count;
-		if (it->hasGpu)
-			gpuAverage.Push(it->gpuMs);
-		if (it->hasCpu)
-			cpuAverage.Push(it->cpuMs);
-		if (count == 1) {
-			summary.samplePresentId = it->presentId;
-			summary.sampleFrameCount = it->frame;
-			summary.gameGpuSampleMs = it->gpuMs;
-			summary.gameCpuSampleMs = it->cpuMs;
-			summary.hasGameGpuSample = it->hasGpu;
-			summary.hasGameCpuSample = it->hasCpu;
-		}
-	}
-	summary.gameGpuMs = gpuAverage.Get();
-	summary.gameCpuMs = cpuAverage.Get();
-	summary.hasGameGpu = gpuAverage.HasSamples() && summary.hasGameGpuSample;
-	summary.hasGameCpu = cpuAverage.HasSamples() && summary.hasGameCpuSample;
 }
 
 static void NormalizeGameFrameTiming(ProfilingRenderer::PerformanceTimingSummary& summary)
@@ -1479,12 +1325,7 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimin
 	if (requestCapture)
 		profiler.RequestCapture();
 
-	if (globals::game::isVR) {
-		CaptureOpenVRGameTiming(summary, std::chrono::steady_clock::now(), includeSamples);
-	} else {
-		summary.frameMs = GetAverageGameFrameMs(summary.frameSampleMs, summary.hasFrameSample);
-		CaptureFlatGameTiming(profiler, summary, includeSamples);
-	}
+	CaptureOpenVRGameTiming(summary, std::chrono::steady_clock::now(), includeSamples);
 	NormalizeGameFrameTiming(summary);
 	summary.valid = summary.hasFrameSample || summary.hasGameGpuSample || summary.hasGameCpuSample;
 	return summary;
@@ -1569,21 +1410,16 @@ nlohmann::json ProfilingRenderer::GetFrameTimingDefinitions()
 	const bool openCompositeTiming = Util::OpenCompositeTiming::IsRuntime();
 	return {
 		{ "version", openCompositeTiming ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
-		{ "source", openCompositeTiming ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
-																							  "flat" },
-		{ "runtime", globals::game::isVR ? "vr" : "flat" },
-		{ "clock", openCompositeTiming ? "steady_clock" : globals::game::isVR ? "openvr_system_time" :
-																				"qpc" },
-		{ "frame", openCompositeTiming ? "steady-clock pose-ready cadence" : globals::game::isVR ? "OpenVR consecutive SystemTimeInSeconds delta" :
-																								   "game frame cadence" },
-		{ "gpu", openCompositeTiming ? "D3D11 poses-ready to final-eye-submit GPU; excludes OpenXR compositor" : globals::game::isVR ? "OpenVR TotalRenderGpuMs" :
-																																	   "D3D11 whole-frame GPU" },
-		{ "cpu", openCompositeTiming ? "steady-clock poses-ready to final-eye-submit CPU" : globals::game::isVR ? "OpenVR NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" :
-																												  "QPC render-to-present CPU" },
-		{ "displayWindowMs", globals::game::isVR ? json(Util::VRFrameTiming::kDisplayWindowSeconds * 1000.0) : json(nullptr) },
-		{ "displayStatistic", globals::game::isVR ? "mean and peak" : "mean of 60 samples" },
+		{ "source", openCompositeTiming ? "opencomposite_application" : "steamvr" },
+		{ "runtime", "vr" },
+		{ "clock", openCompositeTiming ? "steady_clock" : "openvr_system_time" },
+		{ "frame", openCompositeTiming ? "steady-clock pose-ready cadence" : "OpenVR consecutive SystemTimeInSeconds delta" },
+		{ "gpu", openCompositeTiming ? "D3D11 poses-ready to final-eye-submit GPU; excludes OpenXR compositor" : "OpenVR TotalRenderGpuMs" },
+		{ "cpu", openCompositeTiming ? "steady-clock poses-ready to final-eye-submit CPU" : "OpenVR NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" },
+		{ "displayWindowMs", json(Util::VRFrameTiming::kDisplayWindowSeconds * 1000.0) },
+		{ "displayStatistic", "mean and peak" },
 		{ "comparisonStatistic", "mean difference with standard error" },
-		{ "completionLagFrames", openCompositeTiming ? json(nullptr) : json(globals::game::isVR ? Util::VRFrameTiming::kCompletionLagFrames : 0) },
+		{ "completionLagFrames", openCompositeTiming ? json(nullptr) : json(Util::VRFrameTiming::kCompletionLagFrames) },
 		{ "gpuCompletion", openCompositeTiming ? "asynchronous timestamp queries; unavailable after 250 ms" : "runtime" },
 	};
 }

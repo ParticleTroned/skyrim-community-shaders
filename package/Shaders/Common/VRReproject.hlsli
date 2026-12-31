@@ -42,7 +42,6 @@ namespace Stereo
 		return dot(ssrColor.xyz, ssrColor.xyz) > epsilon * epsilon;
 	}
 
-#	ifdef VR
 	/**
 	* @brief Converts mono UV coordinates from one eye to the corresponding mono UV coordinates of the other eye.
 	*
@@ -126,15 +125,13 @@ namespace Stereo
 		bool valid;
 		return ConvertMonoUVToOtherEye(monoUV, eyeIndex, dynamicres, useUnjittered, valid);
 	}
-#	endif  // VR
 
 	/**
 	* @brief Resolves a mono UV to the eye that can see it, crossing to the other eye if needed.
 	*
 	* When a screen-space ray or sample position leaves the current eye's screen bounds,
 	* this function tries to find the corresponding location in the other eye via
-	* ConvertMonoUVToOtherEye.  On flat (non-VR) this is a no-op: sampleUV and
-	* sampleEyeIndex are set to the input values unchanged.
+	* ConvertMonoUVToOtherEye.
 	*
 	* Based on concepts from https://cuteloong.github.io/publications/scssr24/
 	* Wu, X., Xu, Y., & Wang, L. (2024). Stereo-consistent Screen Space Reflection. Computer Graphics Forum, 43(4).
@@ -152,7 +149,6 @@ namespace Stereo
 		// Ordered bounds reject invalid same-eye samples without classifying every ray step.
 		if (all(monoUV.xy >= 0.0) && all(monoUV.xy <= 1.0))
 			return monoUV.z >= 0.0 && monoUV.z <= 1.0;
-#	ifdef VR
 		if (!all(Finite::IsFinite(monoUV)))
 			return false;
 		bool validProjection;
@@ -163,11 +159,9 @@ namespace Stereo
 			sampleEyeIndex = 1 - eyeIndex;
 			return true;
 		}
-#	endif
 		return false;
 	}
 
-#	ifdef VR
 	/**
 	* @brief Adjusts UV coordinates for VR stereo rendering when transitioning between eyes or handling boundary conditions.
 	*
@@ -384,7 +378,6 @@ namespace Stereo
 
 		result.blendWeight = depthWeight * maxBlend;
 	}
-#	endif  // VR
 #endif      // PSHADER
 }
 #endif  //__VR_REPROJECT_HLSL__

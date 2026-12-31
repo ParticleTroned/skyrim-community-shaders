@@ -57,7 +57,6 @@ namespace
 		           0;
 	}
 #endif
-	constexpr wchar_t kFrameGenerationDllName[] = L"amd_fidelityfx_framegeneration_dx12.dll";
 	constexpr wchar_t kLoaderDllName[] = L"amd_fidelityfx_loader_dx12.dll";
 	constexpr uint32_t kAmdVendorId = 0x1002u;
 	constexpr uint32_t kNvidiaVendorId = 0x10DEu;
@@ -197,11 +196,6 @@ namespace
 		a_context->End(a_query);
 		a_context->Flush();
 		return pollFence();
-	}
-
-	bool UseSplitPerEyeFSRContexts()
-	{
-		return globals::game::isVR;
 	}
 
 	bool TryGetTexture2DDesc(ID3D11Resource* a_resource, D3D11_TEXTURE2D_DESC& a_outDesc)
@@ -509,22 +503,6 @@ namespace
 		__try {
 			if (ffxModule.Configure)
 				result = ffxModule.Configure(a_context, a_desc);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			a_crashed = true;
-		}
-		return result;
-	}
-
-	ffxReturnCode_t DispatchFrameGenerationProtected(
-		ffx::Context* a_context,
-		const ffxDispatchDescHeader* a_desc,
-		bool& a_crashed)
-	{
-		a_crashed = false;
-		ffxReturnCode_t result = FFX_API_RETURN_ERROR;
-		__try {
-			if (ffxModule.Dispatch)
-				result = ffxModule.Dispatch(a_context, a_desc);
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
 			a_crashed = true;
 		}
@@ -1005,21 +983,15 @@ void FidelityFX::LoadFFX()
 	ResetRuntimeUpscalerTracking(true);
 	EnsureFidelityFxDllDirectory(pluginDir);
 
-	const std::filesystem::path framegenPath = pluginDir / kFrameGenerationDllName;
 	const std::filesystem::path loaderPath = pluginDir / kLoaderDllName;
 	const std::filesystem::path upscalerPath = pluginDir / RuntimeUpscalerDllName.data();
 
-	const bool framegenDllExists = std::filesystem::exists(framegenPath);
 	const bool upscalerDllExists = std::filesystem::exists(upscalerPath);
-	DWORD framegenLoadError = ERROR_SUCCESS;
 	DWORD upscalerLoadError = ERROR_SUCCESS;
 	DWORD loaderLoadError = ERROR_SUCCESS;
 
 	if (!module) {
 		module = LoadFidelityFxDll(loaderPath, loaderLoadError);
-	}
-	if (!frameGenerationModule && framegenDllExists) {
-		frameGenerationModule = LoadFidelityFxDll(framegenPath, framegenLoadError);
 	}
 	if (!runtimeUpscalerModule && upscalerDllExists) {
 		runtimeUpscalerModule = LoadFidelityFxDll(upscalerPath, upscalerLoadError);
@@ -1044,17 +1016,7 @@ void FidelityFX::LoadFFX()
 	                                     ffxModule.Configure &&
 	                                     ffxModule.Query &&
 	                                     ffxModule.Dispatch;
-	featureFSR3FG = frameGenerationModule && completeLoaderInterface;
 	featureRuntimeUpscaler = runtimeUpscalerModule && completeLoaderInterface;
-
-	if (featureFSR3FG) {
-		logger::info("[FidelityFX] Frame generation DLL loaded and available");
-	} else if (framegenDllExists) {
-		logger::warn("[FidelityFX] Frame generation DLL found but failed to load (Win32 error {}) - FSR3 frame generation disabled",
-			framegenLoadError);
-	} else {
-		logger::warn("[FidelityFX] Frame generation DLL not found - FSR3 frame generation disabled");
-	}
 
 	if (featureRuntimeUpscaler) {
 		logger::info("[FidelityFX] Runtime upscaler DLL loaded; runtime availability will be verified during context creation");
@@ -1502,331 +1464,6 @@ void FidelityFX::RecordDevBenchSuccessfulDispatch(
 }
 #endif
 
-bool FidelityFX::IsFrameGenerationRuntimeReady() const noexcept
-{
-	return featureFSR3FG &&
-	       !frameGenerationSessionQuarantined.load(std::memory_order_acquire) &&
-	       !frameGenContextIndeterminate &&
-	       !swapChainContextIndeterminate &&
-	       ffxModule.CreateContext &&
-	       ffxModule.DestroyContext &&
-	       ffxModule.Configure &&
-	       ffxModule.Dispatch;
-}
-
-bool FidelityFX::IsFrameGenerationQuarantined() const noexcept
-{
-	return frameGenerationSessionQuarantined.load(std::memory_order_acquire);
-}
-
-bool FidelityFX::IsFrameGenerationDisableConfirmed() const noexcept
-{
-	return frameGenerationDisableConfirmed.load(std::memory_order_acquire);
-}
-
-bool FidelityFX::ConfirmFrameGenerationDisabled(uint64_t a_frameID) noexcept
-{
-	if (!ffxModule.Configure || !frameGenContextValid || frameGenContextIndeterminate)
-		return false;
-
-	ffx::ConfigureDescFrameGeneration disable{};
-	disable.frameGenerationEnabled = false;
-	disable.frameGenerationCallback = nullptr;
-	disable.frameGenerationCallbackUserContext = nullptr;
-	disable.HUDLessColor = FfxApiResource({});
-	disable.presentCallback = nullptr;
-	disable.presentCallbackUserContext = nullptr;
-	disable.frameID = a_frameID;
-	disable.swapChain = globals::features::upscaling.dx12SwapChain.swapChain;
-	disable.onlyPresentGenerated = false;
-	disable.flags = 0;
-	disable.allowAsyncWorkloads = true;
-	disable.header.pNext = nullptr;
-
-	bool crashed = false;
-	const bool confirmed =
-		ConfigureFidelityFXProtected(&frameGenContext, &disable.header, crashed) == FFX_API_RETURN_OK &&
-		!crashed;
-	frameGenerationDisableConfirmed.store(confirmed, std::memory_order_release);
-	return confirmed;
-}
-
-void FidelityFX::QuarantineFrameGenerationForSession(const char* a_reason, bool a_disableConfirmed) noexcept
-{
-	isFrameGenActive = false;
-	frameGenerationDisableConfirmed.store(a_disableConfirmed, std::memory_order_release);
-	if (frameGenerationSessionQuarantined.exchange(true, std::memory_order_acq_rel))
-		return;
-	logger::error(
-		"[FidelityFX] Frame generation failed during {}; quarantined until restart (vendor disable {}).",
-		a_reason ? a_reason : "a provider operation",
-		a_disableConfirmed ? "confirmed" : "unconfirmed");
-}
-
-bool FidelityFX::CreateFrameGenerationContext(
-	ffx::Context& a_context,
-	ffxCreateContextDescHeader* a_desc) noexcept
-{
-	if (!IsFrameGenerationRuntimeReady() || !a_desc || a_context)
-		return false;
-
-	ffx::Context candidate = nullptr;
-	bool crashed = false;
-	const auto result = CreateRuntimeUpscalerContextProtected(&candidate, a_desc, crashed);
-	if (crashed || result != FFX_API_RETURN_OK || !candidate) {
-		if (crashed || candidate) {
-			if (&a_context == &swapChainContext)
-				swapChainContextIndeterminate = true;
-			else
-				frameGenContextIndeterminate = true;
-		}
-		a_context = candidate;
-		QuarantineFrameGenerationForSession("context creation");
-		return false;
-	}
-	a_context = candidate;
-	return true;
-}
-
-bool FidelityFX::SetupFrameGeneration()
-{
-	auto& swapChain = globals::features::upscaling.dx12SwapChain;
-
-	ffx::CreateContextDescFrameGeneration createFg{};
-	createFg.displaySize = { swapChain.swapChainDesc.Width, swapChain.swapChainDesc.Height };
-	createFg.maxRenderSize = createFg.displaySize;
-	createFg.flags = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT;
-	if (globals::features::reverseZ.IsActive())
-		createFg.flags |= FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED;
-	createFg.backBufferFormat = ffxApiGetSurfaceFormatDX12(swapChain.swapChainDesc.Format);
-
-	ffx::CreateBackendDX12Desc backendDesc{};
-	backendDesc.device = swapChain.d3d12Device.get();
-	createFg.header.pNext = &backendDesc.header;
-	backendDesc.header.pNext = nullptr;
-
-	frameGenContextValid = CreateFrameGenerationContext(frameGenContext, &createFg.header);
-	return frameGenContextValid;
-}
-
-bool FidelityFX::ResetFrameGenerationRenderContext() noexcept
-{
-	globals::features::upscaling.InvalidateFrameGenerationInputs();
-	bool resetComplete = true;
-	bool crashed = false;
-	if (frameGenContextIndeterminate) {
-		resetComplete = false;
-	} else if (frameGenContextValid) {
-		const auto result = DestroyRuntimeUpscalerContextProtected(&frameGenContext, crashed);
-		if (crashed || result != FFX_API_RETURN_OK) {
-			frameGenContextIndeterminate = true;
-			resetComplete = false;
-		} else {
-			frameGenContext = {};
-			frameGenContextValid = false;
-			frameGenContextIndeterminate = false;
-		}
-	}
-
-	isFrameGenActive = false;
-	if (!resetComplete)
-		QuarantineFrameGenerationForSession("frame-generation context destruction");
-	else
-		frameGenerationDisableConfirmed.store(true, std::memory_order_release);
-	return resetComplete;
-}
-
-bool FidelityFX::WaitForFrameGenerationPresents() noexcept
-{
-	if (swapChainContextIndeterminate)
-		return false;
-	if (!swapChainContextValid)
-		return true;
-	ffx::DispatchDescFrameGenerationSwapChainWaitForPresentsDX12 wait{};
-	bool crashed = false;
-	const auto result = DispatchFrameGenerationProtected(&swapChainContext, &wait.header, crashed);
-	if (crashed || result != FFX_API_RETURN_OK) {
-		QuarantineFrameGenerationForSession("presentation drain");
-		return false;
-	}
-	return true;
-}
-
-bool FidelityFX::ResetFrameGenerationContexts() noexcept
-{
-	if (!ResetFrameGenerationRenderContext()) {
-		// The swap-chain context may still be referenced by an indeterminate
-		// frame-generation context, so no dependent provider state may be released.
-		QuarantineFrameGenerationForSession("context destruction");
-		return false;
-	}
-
-	bool resetComplete = true;
-	bool crashed = false;
-	if (swapChainContextIndeterminate) {
-		resetComplete = false;
-	} else if (swapChainContextValid) {
-		const auto result = DestroyRuntimeUpscalerContextProtected(&swapChainContext, crashed);
-		if (crashed || result != FFX_API_RETURN_OK) {
-			swapChainContextIndeterminate = true;
-			resetComplete = false;
-		} else {
-			swapChainContext = {};
-			swapChainContextValid = false;
-			swapChainContextIndeterminate = false;
-		}
-	}
-	if (!resetComplete)
-		QuarantineFrameGenerationForSession("context destruction");
-	else
-		frameGenerationDisableConfirmed.store(true, std::memory_order_release);
-	return resetComplete;
-}
-
-ffxReturnCode_t FidelityFX::DispatchFrameGenerationCallback(
-	ffxDispatchDescFrameGeneration* a_parameters) noexcept
-{
-	if (!a_parameters || !IsFrameGenerationRuntimeReady() || !frameGenContextValid)
-		return FFX_API_RETURN_ERROR;
-	bool crashed = false;
-	const auto result = DispatchFrameGenerationProtected(
-		&frameGenContext, &a_parameters->header, crashed);
-	if (crashed || result != FFX_API_RETURN_OK)
-		QuarantineFrameGenerationForSession("generated-frame dispatch");
-	return crashed ? FFX_API_RETURN_ERROR : result;
-}
-
-bool FidelityFX::Present(bool a_useFrameGeneration) noexcept
-{
-	if (!IsFrameGenerationRuntimeReady() || !frameGenContextValid || !swapChainContextValid)
-		return false;
-
-	static uint64_t frameID = 0;
-	try {
-		auto& upscaling = globals::features::upscaling;
-		auto& swapChain = globals::features::upscaling.dx12SwapChain;
-		if (!swapChain.swapChain || !swapChain.uiBufferWrapped)
-			return false;
-
-		ffx::ConfigureDescFrameGeneration configParameters{};
-
-		if (a_useFrameGeneration) {
-			configParameters.frameGenerationEnabled = true;
-
-			configParameters.frameGenerationCallback = [](ffxDispatchDescFrameGeneration* params, void* pUserCtx) -> ffxReturnCode_t {
-				if (!pUserCtx)
-					return FFX_API_RETURN_ERROR;
-				return static_cast<FidelityFX*>(pUserCtx)->DispatchFrameGenerationCallback(params);
-			};
-
-			configParameters.frameGenerationCallbackUserContext = this;
-		} else {
-			configParameters.frameGenerationEnabled = false;
-			configParameters.frameGenerationCallbackUserContext = nullptr;
-			configParameters.frameGenerationCallback = nullptr;
-		}
-
-		configParameters.HUDLessColor = FfxApiResource({});
-		configParameters.presentCallback = nullptr;
-		configParameters.presentCallbackUserContext = nullptr;
-
-		configParameters.frameID = frameID;
-		configParameters.swapChain = swapChain.swapChain;
-		configParameters.onlyPresentGenerated = false;
-		configParameters.flags = 0;
-		configParameters.allowAsyncWorkloads = true;
-
-		auto state = globals::state;
-		auto renderSize = state->screenSize * upscaling.resolutionScale;
-
-		configParameters.generationRect.left = 0;
-		configParameters.generationRect.top = 0;
-		configParameters.generationRect.width = swapChain.swapChainDesc.Width;
-		configParameters.generationRect.height = swapChain.swapChainDesc.Height;
-
-		configParameters.header.pNext = nullptr;
-		bool crashed = false;
-		if (ConfigureFidelityFXProtected(&frameGenContext, &configParameters.header, crashed) != FFX_API_RETURN_OK || crashed) {
-			const bool disableConfirmed = !crashed && ConfirmFrameGenerationDisabled(frameID);
-			QuarantineFrameGenerationForSession("frame-generation configuration", disableConfirmed);
-			return false;
-		}
-		frameGenerationDisableConfirmed.store(!a_useFrameGeneration, std::memory_order_release);
-
-		ffx::ConfigureDescFrameGenerationSwapChainRegisterUiResourceDX12 uiConfig{};
-		uiConfig.uiResource = ffxApiGetResourceDX12(swapChain.uiBufferWrapped->resource.get());
-		uiConfig.flags = FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_USE_PREMUL_ALPHA | FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_ENABLE_INTERNAL_UI_DOUBLE_BUFFERING;
-
-		uiConfig.header.pNext = nullptr;
-		crashed = false;
-		if (ConfigureFidelityFXProtected(&swapChainContext, &uiConfig.header, crashed) != FFX_API_RETURN_OK || crashed) {
-			const bool disableConfirmed = ConfirmFrameGenerationDisabled(frameID);
-			QuarantineFrameGenerationForSession("UI composition configuration", disableConfirmed);
-			return false;
-		}
-
-		if (a_useFrameGeneration) {
-			ffx::DispatchDescFrameGenerationPrepare dispatchParameters{};
-
-			dispatchParameters.commandList = swapChain.commandLists[swapChain.frameIndex].get();
-			dispatchParameters.motionVectorScale.x = renderSize.x;
-			dispatchParameters.motionVectorScale.y = renderSize.y;
-			dispatchParameters.renderSize.width = static_cast<uint32_t>(renderSize.x);
-			dispatchParameters.renderSize.height = static_cast<uint32_t>(renderSize.y);
-			dispatchParameters.jitterOffset.x = -upscaling.jitter.x;
-			dispatchParameters.jitterOffset.y = -upscaling.jitter.y;
-			dispatchParameters.frameTimeDelta = RE::GetSecondsSinceLastFrame() * 1000.f;
-			dispatchParameters.cameraFar = *globals::game::cameraFar;
-			dispatchParameters.cameraNear = *globals::game::cameraNear;
-			dispatchParameters.cameraFovAngleVertical = Util::GetVerticalFOVRad();
-			dispatchParameters.viewSpaceToMetersFactor = 0.01428222656f;
-			dispatchParameters.frameID = frameID;
-			dispatchParameters.depth = ffxApiGetResourceDX12(swapChain.depthBufferShared12->resource.get());
-			dispatchParameters.motionVectors = ffxApiGetResourceDX12(swapChain.motionVectorBufferShared12->resource.get());
-
-			ffx::DispatchDescFrameGenerationPrepareCameraInfo cameraConfig{};
-
-			auto viewMatrix = globals::game::frameBufferCached.GetCameraViewInverse().Transpose();
-
-			cameraConfig.cameraRight[0] = viewMatrix._11;
-			cameraConfig.cameraRight[1] = viewMatrix._12;
-			cameraConfig.cameraRight[2] = viewMatrix._13;
-
-			cameraConfig.cameraUp[0] = viewMatrix._21;
-			cameraConfig.cameraUp[1] = viewMatrix._22;
-			cameraConfig.cameraUp[2] = viewMatrix._23;
-
-			cameraConfig.cameraForward[0] = viewMatrix._31;
-			cameraConfig.cameraForward[1] = viewMatrix._32;
-			cameraConfig.cameraForward[2] = viewMatrix._33;
-
-			cameraConfig.cameraPosition[0] = globals::game::frameBufferCached.GetCameraPosAdjust().x;
-			cameraConfig.cameraPosition[1] = globals::game::frameBufferCached.GetCameraPosAdjust().y;
-			cameraConfig.cameraPosition[2] = globals::game::frameBufferCached.GetCameraPosAdjust().z;
-
-			dispatchParameters.header.pNext = &cameraConfig.header;
-			cameraConfig.header.pNext = nullptr;
-			crashed = false;
-			if (DispatchFrameGenerationProtected(&frameGenContext, &dispatchParameters.header, crashed) != FFX_API_RETURN_OK || crashed) {
-				const bool disableConfirmed = !crashed && ConfirmFrameGenerationDisabled(frameID);
-				QuarantineFrameGenerationForSession("frame preparation dispatch", disableConfirmed);
-				return false;
-			}
-		}
-
-		frameID++;
-		isFrameGenActive = a_useFrameGeneration;
-		return true;
-	} catch (const std::exception& error) {
-		logger::error("[FidelityFX] Frame-generation preparation raised an exception: {}", error.what());
-	} catch (...) {
-		logger::error("[FidelityFX] Frame-generation preparation raised an unknown exception");
-	}
-	const bool disableConfirmed = ConfirmFrameGenerationDisabled(frameID);
-	QuarantineFrameGenerationForSession("frame preparation", disableConfirmed);
-	return false;
-}
-
 FidelityFX::LifecycleResult FidelityFX::CreateFSRResources()
 {
 	if (fsrHostStateQuarantined)
@@ -1842,18 +1479,17 @@ FidelityFX::LifecycleResult FidelityFX::CreateFSRResources()
 		return LifecycleResult::Failed;
 	}
 
-	const bool splitPerEyeContexts = UseSplitPerEyeFSRContexts();
-	const uint32_t numContexts = splitPerEyeContexts ? 2u : 1u;
+	const uint32_t numContexts = 2u;
 	float2 screenSize{};
 	float2 renderSize{};
 	GetRuntimeUpscaleSizes(screenSize, renderSize);
 
-	const uint32_t displayWidth = static_cast<uint32_t>(splitPerEyeContexts ? screenSize.x / 2 : screenSize.x);
+	const uint32_t displayWidth = static_cast<uint32_t>(screenSize.x / 2);
 	const uint32_t displayHeight = static_cast<uint32_t>(screenSize.y);
-	const uint32_t requestedRenderWidth = static_cast<uint32_t>(splitPerEyeContexts ? renderSize.x / 2 : renderSize.x);
+	const uint32_t requestedRenderWidth = static_cast<uint32_t>(renderSize.x / 2);
 	const uint32_t requestedRenderHeight = static_cast<uint32_t>(renderSize.y);
-	const uint32_t renderWidth = splitPerEyeContexts ? displayWidth : requestedRenderWidth;
-	const uint32_t renderHeight = splitPerEyeContexts ? displayHeight : requestedRenderHeight;
+	const uint32_t renderWidth = displayWidth;
+	const uint32_t renderHeight = displayHeight;
 	if (!displayWidth || !displayHeight || !renderWidth || !renderHeight) {
 		logger::critical("[FidelityFX] Cannot create FSR resources with zero-sized render or display bounds.");
 		return LifecycleResult::Failed;
@@ -1989,7 +1625,7 @@ FidelityFX::LifecycleResult FidelityFX::CreateFSRResources()
 			requestedRenderHeight,
 			renderWidth,
 			renderHeight,
-			splitPerEyeContexts ? "yes" : "no");
+			"yes");
 	}
 
 	uint64_t colorContractFlags = 0;
@@ -2053,7 +1689,7 @@ FidelityFX::LifecycleResult FidelityFX::CreateFSRResources()
 #endif
 	if (emitDiagLogs) {
 		logger::debug("[FidelityFX] Created {} FSR3 contexts (Display: {}x{}, MaxRender: {}x{}, RequestedRender: {}x{}, SplitPerEye={})",
-			numContexts, displayWidth, displayHeight, renderWidth, renderHeight, requestedRenderWidth, requestedRenderHeight, splitPerEyeContexts);
+			numContexts, displayWidth, displayHeight, renderWidth, renderHeight, requestedRenderWidth, requestedRenderHeight, true);
 	}
 	return LifecycleResult::Ready;
 }
@@ -2789,7 +2425,7 @@ void FidelityFX::InvalidateFSRRelatchDrain() noexcept
 bool FidelityFX::IsFSRRelatchDrainReady(uint64_t a_epoch) const noexcept
 {
 	const auto& swapChain = globals::features::upscaling.dx12SwapChain;
-	return globals::game::isVR && fsrRelatchDrainProof.IsReady(a_epoch) &&
+	return fsrRelatchDrainProof.IsReady(a_epoch) &&
 	       fsrRelatchDrainDevice.get() == globals::d3d::device &&
 	       fsrContextCount <= std::size(fsrContext) &&
 	       (fsrScratchBuffer || !std::ranges::any_of(fsrContextValid, [](bool a_value) { return a_value; })) &&
@@ -2804,7 +2440,7 @@ bool FidelityFX::IsFSRRelatchDrainReady(uint64_t a_epoch) const noexcept
 
 FidelityFX::LifecycleResult FidelityFX::PollFSRRelatchDrain(uint64_t a_epoch)
 {
-	if (!globals::game::isVR || a_epoch == 0 || !globals::d3d::device || !globals::d3d::context)
+	if (a_epoch == 0 || !globals::d3d::device || !globals::d3d::context)
 		return LifecycleResult::Failed;
 	if (FAILED(globals::d3d::device->GetDeviceRemovedReason()))
 		return LifecycleResult::DeviceLost;
@@ -3250,7 +2886,6 @@ FidelityFX::RuntimeDispatchPlan FidelityFX::ResolveRuntimeDispatchPlan()
 
 	auto& upscaling = globals::features::upscaling;
 	plan.vendorLifecycleMutationDeferred =
-		globals::game::isVR &&
 		upscaling.ShouldDeferVRVendorLifecycleMutation();
 	// Ordinary saves retain provider ownership without changing valid region extents.
 	const bool existingResourcesOnly =
@@ -3294,15 +2929,13 @@ FidelityFX::RuntimeDispatchPlan FidelityFX::ResolveRuntimeDispatchPlan()
 	                            plan.runtimeFsr4Requested ||
 	                                ShouldUseRuntimeUpscalerForFSR();
 	plan.requestedVersion = plan.runtimeFsr4Requested ? RuntimeAutomaticVersion : RuntimeFsr3Version;
-	const bool splitPerEyeContexts = UseSplitPerEyeFSRContexts();
 	plan.contextCount = exactCurrentProviderReady ?
 	                        existingProvider.resources.contextCount :
-	                        (splitPerEyeContexts ? 2u : 1u);
+	                        2u;
 	const bool shaderCompilationActive =
 		globals::shaderCache &&
 		globals::shaderCache->IsCompiling();
 	const bool awaitingInitialVRRenderScaleLatch =
-		globals::game::isVR &&
 		upscaling.IsRenderScaleModeRequested() &&
 		!upscaling.IsVRRenderScaleModeLatched() &&
 		!exactCurrentProviderReady;
@@ -3325,14 +2958,11 @@ FidelityFX::RuntimeDispatchPlan FidelityFX::ResolveRuntimeDispatchPlan()
 			float2 screenSize{};
 			float2 renderSize{};
 			GetRuntimeUpscaleSizes(screenSize, renderSize);
-			plan.fullDisplayWidth = static_cast<uint32_t>(splitPerEyeContexts ? screenSize.x / 2.0f : screenSize.x);
+			plan.fullDisplayWidth = static_cast<uint32_t>(screenSize.x / 2.0f);
 			plan.fullDisplayHeight = static_cast<uint32_t>(screenSize.y);
-			const uint32_t requestedFullRenderWidth = static_cast<uint32_t>(splitPerEyeContexts ? renderSize.x / 2.0f : renderSize.x);
-			const uint32_t requestedFullRenderHeight = static_cast<uint32_t>(renderSize.y);
 			// Stable runtime contexts use display bounds so quality changes do not relatch interop ownership.
-			const bool useFullRenderBounds = splitPerEyeContexts || plan.runtimeFsr4Requested;
-			plan.fullRenderWidth = useFullRenderBounds ? plan.fullDisplayWidth : requestedFullRenderWidth;
-			plan.fullRenderHeight = useFullRenderBounds ? plan.fullDisplayHeight : requestedFullRenderHeight;
+			plan.fullRenderWidth = plan.fullDisplayWidth;
+			plan.fullRenderHeight = plan.fullDisplayHeight;
 		}
 		plan.contextsCompatible = AreRuntimeUpscalerContextsCompatible(
 			plan.fullRenderWidth,
@@ -4072,27 +3702,28 @@ WrappedResource* FidelityFX::ResolveRuntimeSharedGuide(uint32_t a_eye, FSRShared
 {
 	using namespace FSRSharedGuidePolicy;
 	const auto guideIndex = static_cast<std::size_t>(a_guide);
-	if (!globals::game::isVR || a_eye >= runtimeSharedGuideImports.size() || guideIndex >= kGuideCount || !a_source)
+	if (a_eye >= runtimeSharedGuideImports.size() || guideIndex >= kGuideCount || !a_source)
 		return nullptr;
 	auto& upscaling = globals::features::upscaling;
 	auto& swapChain = upscaling.dx12SwapChain;
-	Texture2D* expectedGuide = nullptr;
+	const auto prepared = upscaling.BorrowVendorEye(a_eye);
+	const Texture2D* expectedGuide = nullptr;
 	const char* guideName = "";
 	switch (a_guide) {
 	case Guide::Depth:
-		expectedGuide = upscaling.vrIntermediateLinearDepth[a_eye].get();
+		expectedGuide = prepared.linearDepth;
 		guideName = "Depth";
 		break;
 	case Guide::MotionVectors:
-		expectedGuide = upscaling.vrIntermediateMotionVectors[a_eye].get();
+		expectedGuide = prepared.motionVectors;
 		guideName = "MotionVectors";
 		break;
 	case Guide::Reactive:
-		expectedGuide = upscaling.vrIntermediateReactiveMask[a_eye].get();
+		expectedGuide = prepared.reactiveMask;
 		guideName = "Reactive";
 		break;
 	case Guide::Transparency:
-		expectedGuide = upscaling.vrIntermediateTransparencyMask[a_eye].get();
+		expectedGuide = prepared.transparencyMask;
 		guideName = "Transparency";
 		break;
 	default:
@@ -4274,7 +3905,7 @@ FidelityFX::LifecycleResult FidelityFX::DispatchRuntimeUpscalerBatch(
 
 	RuntimeCommandContext* commandContext = nullptr;
 	uint32_t requiredFreeContexts = 1;
-	if (a_regions.size() == 1 && globals::game::isVR && a_regions[0].contextIndex == 0)
+	if (a_regions.size() == 1 && a_regions[0].contextIndex == 0)
 		requiredFreeContexts = runtimeUpscalerContextCount;
 	// Successful shared-resource validation proves the interop command pool.
 	const auto acquireResult = AcquireRuntimeCommandContext(commandContext, requiredFreeContexts, true);
@@ -4286,8 +3917,7 @@ FidelityFX::LifecycleResult FidelityFX::DispatchRuntimeUpscalerBatch(
 	if (!commandAllocator || !commandList)
 		return LifecycleResult::Failed;
 
-	CS_GPU_PASS_INDEXED(a_regions.size() == 2 ? 3 : globals::game::isVR ? 1 + a_regions[0].contextIndex :
-																		  0,
+	CS_GPU_PASS_INDEXED(a_regions.size() == 2 ? 3 : (1 + a_regions[0].contextIndex),
 		"Upscaling::RuntimeUpscalerDispatch", "Upscaling::RuntimeUpscalerDispatch Eye 0", "Upscaling::RuntimeUpscalerDispatch Eye 1",
 		"Upscaling::RuntimeUpscalerDispatch Stereo");
 
@@ -4725,7 +4355,7 @@ FidelityFX::UpscaleResult FidelityFX::UpscaleRegion(uint32_t a_contextIndex, ID3
 		runtimePlan.runtimeRequested ? RuntimeUpscalerFramePath::kHostFsr31Fallback : RuntimeUpscalerFramePath::kHostFsr31;
 	RecordRuntimeUpscalerFramePath(fallbackFramePath);
 
-	CS_GPU_PASS_INDEXED(globals::game::isVR ? 1 + a_contextIndex : 0,
+	CS_GPU_PASS_INDEXED(1 + a_contextIndex,
 		"Upscaling::HostFsr3Dispatch", "Upscaling::HostFsr3Dispatch Eye 0", "Upscaling::HostFsr3Dispatch Eye 1");
 
 	FfxFsr3DispatchUpscaleDescription dispatchParameters{};
@@ -4897,16 +4527,15 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 	GetRuntimeUpscaleSizes(screenSize, renderSize);
 
 	auto& upscaling = globals::features::upscaling;
-	if (globals::game::isVR && upscaling.IsPresentationUpscalingActive())
+	if (upscaling.IsPresentationUpscalingActive())
 		return UpscaleResult::Deferred;
 
 	const auto dispatchAdmission = ResolveRuntimeDispatchPlan();
 	if (dispatchAdmission.deferred)
 		return UpscaleResult::Deferred;
 
-	const bool splitPerEyeContexts = UseSplitPerEyeFSRContexts();
 
-	if (splitPerEyeContexts) {
+	{
 		if (!upscaling.PreparePerEyeInputs(a_upscalingTexture, a_depth, a_motionVectors, a_reactiveMask, a_transparencyCompositionMask, false, false, a_sourceDescriptions)) {
 			static bool loggedPrepareFailure = false;
 			if (!loggedPrepareFailure) {
@@ -4934,16 +4563,17 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 		bool allEvaluated = true;
 		bool anyEyeEvaluated = false;
 		std::array<bool, 2> usedRuntimeUpscaler{};
+		const std::array eyes{ upscaling.BorrowVendorEye(0), upscaling.BorrowVendorEye(1) };
 		std::array<UpscaleRegionParameters, 2> stereoRegions{};
 		for (uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
 			stereoRegions[eye] = {
 				eye,
-				upscaling.vrIntermediateColorIn[eye]->resource.get(),
-				upscaling.vrIntermediateLinearDepth[eye]->resource.get(),
-				upscaling.vrIntermediateMotionVectors[eye]->resource.get(),
-				upscaling.vrIntermediateReactiveMask[eye]->resource.get(),
-				upscaling.vrIntermediateTransparencyMask[eye]->resource.get(),
-				upscaling.vrIntermediateColorOut[eye]->resource.get(),
+				eyes[eye].colorIn->resource.get(),
+				eyes[eye].linearDepth->resource.get(),
+				eyes[eye].motionVectors->resource.get(),
+				eyes[eye].reactiveMask->resource.get(),
+				eyes[eye].transparencyMask->resource.get(),
+				eyes[eye].colorOut->resource.get(),
 				eyeRenderWidth,
 				eyeRenderHeight,
 				eyeDisplayWidth,
@@ -4972,7 +4602,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 				.vendorBatch = probeBatch,
 			};
 			for (std::uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
-				const auto* input = upscaling.vrIntermediateColorIn[eye].get();
+				const auto* input = eyes[eye].colorIn;
 				CSX::Diagnostics::ColourPipelineProbe::CaptureVendorStage(
 					CSX::Diagnostics::ColourPipelineProbe::Stage::FsrInput, eye,
 					input->resource.get(), input->srv.get(), input->rtv.get(), input->uav.get(),
@@ -5064,7 +4694,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 						.path = GetRuntimeUpscalerFramePathLabel(dispatch.path),
 						.vendorBatch = probeBatch,
 					};
-					const auto* output = upscaling.vrIntermediateColorOut[eye].get();
+					const auto* output = eyes[eye].colorOut;
 					CSX::Diagnostics::ColourPipelineProbe::CaptureVendorStage(
 						CSX::Diagnostics::ColourPipelineProbe::Stage::FsrOutput, eye,
 						output->resource.get(), output->srv.get(), output->rtv.get(), output->uav.get(),
@@ -5073,7 +4703,11 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 				}
 			}
 #endif
-			upscaling.FinalizePerEyeOutputs(a_upscalingTexture);
+			if (!upscaling.FinalizePerEyeOutputs(a_upscalingTexture, eyeRenderWidth, eyeRenderHeight, eyeDisplayWidth, eyeDisplayHeight,
+					a_sourceDescriptions ? &a_sourceDescriptions->color : nullptr)) {
+				upscaling.RequestHistoryReset();
+				return UpscaleResult::Failed;
+			}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			if (CSX::Diagnostics::ColourPipelineProbe::WantsVendorCapture()) {
 				winrt::com_ptr<ID3D11Texture2D> combined;
@@ -5088,20 +4722,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 			}
 #endif
 		} else {
-			upscaling.RequestHistoryReset();
-			bool failOpenPresented = true;
-			for (uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
-				failOpenPresented =
-					upscaling.StretchSubmitStageEyeOutput(
-						eye,
-						eyeRenderWidth,
-						eyeRenderHeight,
-						eyeDisplayWidth,
-						eyeDisplayHeight) &&
-					failOpenPresented;
-			}
-			if (failOpenPresented)
-				upscaling.FinalizePerEyeOutputs(a_upscalingTexture);
+			const bool failOpenPresented = upscaling.PresentVendorFallback(a_upscalingTexture, eyeRenderWidth, eyeRenderHeight, eyeDisplayWidth, eyeDisplayHeight);
 
 			static bool loggedVREvaluateFailure[2] = {};
 			const size_t outcomeIndex = failOpenPresented ? 1u : 0u;
@@ -5116,25 +4737,4 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 		}
 		return allEvaluated ? UpscaleResult::Ready : UpscaleResult::Failed;
 	}
-
-	const auto result = UpscaleRegion(
-		0,
-		a_upscalingTexture,
-		a_depth,
-		a_motionVectors,
-		a_reactiveMask,
-		a_transparencyCompositionMask,
-		a_upscalingTexture,
-		static_cast<uint32_t>(renderSize.x),
-		static_cast<uint32_t>(renderSize.y),
-		static_cast<uint32_t>(screenSize.x),
-		static_cast<uint32_t>(screenSize.y),
-		renderSize.x,
-		renderSize.y,
-		a_sharpness,
-		nullptr);
-	if (result == UpscaleResult::Failed) {
-		logger::error("[FidelityFX] Upscale dispatch failed.");
-	}
-	return result;
 }

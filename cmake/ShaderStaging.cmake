@@ -38,26 +38,11 @@ list(FILTER _package_shaders EXCLUDE REGEX "/Tests/")
 set(_all_shader_sources ${_package_shaders})
 set(_shader_copy_cmds)
 
-set(_shader_feature_paths ${FEATURE_PATHS})
-if(SHADER_VALIDATION_INCLUDE_NON_SHIPPED_FEATURES)
-    foreach(_fpath IN LISTS _ALL_FEATURE_PATHS)
-        get_filename_component(_feature_dir_name "${_fpath}" NAME)
-        if(_feature_dir_name IN_LIST AIO_NON_SHIPPED_FEATURE_PACKAGES)
-            list(APPEND _shader_feature_paths "${_fpath}")
-            message(
-                STATUS
-                "Staging non-shipped feature shaders for validation: ${_feature_dir_name}"
-            )
-        endif()
-    endforeach()
-    list(REMOVE_DUPLICATES _shader_feature_paths)
-endif()
-
 set(_feature_shader_paths
     "${FFX_RUNTIME_SHADER_ROOT}"
     "${STREAMLINE_RUNTIME_SHADER_ROOT}"
 )
-foreach(_fpath IN LISTS _shader_feature_paths)
+foreach(_fpath IN LISTS FEATURE_PATHS)
     if(EXISTS "${_fpath}/Shaders")
         list(APPEND _feature_shader_paths "${_fpath}/Shaders")
     endif()
@@ -96,7 +81,7 @@ append_copy_if_different(_shader_copy_cmds FFX_RUNTIME_FILES "${FFX_RUNTIME_SHAD
 append_copy_if_different(_shader_copy_cmds STREAMLINE_RUNTIME_FILES "${STREAMLINE_RUNTIME_SHADER_ROOT}" "${AIO_DIR}/Shaders")
 
 # feature shader folders
-foreach(_fpath IN LISTS _shader_feature_paths)
+foreach(_fpath IN LISTS FEATURE_PATHS)
     if(EXISTS "${_fpath}/Shaders")
         file(
             GLOB_RECURSE _feat_shaders
@@ -139,9 +124,9 @@ add_custom_target(
 # Incremental local validation: compile only the shaders affected by the
 # current working-tree diff (vs HEAD). Mirrors the CI incremental path but
 # derives the change set from git instead of a precomputed list. Override
-# the config with -DVALIDATE_CHANGED_CONFIG=... (defaults to Flatrim).
+# the config with -DVALIDATE_CHANGED_CONFIG=... (defaults to Skyrim VR).
 set(VALIDATE_CHANGED_CONFIG
-    "${CMAKE_SOURCE_DIR}/.github/configs/shader-validation.yaml"
+    "${CMAKE_SOURCE_DIR}/.github/configs/shader-validation-vr.yaml"
     CACHE FILEPATH
     "hlslkit config used by the validate_changed target"
 )

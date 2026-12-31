@@ -62,10 +62,6 @@ namespace globals::d3d
 	ID3D11Device* device = &deviceStorage;
 	ID3D11DeviceContext* context = &contextStorage;
 }
-namespace globals::game
-{
-	bool isVR = true;
-}
 
 namespace NeuralRendering
 {
@@ -88,12 +84,12 @@ namespace NeuralRendering
 			viewsClearedAtPublication = globals::d3d::context->clearedSRVs == 1 && globals::d3d::context->clearedUAVs == 1;
 			return completePair && succeeds;
 		}
-		bool PrepareRegions(const std::array<EyeRegion, 2>& values, uint32_t mask, uint32_t count, uint32_t w, uint32_t h)
+		bool PrepareRegions(const std::array<EyeRegion, 2>& values, uint32_t mask, uint32_t w, uint32_t h)
 		{
 			++calls;
 			regions = values;
 			active = mask;
-			eyes = count;
+			eyes = static_cast<uint32_t>(values.size());
 			width = w;
 			height = h;
 			return succeeds;
@@ -250,7 +246,7 @@ namespace
 		if (settingsKey)
 			*settingsKey = upscaling.settings.policy;
 		if (finalizedEmptyMask) {
-			for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+			for (uint32_t eye = 0; eye < (2u); ++eye) {
 				results[eye].bypassed = (*finalizedEmptyMask & (1u << eye)) != 0;
 				args[eye].computeSubrect = results[eye].bypassed ? NeuralRendering::ComputeSubrect{} : NeuralRendering::ComputeSubrect{ 4, 5, 6, 7 };
 			}
@@ -277,9 +273,9 @@ namespace
 
 	void CheckFinalizedFinalLdrPlans()
 	{
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			const uint32_t all = vr ? 3u : 1u;
+		{
+
+			const uint32_t all = 3u;
 			for (uint32_t empty = 0; empty <= all; ++empty) {
 				for (bool batched : { false, true }) {
 					Upscaling upscaling;
@@ -290,7 +286,7 @@ namespace
 					std::array<Upscaling::NeuralCenterDispatchResult, 2> results{};
 					std::array<NeuralRendering::RendererApplyArgs, 2> args{};
 					ID3D11Resource originalResource, replacementResource;
-					for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+					for (uint32_t eye = 0; eye < (2u); ++eye) {
 						args[eye].featureSlot = eye;
 						args[eye].insertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi;
 						args[eye].computeSubrect = { 4, 5, 6, 7 };
@@ -329,7 +325,7 @@ namespace
 				}
 			}
 		}
-		globals::game::isVR = false;
+
 		for (uint32_t changed = 0; changed < 5; ++changed) {
 			Upscaling upscaling;
 			upscaling.arrangement = NeuralRendering::PipelineArrangement::DlssThenNeural;
@@ -339,6 +335,8 @@ namespace
 			args[0].insertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi;
 			args[0].characterVisualIsolation = true;
 			results[0].prepared = true;
+			args[1] = args[0];
+			results[1].prepared = true;
 			finalizeCalls = 0;
 			settingsKeyReads = 0;
 			auto plan = FinalizedFinalLdrNeuralInputs::Create(upscaling, results, args, true, Upscaling::NeuralStereoRouteRole::Main);
@@ -360,7 +358,7 @@ namespace
 				++upscaling.settings.neuralCharacterCropMode;
 				break;
 			}
-			Require(plan->ActiveEyeMask() == 1u);
+			Require(plan->ActiveEyeMask() == 3u);
 			Require(!plan->Evaluate().pairApplied && NeuralRendering::Renderer::Instance().entries == 0 &&
 					upscaling.resets == 1 && finalizeCalls == 1);
 			Require(settingsKeyReads == (changed == 1 ? 0u : 1u));
@@ -373,7 +371,8 @@ namespace
 		finalizeCalls = 0;
 		Require(!FinalizedFinalLdrNeuralInputs::Create(upscaling, results, args, true, Upscaling::NeuralStereoRouteRole::Main));
 		Require(finalizeCalls == 0);
-		results[0].prepared = true;
+		results[0].prepared = results[1].prepared = true;
+		args[1] = args[0];
 		finalizeSucceeds = false;
 		Require(!FinalizedFinalLdrNeuralInputs::Create(upscaling, results, args, true, Upscaling::NeuralStereoRouteRole::Main));
 		Require(finalizeCalls == 1 && args[0].frameId == 1);
@@ -399,6 +398,7 @@ namespace
 		struct
 		{
 			std::array<Rect, 2> rects{};
+			const auto& Rect(uint32_t eye) const { return rects[eye]; }
 		} foveatedRectCache;
 		struct
 		{
@@ -413,7 +413,7 @@ namespace
 		uint32_t a_outputWidthPerEye = 16, a_outputHeight = 16;
 		bool Run(NeuralRendering::FramebufferTransaction* a_mainTransaction, NeuralStereoRouteRole a_role)
 		{
-			const uint32_t eyeCount = globals::game::isVR ? 2u : 1u;
+			const uint32_t eyeCount = 2u;
 			[[maybe_unused]] LateStage lateStage{};
 			[[maybe_unused]] uint32_t lateEye = 0;
 #include "neural_final_ldr_preparation_under_test.h"
@@ -423,9 +423,9 @@ namespace
 
 	void CheckMainPreparation()
 	{
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			const uint32_t all = vr ? 3u : 1u;
+		{
+
+			const uint32_t all = 3u;
 			for (uint32_t empty = 0; empty <= all; ++empty) {
 				for (uint32_t mode = 0; mode < 4; ++mode) {
 					MainPreparation preparation;
@@ -435,7 +435,7 @@ namespace
 					NeuralRendering::Renderer::Instance() = {};
 					NeuralRendering::CharacterRendering::Instance() = {};
 					ID3D11Resource framebuffer;
-					for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+					for (uint32_t eye = 0; eye < (2u); ++eye) {
 						preparation.neuralResults[eye].prepared = true;
 						preparation.neuralArgs[eye].featureSlot = eye;
 						preparation.neuralArgs[eye].insertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi;
@@ -455,7 +455,7 @@ namespace
 								preparation.a_result.bypassedEyeMask == all && preparation.resets == 0);
 						Require(NeuralRendering::CharacterRendering::Instance().bypassed == all);
 					} else if (mode < 2) {
-						Require(transaction.active == (all & ~empty) && transaction.eyes == (vr ? 2u : 1u) &&
+						Require(transaction.active == (all & ~empty) && transaction.eyes == (2u) &&
 								transaction.width == 16 && transaction.height == 16);
 						for (uint32_t eye = 0; eye < transaction.eyes; ++eye) {
 							Require(transaction.regions[eye].target == &framebuffer && transaction.regions[eye].baseOffsetX == eye * 16);
@@ -489,9 +489,9 @@ namespace
 
 	void CheckMainPublication()
 	{
-		for (bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			const uint32_t all = vr ? 3u : 1u;
+		{
+
+			const uint32_t all = 3u;
 			for (uint32_t committed = 0; committed <= all; ++committed) {
 				for (uint32_t bypassed = 0; bypassed <= all; ++bypassed) {
 					for (uint32_t mode = 0; mode < 3; ++mode) {
@@ -515,10 +515,10 @@ int main()
 	CheckFinalizedFinalLdrPlans();
 	CheckMainPreparation();
 	CheckMainPublication();
-	for (bool vr : { false, true })
+
 		for (bool batched : { false, true })
 			for (bool deferred : { false, true }) {
-				globals::game::isVR = vr;
+
 				Upscaling upscaling;
 				auto& backend = NeuralRendering::Renderer::Instance();
 				backend = {};
@@ -526,7 +526,7 @@ int main()
 				backend.startupDeferred = deferred;
 				std::array<Upscaling::NeuralCenterDispatchResult, 2> results{};
 				std::array<NeuralRendering::RendererApplyArgs, 2> args{};
-				for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+				for (uint32_t eye = 0; eye < (2u); ++eye) {
 					results[eye].prepared = true;
 					args[eye].featureSlot = eye;
 				}
@@ -534,9 +534,9 @@ int main()
 				Require(!summary.pairApplied && summary.successfulEyeMask == 0 && upscaling.composites == 0);
 				Require(upscaling.resets == (deferred ? 0u : 1u));
 			}
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		const uint32_t all = vr ? 3u : 1u;
+	{
+
+		const uint32_t all = 3u;
 		for (const auto arrangement : { NeuralRendering::PipelineArrangement::DlssThenNeural,
 				 NeuralRendering::PipelineArrangement::NeuralThenDlss }) {
 			for (bool batched : { false, true }) {
@@ -550,7 +550,7 @@ int main()
 						NeuralRendering::CharacterRendering::Instance() = {};
 						std::array<Upscaling::NeuralCenterDispatchResult, 2> results{};
 						std::array<NeuralRendering::RendererApplyArgs, 2> args{};
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+						for (uint32_t eye = 0; eye < (2u); ++eye) {
 							args[eye].featureSlot = eye;
 							results[eye].prepared = true;
 							results[eye].bypassed = (empty & (1u << eye)) != 0;
@@ -576,9 +576,9 @@ int main()
 			}
 		}
 	}
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		const uint32_t all = vr ? 3u : 1u;
+	{
+
+		const uint32_t all = 3u;
 		for (uint32_t empty = 0; empty <= all; ++empty) {
 			for (uint32_t modelRequired = 0; modelRequired <= all; ++modelRequired) {
 				for (uint32_t selected = 0; selected <= all; ++selected) {
@@ -591,7 +591,7 @@ int main()
 						NeuralRendering::CharacterRendering::Instance() = {};
 						std::array<Upscaling::NeuralCenterDispatchResult, 2> results{};
 						std::array<NeuralRendering::RendererApplyArgs, 2> args{};
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+						for (uint32_t eye = 0; eye < (2u); ++eye) {
 							args[eye].featureSlot = eye;
 							args[eye].modelRequired = (modelRequired & (1u << eye)) != 0;
 							results[eye].prepared = true;
@@ -604,7 +604,7 @@ int main()
 						Require(summary.pairApplied == (required != 0 && success && complete));
 						Require(summary.successfulEyeMask == (summary.pairApplied ? required : 0u));
 						Require(upscaling.composites == (success && !fused ? backend.admittedEyes : 0u));
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye)
+						for (uint32_t eye = 0; eye < (2u); ++eye)
 							Require(args[eye].modelOutputSelection.has_value() == (fused && (required & (1u << eye)) != 0));
 						if (required) {
 							upscaling.targetsSucceed = false;
@@ -617,9 +617,9 @@ int main()
 			}
 		}
 	}
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		const uint32_t all = vr ? 3u : 1u;
+	{
+
+		const uint32_t all = 3u;
 		for (const uint32_t empty : { 0u, 1u, 2u, 3u }) {
 			if (empty > all)
 				continue;
@@ -632,7 +632,7 @@ int main()
 						backend.ceiling = ceiling;
 						std::array<Upscaling::NeuralCenterDispatchResult, 2> results{};
 						std::array<NeuralRendering::RendererApplyArgs, 2> args{};
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+						for (uint32_t eye = 0; eye < (2u); ++eye) {
 							args[eye].featureSlot = eye;
 							args[eye].pressureResolutionEnabled = pressure;
 							args[eye].modelResolutionPercent = requested;
@@ -645,7 +645,7 @@ int main()
 						Require(summary.pairApplied == (required != 0));
 						Require(upscaling.composites == (fused ? 0u : backend.admittedEyes));
 						Require(backend.ceilingReads == (required && pressure && requested == 100 ? 1u : 0u));
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+						for (uint32_t eye = 0; eye < (2u); ++eye) {
 							Require(args[eye].modelResolutionPercent == requested);
 							Require(args[eye].modelOutputSelection.has_value() == (fused && (required & (1u << eye)) != 0));
 						}
@@ -653,7 +653,7 @@ int main()
 		}
 	}
 	for (bool batched : { false, true }) {
-		globals::game::isVR = true;
+
 		Upscaling upscaling;
 		auto& backend = NeuralRendering::Renderer::Instance();
 		backend = {};

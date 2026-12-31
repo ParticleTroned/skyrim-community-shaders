@@ -8,6 +8,7 @@
 #include "MotionSharpeningPolicy.h"
 #include "SharpenerBindings.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <d3d11_4.h>
 
@@ -53,15 +54,17 @@ namespace UpscalingSharpener
 		LumaSharpen
 	};
 
-	/** Fixed RCAS and Luma share the same 16-byte layout; zero split denotes a single image. */
+	/** Fixed RCAS and Luma share one layout; zero split denotes a single image. */
 	struct FixedConfig
 	{
 		float sharpness = 0.0f;
 		float limit = MotionSharpening::kLumaDetailLimit;
 		uint32_t outputSplitX = 0;
 		float pad = 0.0f;
+		MotionSharpening::FoveatedOutputSupport foveated{};
 	};
-	static_assert(sizeof(FixedConfig) == 16);
+	static_assert(sizeof(FixedConfig) == 48);
+	static_assert(offsetof(FixedConfig, foveated) == 16);
 
 	/** Dispatch dimensions must be validated against the output view by the caller. */
 	template <class Config>
@@ -117,6 +120,7 @@ namespace UpscalingSharpener
 			(!regions.empty() && !MotionSharpening::CoversOutput(regions, width, height)))
 			return false;
 		config.outputSplitX = regions.size() == 2 ? regions[1].output.x : 0;
+		config.foveated = regions.size() == 1 ? regions[0].foveated : MotionSharpening::FoveatedOutputSupport{};
 		return DispatchComputePass(computeShader, configCB, config, inputSRV, outputUAV, pass, width, height);
 	}
 }

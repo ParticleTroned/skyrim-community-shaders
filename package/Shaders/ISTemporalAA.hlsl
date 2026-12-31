@@ -24,11 +24,10 @@ typedef VS_OUTPUT PS_INPUT;
 struct PS_OUTPUT
 {
 	float4 Color: SV_Target0;
-	// Feedback buffer — read back next frame via historyTex.xyz:
+	// Feedback buffer — read back next frame via historyTex.xy:
 	//   .x = lumaFeedback   (outputLuma × (1−mask); drives historyLuma next frame)
 	//   .y = historyFlicker (flickerFactor accumulated with decay; drives bracket stability)
-	//   .z = prevMotion     (SE only: normalizedMotion; drives motionDiff next frame. VR writes 0.)
-	//   .w = 1.0
+	//   .zw = (0, 1)
 	float4 Feedback: SV_Target1;
 };
 
@@ -36,7 +35,7 @@ struct PS_OUTPUT
 
 // Textures
 Texture2D<float4> currentFrameTex : register(t0);  // Main render (current frame)
-Texture2D<float4> historyTex : register(t1);       // History scalars (lumaFeedback, historyFlicker, prevMotion)
+Texture2D<float4> historyTex : register(t1);       // History scalars (lumaFeedback, historyFlicker)
 Texture2D<float4> velocityTex : register(t2);      // Motion vector / velocity buffer
 Texture2D<float4> depthTex : register(t3);         // Scene depth buffer
 Texture2D<float4> maskTex : register(t4);          // TAA validity / mask buffer
@@ -94,12 +93,6 @@ namespace TAA
 		static const float FlickerWeightScale = 0.25;
 		static const float ClampBlendThreshold = 0.902499974;  // Approx 0.95^2
 
-		// Motion resolution bounds
-		static const float MaxMotionMagnitudePixels = 128.0;
-		static const float MotionSimilarityScale = 20.0;
-		static const float StrictSimilarityScale = 100.0;
-		static const float BlendFloorScale = 0.99;
-
 		// VR sky detection bounds
 		static const float SkyDepthThresholdSq = 0.95;
 		static const float SkyBlendScale = 20.0;
@@ -116,13 +109,7 @@ namespace TAA
 		// Engine / CBuffer Semantic Aliases
 		// =========================================================================
 
-		// Texel parameters
-		static const float InvWidth = TexelSizeParams.x;
-		static const float InvHeight = TexelSizeParams.y;
-		static const float2 TexelSize = TexelSizeParams.xy;
-
 		// Blend & Sharpen settings
-		static const float MinBlend = BlendParams.x;
 		static const float MaxBlend = BlendParams.y;
 		static const float SharpenA = BlendParams.z;
 		static const float SharpenB = BlendParams.w;
@@ -208,27 +195,22 @@ PS_OUTPUT main(PS_INPUT input)
 	// =========================================================================
 
 	float2 velocity = velocityTex.Sample(velocitySampler, uvs[bestIdx]).xy;
-	float motionMagnitude = sqrt(dot(velocity, velocity));
 
 	// Apply velocity keeping stereoscopic boundaries strictly isolated per eye
 	bool prevUVOutOfBounds;
 	float2 prevUVunclamped = Stereo::ApplyVelocityToUV(uv, velocity, prevUVOutOfBounds);
 	float2 prevUV = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(prevUVunclamped);
 
-	// historyTex (t1) carries THREE scalar values from the previous frame's Feedback output:
+	// historyTex (t1) carries two scalar values from the previous frame's Feedback output:
 	//   .x = historyLuma    (lumaFeedback: outputLuma × (1−mask))
 	//   .y = historyFlicker (flickerFactor accumulated with 0.95 decay)
-	//   .z = prevMotion     (SE only: normalizedMotion. VR always 0.)
-	float3 historyData = historyTex.Sample(historySampler, prevUV).xyz;
+	float2 historyData = historyTex.Sample(historySampler, prevUV).xy;
 	float historyLuma = historyData.x;
 	float historyFlicker = historyData.y;
-	float prevMotion = historyData.z;
 
 	// =========================================================================
 	// Phase 3: Weighted neighborhood color
 	// =========================================================================
-
-	float normalizedMotion = saturate(motionMagnitude / (TAA::Constants::MaxMotionMagnitudePixels * TAA::Constants::InvWidth));
 
 	// 4-tap weighted blend: C + D + L + LD (NeighborWeights.xyzw maps to C, D, L, LD).
 	float3 neighborColor =
@@ -340,18 +322,11 @@ PS_OUTPUT main(PS_INPUT input)
 	//      Sky (minDepth≥0.975): blendFactor > 0, output blends toward bracketColor.
 	//      neighborBlend interpolates between neighborColor and center based on skyFactor.
 	//      When reject is true, neighborBase = centerColor so neighborBlend = centerColor.
-	//
-	// SE:  blendFactor = strictFeedback × (0.99 − motionBlend), no constant floor.
-	//      motionSimilarity (×20 decay) and strictSimilarity (×100 decay) are computed
-	//      from motionDiff vs the previous frame's normalizedMotion (t1.z = prevMotion).
-	//      neighborBlend interpolates between neighborColor and center based on motionSimilarity.
 	// =========================================================================
 
 	float3 neighborBlend;
 	float blendFactor;
-	float strictFeedback = 0.0;
 
-#	ifdef VR
 	// VR: sky-detection blend factor.
 	// minDepth < ~0.975 for regular objects → skyFactor = 0 → output = neighborColor.
 	// minDepth ≥ ~0.975 for sky/background → skyFactor > 0 → blend toward bracketColor.
@@ -359,20 +334,6 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 neighborBase = reject ? colors[4] : neighborColor;
 	neighborBlend = skyFactor * (colors[4] - neighborBase) + neighborBase;
 	blendFactor = min(TAA::Constants::MaxBlend, skyFactor);
-#	else
-	// SE: motion-continuity blend factor.
-	// motionSimilarity/strictSimilarity: how closely current motion matches previous frame.
-	float motionDiff = normalizedMotion - prevMotion;
-	float motionSimilarity = max(0.0, 1.0 - TAA::Constants::MotionSimilarityScale * abs(motionDiff));
-	float strictSimilarity = max(0.0, 1.0 - TAA::Constants::StrictSimilarityScale * abs(motionDiff));
-	// motionBlend: lerp from maxBlend→minBlend with motion, then clamped by motionSimilarity.
-	float motionBlend = min(lerp(TAA::Constants::MaxBlend, TAA::Constants::MinBlend, normalizedMotion), motionSimilarity);
-	neighborBlend = motionSimilarity * (colors[4] - neighborColor) + neighborColor;
-	strictFeedback = strictSimilarity * blendFactor_base;
-	// blendFactor has a motionBlend floor: ensures at least motionBlend-worth of temporal mixing
-	// even in perfectly stable regions.
-	blendFactor = strictFeedback * (TAA::Constants::BlendFloorScale - motionBlend) + motionBlend;
-#	endif
 
 	// Non-HDR path saturates each stage (raw wraps all three in saturate() outside
 	// #ifdef HDR_OUTPUT). HDR path leaves values unclamped so the PQ range survives.
@@ -422,16 +383,10 @@ PS_OUTPUT main(PS_INPUT input)
 	// Phase 7: Output Packaging
 	// =========================================================================
 
-	// Vanilla TAA writes opaque alpha for both SE and VR.
+	// Vanilla TAA writes opaque alpha.
 	float outAlpha = 1.0;
-#	ifdef VR
 	// VR historyFlicker: zeroed when minDepth >= 1.0 (sky/void pixels get no temporal anchor).
 	float outFlicker = minDepth < 1.0f ? saturate(blendFactor_base) : 0.0f;
-	float outMotion = 0.0;  // VR does not use prevMotion.
-#	else
-	float outFlicker = saturate(strictFeedback);  // historyFlicker for next frame
-	float outMotion = normalizedMotion;           // prevMotion: drives motionDiff next frame
-#	endif
 
 #	ifdef HDR_OUTPUT
 	float outLuma = max(0.0, lumaFeedback);
@@ -440,7 +395,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 	psout.Color = float4(finalOutput, outAlpha);
-	psout.Feedback = float4(outLuma, outFlicker, outMotion, 1.0);
+	psout.Feedback = float4(outLuma, outFlicker, 0.0, 1.0);
 
 	return psout;
 }

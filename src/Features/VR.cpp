@@ -31,7 +31,6 @@
 #include "VRDepthCullingSettings.h"
 #include "VRDepthCullingTemporal.h"
 #include "WaterEffects.h"
-#include "WetnessEffects.h"
 #include "Wetterness.h"
 #include <openvr.h>
 
@@ -88,7 +87,7 @@ namespace
 		try {
 			const auto& openVRInfo = a_vr.openVRInfo;
 			nlohmann::json fields;
-			fields["mode"] = REL::Module::IsVR() ? "vr" : "flat";
+			fields["mode"] = "vr";
 			fields["runtime"] = VRDetection::RuntimeTypeToString(openVRInfo.runtimeType);
 			fields["openVR"] = {
 				{ "available", openVRInfo.isAvailable },
@@ -108,7 +107,7 @@ namespace
 				structuredRequested && !structuredCaptured,
 				std::format(
 					"reason=startup mode={} runtime={} openvrAvailable={} compatible={} dll=\"{}\" version={} size={} modified=\"{}\" overlay={} system={} compositor={}",
-					REL::Module::IsVR() ? "vr" : "flat",
+					"vr",
 					VRDetection::RuntimeTypeToString(openVRInfo.runtimeType),
 					openVRInfo.isAvailable,
 					openVRInfo.isCompatible,
@@ -149,7 +148,7 @@ namespace
 
 	bool IsRenderScaleDesktopMirrorQualityAvailable()
 	{
-		return globals::game::isVR && globals::features::upscaling.IsVRRenderScaleModeActive();
+		return globals::features::upscaling.IsVRRenderScaleModeActive();
 	}
 
 	bool IsClosedMenuStatusOverlayActive()
@@ -605,7 +604,14 @@ void VR::RestoreDefaultSettings()
 
 bool VR::SupportsPerformanceCostMeasurement() const
 {
-	return REL::Module::IsVR();
+	return true;
+}
+
+bool VR::IsPerformanceToggleEnabled() const
+{
+	const auto& screenSpaceGI = globals::features::screenSpaceGI;
+	return (screenSpaceGI.loaded && screenSpaceGI.settings.Enabled && screenSpaceGI.settings.EnableFoveated) ||
+	       IsPerformanceCostMeasurementEnabled();
 }
 
 bool VR::IsPerformanceCostMeasurementEnabled() const
@@ -620,10 +626,7 @@ bool VR::IsPerformanceCostMeasurementEnabled() const
 		screenSpaceShadows.loaded &&
 		screenSpaceShadows.bendSettings.Enable != 0 &&
 		screenSpaceShadows.enableStereoSync;
-	const bool screenSpaceGIFoveatedActive =
-		screenSpaceGI.loaded &&
-		screenSpaceGI.settings.Enabled &&
-		screenSpaceGI.settings.EnableFoveated;
+	const bool screenSpaceGIFoveatedActive = screenSpaceGI.settings.EnableFoveated && screenSpaceGI.GetFoveationStatus().IsActive();
 	const bool screenSpaceGIStereoSyncActive =
 		screenSpaceGI.loaded &&
 		screenSpaceGI.settings.Enabled &&
@@ -884,7 +887,7 @@ void VR::DrawStereoBlend()
 	if (!loaded)
 		return;
 
-	if (!REL::Module::IsVR() || !settings.EnableStereoBlend)
+	if (!settings.EnableStereoBlend)
 		return;
 
 	if (settings.StereoBlendMaxFactor <= Config::kMinStereoBlendMaxFactor)
@@ -973,9 +976,9 @@ void VR::PostPostLoad()
 	}
 
 	// Patches BSGeometry::CopyTransformAndBounds to copy the model-bound translation across correctly instead of overwriting it with the bounding sphere centre
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xD9) + 0x2, 0x148);
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xE5) + 0x2, 0x14C);
-	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xF1) + 0x2, 0x150);
+	REL::safe_write(REL::ID(69528).address() + 0xD9 + 0x2, 0x148);
+	REL::safe_write(REL::ID(69528).address() + 0xE5 + 0x2, 0x14C);
+	REL::safe_write(REL::ID(69528).address() + 0xF1 + 0x2, 0x150);
 
 	ApplyDepthCullingMode();
 	VRDepthCullingCapacity::TryInstall();
@@ -1152,7 +1155,7 @@ namespace
 	void DrawStereoSettings();
 	void DrawStereoSyncSettings();
 	void DrawStereoBlendSettings();
-	void DrawFoveationSettings(bool maskOnly);
+	void DrawFovSettings(const MenuUI::SettingsPage& page);
 	void DrawKeyBindings();
 	void DrawDebugSection();
 	bool pendingFovTabSelection = false;
@@ -1162,7 +1165,7 @@ namespace
 {
 	bool CanDrawInterfaceSettings()
 	{
-		return globals::game::isVR && globals::menu && globals::state;
+		return globals::menu && globals::state;
 	}
 
 	MenuUI::ActionFeedback controllerBindingFeedback;
@@ -1246,7 +1249,7 @@ void VR::DrawInterfaceDiagnostics()
 
 bool VR::OpenFovSettings()
 {
-	if (!globals::game::isVR || !globals::menu || !globals::state || !loaded ||
+	if (!globals::menu || !globals::state || !loaded ||
 		globals::state->IsFeatureDisabled(GetShortName()))
 		return false;
 
@@ -1273,18 +1276,8 @@ void VR::DrawSettings()
 	if (page.Is("depth-culling"))
 		DrawDepthCullingSettings(*this, "DepthCullingSettings");
 
-	if (page.Is("fov")) {
-		{
-			if (pendingFovTabSelection) {
-				ImGui::SetScrollY(0.0f);
-				pendingFovTabSelection = false;
-			}
-			DrawFoveationSettings(true);
-		}
-	}
-
-	if (page.Is("fov-effects"))
-		DrawFoveationSettings(false);
+	if (page.Is("fov") || page.Is("fov-effects"))
+		DrawFovSettings(page);
 
 	if (page.Is("stereo")) {
 		{
@@ -1490,11 +1483,6 @@ namespace
 
 void VR::DrawPerformanceSettings(bool a_advanced)
 {
-	if (!REL::Module::IsVR()) {
-		MenuUI::AvailabilityNotice("VR performance settings are available only in VR.");
-		return;
-	}
-
 	DrawDepthCullingSettings(*this, "PerformanceSettings");
 
 	if (!a_advanced)
@@ -1528,12 +1516,10 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 	MenuUI::SectionHeading("Shader FOV");
 	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 	auto& waterEffects = globals::features::waterEffects;
-	auto& wetnessEffects = globals::features::wetnessEffects;
 	auto& wetterness = globals::features::wetterness;
 	const bool ssrAvailable = dynamicCubemaps.IsSSRRuntimeActive();
 	const bool waterParallaxAvailable = waterEffects.loaded;
-	const bool wetnessEffectsRuntimeActive = wetnessEffects.IsRuntimeActive();
-	const bool wetternessAvailable = wetterness.loaded && wetterness.IsRuntimeActive() && !wetnessEffectsRuntimeActive;
+	const bool wetternessAvailable = wetterness.IsRuntimeActive();
 	const bool dynamicCubemapsAvailable = dynamicCubemaps.loaded;
 
 	Util::Widgets::Checkbox("Lighting", &settings.EnableLightingFoveation);
@@ -1554,7 +1540,7 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 	if (!waterParallaxAvailable)
 		MenuUI::AvailabilityNotice("Water Parallax Detail requires Water Effects.");
 	if (!wetternessAvailable)
-		MenuUI::AvailabilityNotice(wetnessEffectsRuntimeActive ? "Wetterness foveation is not available with legacy Wetness Effects." : "Wetterness foveation requires Wetterness to be enabled.");
+		MenuUI::AvailabilityNotice("Wetterness foveation requires Wetterness to be enabled.");
 	{
 		auto guard = Util::DisableGuard(!dynamicCubemapsAvailable);
 		Util::Widgets::Checkbox("Dynamic Cubemap Cadence", &settings.EnableDynamicCubemapFoveation);
@@ -1584,11 +1570,6 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 
 namespace
 {
-	bool CanConfigureMenuLayout()
-	{
-		return REL::Module::IsVR();
-	}
-
 	void DrawKeepDesktopWindowFocusedForVRMenuSetting();
 	void DrawStabilizeRenderScaleDesktopMirrorSetting();
 	void DrawCSMenuNavigationSettings();
@@ -1952,8 +1933,6 @@ namespace
 
 	void DrawMenuSettings()
 	{
-		if (!CanConfigureMenuLayout())
-			return;
 		if (ImGui::Button("Reset Menu"))
 			globals::menu->RequestLayoutReset();
 		Util::AddTooltip("Restore menu size, sidebar, zoom, fonts and headset placement. Emergency shortcut: Ctrl+Shift+End.");
@@ -1993,11 +1972,10 @@ namespace
 
 	void DrawStereoSyncSettings()
 	{
-		const bool isVR = REL::Module::IsVR();
 		auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 		auto& screenSpaceGI = globals::features::screenSpaceGI;
-		const bool screenSpaceShadowsEnabled = isVR && screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
-		const bool screenSpaceGIEnabled = isVR && screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
+		const bool screenSpaceShadowsEnabled = screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
+		const bool screenSpaceGIEnabled = screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
 
 		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Screen-space synchronization");
@@ -2050,7 +2028,7 @@ namespace
 				screenSpaceGIEnabled,
 				"Keeps ambient shadowing more consistent between both eyes.",
 				"Can reduce VR shimmer or left/right mismatch.",
-				"Costs some performance while SSGI is active.",
+				"Uses regular SSGI with added stereo processing cost; the FOV request is retained.",
 				"Requires VR and active SSGI.");
 			{
 				auto guard = Util::DisableGuard(!screenSpaceGIEnabled || !screenSpaceGI.settings.EnableStereoSync);
@@ -2059,7 +2037,7 @@ namespace
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::TextUnformatted("Transfers exact Eye 0 (left) SSGI/AO results into Eye 1 (right).");
 					ImGui::TextUnformatted("Usually faster than bilateral sync because many Eye 1 pixels skip the GI march.");
-					ImGui::TextUnformatted("Falls back to the current sync path for foveated SSGI and unsupported modes.");
+					ImGui::TextUnformatted("Uses regular SSGI; unsupported reprojection modes retain bilateral sync.");
 					ImGui::TextUnformatted("HQ Specular IL disables the reprojection optimization for full GI.");
 					if (!screenSpaceGIEnabled)
 						ImGui::TextUnformatted("Requires VR and active SSGI.");
@@ -2068,9 +2046,6 @@ namespace
 				}
 				ImGui::Unindent();
 			}
-
-			if (!isVR)
-				ImGui::TextDisabled("VR-only.");
 		}
 	}
 
@@ -2130,7 +2105,7 @@ namespace
 		}
 	}
 
-	void DrawFoveationSettings(bool maskOnly)
+	void DrawFovSettings(const MenuUI::SettingsPage& page)
 	{
 		auto& vr = globals::features::vr;
 		auto& settings = vr.settings;
@@ -2139,13 +2114,7 @@ namespace
 		auto& screenSpaceGI = globals::features::screenSpaceGI;
 		auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 		auto& waterEffects = globals::features::waterEffects;
-		auto& wetnessEffects = globals::features::wetnessEffects;
 		auto& wetterness = globals::features::wetterness;
-		const bool isVR = REL::Module::IsVR();
-		if (!isVR) {
-			MenuUI::AvailabilityNotice("VR foveation controls are available only in VR.");
-			return;
-		}
 		DisableDynamicCubemapVisibilityThrottleForWetterness(settings);
 
 		MenuUI::SectionPanelScope sectionPanels;
@@ -2155,52 +2124,23 @@ namespace
 			MenuUI::SectionHeading(a_label);
 		};
 
-		auto drawDetailBudget = [](const char* a_label, bool& a_enabled, const char* a_hardCutoffLabel, bool& a_hardCutoff,
-									const char* a_line0, const char* a_line1, const char* a_line2,
-									const char* a_hardLine0, const char* a_hardLine1, const char* a_hardLine2) {
-			auto drawTooltipLine = [](const char* a_text) {
-				if (a_text && a_text[0] != '\0')
-					ImGui::TextUnformatted(a_text);
-			};
-
-			Util::Widgets::Checkbox(a_label, &a_enabled);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				drawTooltipLine(a_line0);
-				drawTooltipLine(a_line1);
-				drawTooltipLine(a_line2);
+		if (page.Is("fov")) {
+			if (pendingFovTabSelection) {
+				ImGui::SetScrollY(0.0f);
+				pendingFovTabSelection = false;
 			}
-
-			ImGui::BeginDisabled(!a_enabled);
-			Util::Widgets::Checkbox(a_hardCutoffLabel, &a_hardCutoff);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				drawTooltipLine(a_hardLine0);
-				drawTooltipLine(a_hardLine1);
-				drawTooltipLine(a_hardLine2);
-			}
-			ImGui::EndDisabled();
-		};
-
-		if (maskOnly) {
 			drawSection("Shared FOV Mask");
 			upscaling.DrawFoveatedSettings();
 		}
 
 		const auto profile = upscaling.loaded ? upscaling.GetActiveUpscalingFoveatedProfile() : Upscaling::ActiveUpscalingFoveatedProfile{};
-		const bool foveatedProfileActive = upscaling.IsSharedFoveatedMaskActive();
+		const bool foveatedProfileActive = profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
 		const bool ssrAvailable = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxAvailable = waterEffects.loaded;
-		const bool wetnessEffectsRuntimeActive = wetnessEffects.IsRuntimeActive();
-		const bool wetternessFeatureAvailable = wetterness.loaded && !wetnessEffectsRuntimeActive;
-		const bool wetternessSettingsAvailable = wetternessFeatureAvailable && wetterness.IsRuntimeActive();
-		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive() && !wetnessEffectsRuntimeActive;
+		const bool wetternessActive = wetterness.IsRuntimeActive();
+		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive();
 		const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();
-		const bool screenSpaceGIRuntimeActive = screenSpaceGI.IsRuntimeEnabled();
 		const bool dynamicCubemapsRuntimeActive = dynamicCubemaps.loaded;
-		const bool lightingFoveationAvailable = foveatedProfileActive;
-		const bool ssrFoveationAvailable = foveatedProfileActive && ssrAvailable;
-		const bool waterParallaxFoveationAvailable = foveatedProfileActive && waterParallaxAvailable;
-		const bool wetternessFoveationAvailable = foveatedProfileActive && wetternessSettingsAvailable;
-		const bool dynamicCubemapFoveationAvailable = foveatedProfileActive && dynamicCubemapsRuntimeActive;
 		const bool anySharedMaskConsumerEnabled =
 			settings.EnableLightingFoveation ||
 			(settings.EnableSSRFoveation && ssrAvailable) ||
@@ -2209,7 +2149,7 @@ namespace
 			(settings.EnableDynamicCubemapFoveation && dynamicCubemapsRuntimeActive) ||
 			(settings.EnableDynamicCubemapVisibilityThrottle && dynamicCubemapsRuntimeActive) ||
 			(screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0) ||
-			(screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated);
+			screenSpaceGI.GetFoveationStatus().NeedsSharedMask();
 
 		if (profile.available) {
 			ImGui::Text("FOV mode: %s", Upscaling::GetFoveatedUpscalingModeName(profile.mode));
@@ -2223,233 +2163,119 @@ namespace
 			ImGui::TextDisabled("Shared-mask consumers require active foveated upscaling.");
 		}
 
-		if (maskOnly)
-			return;
-
-		const bool ssrFoveationEnabled = settings.EnableSSRFoveation && ssrAvailable;
-		const bool waterParallaxFoveationEnabled = settings.EnableWaterParallaxFoveation && waterParallaxAvailable;
-		const bool wetternessFoveationEnabled = settings.EnableWetternessFoveation && wetternessFoveationRuntimeActive;
-		const bool dynamicCubemapCadenceEnabled = settings.EnableDynamicCubemapFoveation && dynamicCubemapsRuntimeActive;
-		const bool dynamicCubemapVisibilityEnabled = settings.EnableDynamicCubemapVisibilityThrottle && dynamicCubemapsRuntimeActive;
-		const bool screenSpaceShadowsEnabled = screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0;
-		const bool screenSpaceGIEnabled = screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated;
-
-		drawSection("Screen-Space Effects");
-		screenSpaceShadows.DrawFoveationSettings();
-		if (!screenSpaceShadows.loaded)
-			MenuUI::AvailabilityNotice("Screen Space Shadows FOV requires Screen Space Shadows.");
-		else if (!screenSpaceShadowsRuntimeActive)
-			MenuUI::AvailabilityNotice("Screen Space Shadows FOV requires Screen Space Shadows to be enabled.");
-		ImGui::Separator();
-		screenSpaceGI.DrawFoveationSettings();
-		if (!foveatedProfileActive)
-			ImGui::TextDisabled("SSGI FOV and Screen Space Shadows FOV need active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
-
-		drawSection("Shader FOV");
-		{
-			struct FoveationToggleRef
-			{
-				bool available = false;
-				bool* enabled = nullptr;
+		if (page.Is("fov-effects")) {
+			auto drawDetailBudget = [](const char* a_label, bool& a_enabled, const char* a_help) {
+				Util::Widgets::Checkbox(a_label, &a_enabled);
+				if (auto _tt = Util::HoverTooltipWrapper())
+					ImGui::TextUnformatted(a_help);
 			};
 
-			struct FoveationFeatureCounts
-			{
-				int available = 0;
-				int enabled = 0;
-			};
+			drawSection("Screen-Space Effects");
+			screenSpaceShadows.DrawFoveationSettings();
+			ImGui::Separator();
+			screenSpaceGI.DrawFoveationSettings();
 
-			const std::array<FoveationToggleRef, 6> boolFoveationToggles{
-				FoveationToggleRef{ lightingFoveationAvailable, &settings.EnableLightingFoveation },
-				FoveationToggleRef{ ssrFoveationAvailable, &settings.EnableSSRFoveation },
-				FoveationToggleRef{ waterParallaxFoveationAvailable, &settings.EnableWaterParallaxFoveation },
-				FoveationToggleRef{ wetternessFoveationAvailable, &settings.EnableWetternessFoveation },
-				FoveationToggleRef{ dynamicCubemapFoveationAvailable, &settings.EnableDynamicCubemapFoveation },
-				FoveationToggleRef{ dynamicCubemapFoveationAvailable, &settings.EnableDynamicCubemapVisibilityThrottle },
-			};
+			drawSection("Shader FOV");
+			if (!foveatedProfileActive)
+				MenuUI::AvailabilityNotice("Lighting, SSR, Water and Wetterness budgets need active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
+			ImGui::TextDisabled("Shader effects use the fitted hard FOV boundary.");
 
-			auto getFoveationFeatureCounts = [&]() {
-				FoveationFeatureCounts counts{};
-				auto countFoveationFeature = [&](bool a_available, bool a_enabled) {
-					if (!a_available)
-						return;
-					++counts.available;
-					if (a_enabled)
-						++counts.enabled;
-				};
+			ImGui::BeginDisabled(!foveatedProfileActive);
+			drawDetailBudget(
+				"Lighting Auxiliary Detail",
+				settings.EnableLightingFoveation,
+				"Reduces auxiliary lighting work and contact-shadow preparation outside the fitted FOV mask.");
 
-				for (const auto& toggle : boolFoveationToggles) {
-					countFoveationFeature(toggle.available, toggle.enabled && *toggle.enabled);
-				}
-				return counts;
-			};
-
-			FoveationFeatureCounts foveationFeatureCounts = getFoveationFeatureCounts();
-
-			const bool anyFoveationFeatureAvailable = foveationFeatureCounts.available > 0;
-			bool allAvailableFoveationFeaturesEnabled =
-				anyFoveationFeatureAvailable &&
-				foveationFeatureCounts.enabled == foveationFeatureCounts.available;
-
-			{
-				auto masterGuard = Util::DisableGuard(!foveatedProfileActive || !anyFoveationFeatureAvailable);
-				if (Util::Widgets::Checkbox("Enable all available shader effects", &allAvailableFoveationFeaturesEnabled)) {
-					const bool enableFoveationFeatures = allAvailableFoveationFeaturesEnabled;
-					auto applyMasterToggle = [&](const FoveationToggleRef& a_toggle) {
-						if (!a_toggle.enabled)
-							return;
-						if (enableFoveationFeatures) {
-							if (a_toggle.available)
-								*a_toggle.enabled = true;
-						} else {
-							*a_toggle.enabled = false;
-						}
-					};
-
-					for (const auto& toggle : boolFoveationToggles) {
-						applyMasterToggle(toggle);
-					}
-
-					foveationFeatureCounts = getFoveationFeatureCounts();
-				}
+			ImGui::BeginDisabled(!ssrAvailable);
+			drawDetailBudget(
+				"SSR Raymarch",
+				settings.EnableSSRFoveation,
+				"Reduces reflection raymarch work outside the fitted FOV mask.");
+			ImGui::EndDisabled();
+			if (!ssrAvailable) {
+				MenuUI::AvailabilityNotice("SSR foveation requires Dynamic Cubemaps SSR.");
+				if (dynamicCubemaps.loaded && dynamicCubemaps.settings.EnabledSSR != 0 && !dynamicCubemaps.enabledAtBoot)
+					ImGui::TextDisabled("VR SSR must be enabled before startup.");
 			}
+
+			ImGui::BeginDisabled(!waterParallaxAvailable);
+			drawDetailBudget(
+				"Water Parallax Detail",
+				settings.EnableWaterParallaxFoveation,
+				"Reduces water parallax work outside the fitted FOV mask.");
+			ImGui::EndDisabled();
+			if (!waterParallaxAvailable)
+				MenuUI::AvailabilityNotice("Water parallax foveation requires Water Effects.");
+
+			ImGui::BeginDisabled(!wetternessActive);
+			drawDetailBudget(
+				"Wetterness Dynamic Detail",
+				settings.EnableWetternessFoveation,
+				"Reduces dynamic rain and wetness work outside the fitted FOV mask.");
+			ImGui::EndDisabled();
+			if (!wetterness.loaded)
+				MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness.");
+			else if (!wetternessActive)
+				MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness to be enabled.");
+			else if (settings.EnableWetternessFoveation && !wetternessFoveationRuntimeActive)
+				ImGui::TextDisabled("Wetterness detail foveation waits for rain, wetness, drying or debug overrides.");
+			ImGui::EndDisabled();
+
+			drawSection("Dynamic Cubemaps");
+			const bool cubemapFovAvailable = foveatedProfileActive && dynamicCubemapsRuntimeActive;
+			ImGui::BeginDisabled(!cubemapFovAvailable);
+			Util::Widgets::Checkbox("Dynamic Cubemap Cadence", &settings.EnableDynamicCubemapFoveation);
 			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::TextUnformatted("Turns on all available FOV performance options in this section.");
-				ImGui::TextUnformatted("Screen Space Shadows and SSGI have their own FOV toggles.");
-				ImGui::TextUnformatted("Turn it off to clear these options.");
+				ImGui::TextUnformatted("Updates cubemap reflections less often when they are less visible.");
+				ImGui::TextUnformatted("Can improve performance, but reflections may react a little slower.");
 			}
-			if (anyFoveationFeatureAvailable)
-				ImGui::TextDisabled("%d/%d available enabled", foveationFeatureCounts.enabled, foveationFeatureCounts.available);
-			else
-				ImGui::TextDisabled("No Shader FOV features available");
-		}
-		if (!foveatedProfileActive)
-			MenuUI::AvailabilityNotice("Lighting, SSR, Water and Wetterness budgets need active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
+			ImGui::EndDisabled();
 
-		ImGui::BeginDisabled(!foveatedProfileActive);
-		drawDetailBudget(
-			"Lighting Auxiliary Detail",
-			settings.EnableLightingFoveation,
-			"Hard Cutoff Outside FOV##Lighting",
-			settings.EnableLightingFoveationHardCutoff,
-			"Reduces extra lighting detail near the edge of your VR view.",
-			"Can improve performance with little change in the center.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but edge changes may be more visible.",
-			"");
+			ImGui::BeginDisabled(!cubemapFovAvailable || wetternessActive);
+			Util::Widgets::Checkbox("Low-Visibility Cubemap Throttle", &settings.EnableDynamicCubemapVisibilityThrottle);
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::TextUnformatted("Skips extra cubemap reflection work when it is unlikely to be noticed.");
+				ImGui::TextUnformatted("Can improve performance in low-reflection scenes.");
+			}
+			ImGui::EndDisabled();
+			if (wetternessActive)
+				MenuUI::AvailabilityNotice("Low-Visibility Cubemap Throttle is disabled while Wetterness is active.");
+			if (!foveatedProfileActive)
+				MenuUI::AvailabilityNotice("Dynamic Cubemap foveation needs active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
+			if (!dynamicCubemapsRuntimeActive)
+				MenuUI::AvailabilityNotice("Dynamic Cubemap foveation requires Dynamic Cubemaps.");
 
-		ImGui::BeginDisabled(!ssrAvailable);
-		drawDetailBudget(
-			"SSR Raymarch",
-			settings.EnableSSRFoveation,
-			"Hard Cutoff Outside FOV##SSR",
-			settings.EnableSSRFoveationHardCutoff,
-			"Reduces reflection detail near the edge of your VR view.",
-			"Can improve performance while keeping reflections strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but reflections may change more at the edge.",
-			"");
-		ImGui::EndDisabled();
-		if (!ssrAvailable) {
-			MenuUI::AvailabilityNotice("SSR foveation requires Dynamic Cubemaps SSR.");
-			if (dynamicCubemaps.loaded && dynamicCubemaps.settings.EnabledSSR != 0 && !dynamicCubemaps.enabledAtBoot)
-				ImGui::TextDisabled("VR SSR must be enabled before startup.");
-		}
-
-		ImGui::BeginDisabled(!waterParallaxAvailable);
-		drawDetailBudget(
-			"Water Parallax Detail",
-			settings.EnableWaterParallaxFoveation,
-			"Hard Cutoff Outside FOV##WaterParallax",
-			settings.EnableWaterParallaxFoveationHardCutoff,
-			"Reduces small water detail near the edge of your VR view.",
-			"Can improve performance while keeping water detail strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but water detail may change more at the edge.",
-			"");
-		ImGui::EndDisabled();
-		if (!waterParallaxAvailable)
-			MenuUI::AvailabilityNotice("Water parallax foveation requires Water Effects.");
-
-		ImGui::BeginDisabled(!wetternessSettingsAvailable);
-		drawDetailBudget(
-			"Wetterness Dynamic Detail",
-			settings.EnableWetternessFoveation,
-			"Hard Cutoff Outside FOV##Wetterness",
-			settings.EnableWetternessFoveationHardCutoff,
-			"Reduces small rain and wetness detail near the edge of your VR view.",
-			"Can improve performance while keeping wet detail strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but wet detail may change more at the edge.",
-			"");
-		ImGui::EndDisabled();
-		if (wetnessEffectsRuntimeActive)
-			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness; legacy Wetness Effects is unsupported.");
-		else if (!wetternessFeatureAvailable)
-			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness.");
-		else if (!wetternessSettingsAvailable)
-			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness to be enabled.");
-		else if (settings.EnableWetternessFoveation && !wetternessFoveationRuntimeActive)
-			ImGui::TextDisabled("Wetterness detail foveation waits for rain, wetness, drying or debug overrides.");
-		ImGui::EndDisabled();
-
-		drawSection("Dynamic Cubemaps");
-		const bool dynamicCubemapVisibilityThrottleBlockedByWetterness = IsWetternessActiveForDynamicCubemapVisibilityThrottle();
-		if (dynamicCubemapVisibilityThrottleBlockedByWetterness) {
-			settings.EnableDynamicCubemapVisibilityThrottle = false;
-		}
-
-		ImGui::BeginDisabled(!foveatedProfileActive || !dynamicCubemapsRuntimeActive);
-		Util::Widgets::Checkbox("Dynamic Cubemap Cadence", &settings.EnableDynamicCubemapFoveation);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Updates cubemap reflections less often when they are less visible.");
-			ImGui::TextUnformatted("Can improve performance, but reflections may react a little slower.");
-		}
-		ImGui::EndDisabled();
-
-		ImGui::BeginDisabled(!foveatedProfileActive || !dynamicCubemapsRuntimeActive || dynamicCubemapVisibilityThrottleBlockedByWetterness);
-		Util::Widgets::Checkbox("Low-Visibility Cubemap Throttle", &settings.EnableDynamicCubemapVisibilityThrottle);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Skips extra cubemap reflection work when it is unlikely to be noticed.");
-			ImGui::TextUnformatted("Can improve performance in low-reflection scenes.");
-		}
-		ImGui::EndDisabled();
-		if (dynamicCubemapVisibilityThrottleBlockedByWetterness)
-			MenuUI::AvailabilityNotice("Low-Visibility Cubemap Throttle is disabled while Wetterness is active.");
-		if (!foveatedProfileActive)
-			MenuUI::AvailabilityNotice("Dynamic Cubemap foveation needs active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
-		if (!dynamicCubemapsRuntimeActive)
-			MenuUI::AvailabilityNotice("Dynamic Cubemap foveation requires Dynamic Cubemaps.");
-
-		ImGui::Spacing();
-		ImGui::SetNextItemOpen(false, ImGuiCond_Once);
-		if (ImGui::CollapsingHeader("Status##VRFoveationStatus")) {
-			const bool statusLightingActive = settings.EnableLightingFoveation && foveatedProfileActive;
-			const bool statusSSRActive = ssrFoveationEnabled && foveatedProfileActive;
-			const bool statusWaterParallaxActive = waterParallaxFoveationEnabled && foveatedProfileActive;
-			const bool statusWetternessActive = wetternessFoveationEnabled && foveatedProfileActive;
-			const bool statusCubemapCadenceActive = dynamicCubemapCadenceEnabled && foveatedProfileActive;
-			const bool statusCubemapVisibilityActive = dynamicCubemapVisibilityEnabled && foveatedProfileActive;
-			const bool statusScreenSpaceShadowsEnabled = screenSpaceShadowsEnabled;
-			const bool statusSsgiFoveatedEnabled = screenSpaceGIEnabled;
-			const auto statusLightingMode = FoveatedCommon::GetDetailMode(settings.EnableLightingFoveation, settings.EnableLightingFoveationHardCutoff);
-			const auto statusSSRMode = FoveatedCommon::GetDetailMode(ssrFoveationEnabled, settings.EnableSSRFoveationHardCutoff);
-			const auto statusWaterParallaxMode = FoveatedCommon::GetDetailMode(waterParallaxFoveationEnabled, settings.EnableWaterParallaxFoveationHardCutoff);
-			const auto statusWetternessMode = FoveatedCommon::GetDetailMode(wetternessFoveationEnabled, settings.EnableWetternessFoveationHardCutoff);
-			ImGui::Text("Shared FOV area: %s", foveatedProfileActive ? "active" : profile.available ? "full visible coverage" :
-																									  "unavailable");
-			ImGui::Text("Lighting auxiliary detail: %s (%s)", statusLightingActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusLightingMode));
-			ImGui::Text("SSR reflections: %s (%s)", statusSSRActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusSSRMode));
-			ImGui::Text("Water parallax detail: %s (%s)", statusWaterParallaxActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWaterParallaxMode));
-			ImGui::Text("Wetterness dynamic detail: %s (%s)", statusWetternessActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWetternessMode));
-			ImGui::Text("Screen Space Shadows: %s", statusScreenSpaceShadowsEnabled && foveatedProfileActive ? "active" : "inactive");
-			ImGui::Text("Screen Space GI: %s", statusSsgiFoveatedEnabled && foveatedProfileActive ? "active" : "inactive");
-			ImGui::Text("Dynamic cubemap cadence: %s", statusCubemapCadenceActive ? "active" : "inactive");
-			ImGui::Text("Dynamic cubemap visibility throttle: %s", statusCubemapVisibilityActive ? "active" : "inactive");
+			ImGui::Spacing();
+			ImGui::SetNextItemOpen(false, ImGuiCond_Once);
+			if (ImGui::CollapsingHeader("Status##VRFoveationStatus")) {
+				const bool ssrFoveationEnabled = settings.EnableSSRFoveation && ssrAvailable;
+				const bool waterParallaxFoveationEnabled = settings.EnableWaterParallaxFoveation && waterParallaxAvailable;
+				const bool wetternessFoveationEnabled = settings.EnableWetternessFoveation && wetternessFoveationRuntimeActive;
+				const bool statusLightingActive = settings.EnableLightingFoveation && foveatedProfileActive;
+				const bool statusSSRActive = ssrFoveationEnabled && foveatedProfileActive;
+				const bool statusWaterParallaxActive = waterParallaxFoveationEnabled && foveatedProfileActive;
+				const bool statusWetternessActive = wetternessFoveationEnabled && foveatedProfileActive;
+				const bool statusCubemapCadenceActive = settings.EnableDynamicCubemapFoveation && cubemapFovAvailable;
+				const bool statusCubemapVisibilityActive = settings.EnableDynamicCubemapVisibilityThrottle && cubemapFovAvailable;
+				const bool statusScreenSpaceShadowsEnabled = screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0;
+				const bool sharedHardBoundary = profile.sharedVisibleFeather <= 0.0f;
+				const auto statusLightingMode = FoveatedCommon::GetDetailMode(settings.EnableLightingFoveation, sharedHardBoundary || settings.EnableLightingFoveationHardCutoff);
+				const auto statusSSRMode = FoveatedCommon::GetDetailMode(ssrFoveationEnabled, sharedHardBoundary || settings.EnableSSRFoveationHardCutoff);
+				const auto statusWaterParallaxMode = FoveatedCommon::GetDetailMode(waterParallaxFoveationEnabled, sharedHardBoundary || settings.EnableWaterParallaxFoveationHardCutoff);
+				const auto statusWetternessMode = FoveatedCommon::GetDetailMode(wetternessFoveationEnabled, sharedHardBoundary || settings.EnableWetternessFoveationHardCutoff);
+				ImGui::Text("Shared FOV area: %s", foveatedProfileActive ? "active" : profile.available ? "full visible coverage" :
+																										  "unavailable");
+				ImGui::Text("Lighting auxiliary detail: %s (%s)", statusLightingActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusLightingMode));
+				ImGui::Text("SSR reflections: %s (%s)", statusSSRActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusSSRMode));
+				ImGui::Text("Water parallax detail: %s (%s)", statusWaterParallaxActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWaterParallaxMode));
+				ImGui::Text("Wetterness dynamic detail: %s (%s)", statusWetternessActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWetternessMode));
+				ImGui::Text("Screen Space Shadows: %s", screenSpaceShadows.IsFoveationActive()                                                          ? "active" :
+														statusScreenSpaceShadowsEnabled && foveatedProfileActive && screenSpaceShadows.enableStereoSync ? "full coverage for stereo processing" :
+																																						  "inactive");
+				ImGui::TextWrapped("Screen Space GI: %s", screenSpaceGI.GetFoveationStatus().GetDescription());
+				ImGui::Text("Dynamic cubemap cadence: %s", statusCubemapCadenceActive ? "active" : "inactive");
+				ImGui::Text("Dynamic cubemap visibility throttle: %s", statusCubemapVisibilityActive ? "active" : "inactive");
+			}
 		}
 	}
 
@@ -3419,7 +3245,7 @@ bool VR::GetMenuCanvasSize(uint32_t& a_width, uint32_t& a_height) const
 {
 	a_width = 0;
 	a_height = 0;
-	if (!globals::game::isVR || !IsOpenVRCompatible())
+	if (!IsOpenVRCompatible())
 		return false;
 	const auto attachMode = GetEffectiveMenuAttachMode();
 	if (attachMode == Settings::OverlayAttachMode::None)

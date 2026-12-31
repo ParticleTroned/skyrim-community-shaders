@@ -2,9 +2,11 @@
 #include "Diagnostics/RuntimeDetailJson.h"
 #include "reverse_z_test_stub.h"
 
+#include "Utils/CacheRollbackState.h"
 #include "Utils/CompileDedupe.h"
 #include "Utils/CryptoHash.h"
 #include "Utils/ShaderCacheManifest.h"
+#include "Utils/ShaderCachePack.h"
 #include "Utils/ShaderCompileContext.h"
 #include "Utils/ShaderDebugInfo.h"
 #include "Utils/ShaderDefines.h"
@@ -37,8 +39,17 @@
 #include <unordered_set>
 #include <winrt/base.h>
 
+#include <ClibUtil/detail/SimpleIni.h>
+
+namespace Plugin
+{
+	inline constexpr std::string_view VERSION_LABEL = "test-version";
+}
 namespace BuildProvenance
 {
+	std::string_view GetBuildId() { return "test-build"; }
+	std::string GetArtifactSha256() { return "test-artifact"; }
+	std::string_view GetShaderCacheAbiId() { return "test-abi"; }
 	std::string compilerIdentity = "content-test-fxc";
 	std::string GetShaderCompilerIdentity() { return compilerIdentity; }
 }
@@ -60,6 +71,13 @@ struct TestState
 	std::atomic_bool enablePartialPrecision = false, enableAvoidFlowControl = false;
 	std::shared_ptr<Defines> snapshot = std::make_shared<Defines>();
 	bool IsDeveloperMode() const { return developer; }
+	bool blockInfoWrite = false;
+	void WriteDiskCacheInfo(CSimpleIniA& ini) const
+	{
+		ini.SetBoolValue("VR", "Enabled", true);
+		if (blockInfoWrite)
+			std::filesystem::create_directories("Data/ShaderCache/Info.ini");
+	}
 	auto GetShaderDefinesSnapshot() const { return snapshot; }
 };
 namespace globals
@@ -70,14 +88,6 @@ namespace globals
 	{
 		ID3D11Device* device;
 	}
-}
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
 }
 namespace Util
 {
@@ -107,6 +117,7 @@ namespace SIE
 #include "standalone_source_digest.h"
 
 	std::shared_mutex g_diskCacheMutationMutex;
+	static bool WriteDiskCacheInfoLocked();
 	std::mutex g_standaloneCacheIOMutex;
 	uint64_t testDiskGeneration = 0;
 	bool managed = false, managedAvailable = false, failRead = false, failWrite = false;
@@ -120,6 +131,10 @@ namespace SIE
 	};
 	Snapshot CaptureGlobalCompileState() { return { Util::ContentHash::HashString(globalIdentity), Util::ContentHash::HashString(reuseIdentity) }; }
 	uint64_t GetDiskCacheGeneration() { return testDiskGeneration; }
+	void AdvanceDiskCacheGeneration() { ++testDiskGeneration; }
+	void DiscardShaderCacheManifestLocked() { GetShaderCacheManifest().Clear(); }
+	auto resetResult = Util::ShaderCachePack::ResetDisposition::Complete;
+	auto ResetManagedShaderPacks() { return resetResult; }
 	bool ManagedShaderPackLayoutPresent() { return managed; }
 	std::string GetShaderPackFamily(const std::wstring&) { return "Standalone"; }
 	struct Pack
@@ -168,13 +183,25 @@ namespace SIE
 	class ShaderCache
 	{
 	public:
-		bool enabled = true, held = false, skipUnchanged = true;
+		using RollbackState = Util::CacheRollbackState::Snapshot;
+		Util::CacheRollbackState rollbackState;
+		std::mutex cacheLifecycleMutex;
+		std::vector<std::string> heldMismatchDefines;
+		Util::ShaderCachePack::ResetDisposition DeleteDiskCache();
+		std::atomic_bool enabled{ true }, held{ false }, skipUnchanged{ true }, menuLoaded{ false };
+		std::atomic_bool& isDiskCache = enabled;
+		auto GetRollbackFlags() const { return rollbackState.GetFlags(); }
+		auto GetRollbackState() const { return rollbackState.GetSnapshot(); }
+		bool UpdateDiskCacheInfo(RollbackState& state, bool requireActive = false);
+		void WriteDiskCacheInfo();
+		void SetDiskCache(bool value);
 		struct Compilation
 		{
+			std::mutex compilationMutex;
 			std::atomic_uint64_t generation = 0;
 		} compilationSet;
 		bool IsDiskCache() const { return enabled; }
-		bool IsDiskCacheActive() const { return enabled && !held; }
+		bool IsDiskCacheActive() const { return enabled && !held && GetRollbackFlags().AllowsDiskCache(); }
 		bool IsSkipUnchangedShaders() const { return skipUnchanged; }
 		bool IsTaskStale(std::optional<uint64_t> value) const { return value && *value != compilationSet.generation; }
 		bool CompileStandaloneShaderCached(const Util::StandaloneShaderRequest&,
@@ -211,6 +238,11 @@ namespace SIE
 	// clang-format off
 #include "standalone_compile_key.h"
 #include "standalone_cache_under_test.h"
+#include "standalone_cache_paths.h"
+#include "standalone_cache_info.h"
+#include "standalone_cache_toggle.h"
+#include "standalone_cache_cleanup.h"
+#include "standalone_cache_clear.h"
 	// clang-format on
 }
 #include "d3d_resource_naming.h"
@@ -335,6 +367,75 @@ namespace
 		const auto replaced = SIE::ReadCachedShaderBlob(path);
 		assert(replaced && replaced->GetBufferSize() == replacement->GetBufferSize());
 		assert(std::memcmp(replaced->GetBufferPointer(), replacement->GetBufferPointer(), replaced->GetBufferSize()) == 0);
+	}
+
+	void VerifyDiskClear(SIE::ShaderCache& cache)
+	{
+		using enum Util::ShaderCachePack::ResetDisposition;
+		const auto& root = SIE::DiskCachePath();
+		const auto& previous = SIE::PreviousDiskCachePath();
+		std::filesystem::create_directories(root);
+		std::filesystem::create_directories(previous);
+		Write(root / "old.pso", "old");
+		Write(previous / "Info.ini", "previous");
+		{
+			winrt::file_handle locked(CreateFileW((root / "old.pso").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+			assert(locked && cache.DeleteDiskCache() == FailedBeforeCommit);
+			assert(SIE::HasDiskCacheInfo(previous) && !SIE::HasDiskCacheInfo(root));
+		}
+		assert(cache.DeleteDiskCache() == Complete);
+		assert(!std::filesystem::exists(root / "old.pso") && !std::filesystem::exists(previous));
+		CSimpleIniA info;
+		info.SetUnicode();
+		assert(info.LoadFile((root / "Info.ini").c_str()) >= 0);
+		assert(info.GetValue("Cache", "ShaderCacheABI", "") == BuildProvenance::GetShaderCacheAbiId());
+		assert(info.GetBoolValue("VR", "Enabled", false));
+
+		SIE::managed = true;
+		Write(root / "Optimized.A.CSXPACK", "protected");
+		Write(root / "PACKMANIFEST.JSON", "protected");
+		Write(root / "legacy.pso", "old");
+		SIE::resetResult = PartiallyCommitted;
+		assert(cache.DeleteDiskCache() == PartiallyCommitted);
+		assert(std::filesystem::exists(root / "legacy.pso"));
+		SIE::resetResult = Complete;
+		assert(cache.DeleteDiskCache() == Complete);
+		assert(!std::filesystem::exists(root / "legacy.pso") && SIE::HasDiskCacheInfo(root));
+		assert(std::filesystem::exists(root / "Optimized.A.CSXPACK") && std::filesystem::exists(root / "PACKMANIFEST.JSON"));
+		SIE::managed = false;
+		cache.SetDiskCache(false);
+		assert(cache.DeleteDiskCache() == Complete && !std::filesystem::exists(root));
+		cache.WriteDiskCacheInfo();
+		assert(!std::filesystem::exists(root));
+		cache.menuLoaded = true;
+		cache.SetDiskCache(true);
+		assert(cache.IsDiskCacheActive() && SIE::HasDiskCacheInfo(root));
+
+		globals::state->blockInfoWrite = true;
+		assert(cache.DeleteDiskCache() == CommittedDegraded);
+		assert(cache.GetRollbackFlags().diskCacheHeld && !cache.IsDiskCacheActive());
+		cache.SetDiskCache(false);
+		assert(cache.DeleteDiskCache() == Complete);
+		cache.SetDiskCache(true);
+		assert(!cache.IsDiskCache());
+		globals::state->blockInfoWrite = false;
+		assert(cache.DeleteDiskCache() == Complete);
+		cache.menuLoaded = false;
+		cache.SetDiskCache(true);
+		assert(cache.IsDiskCacheActive() && !SIE::HasDiskCacheInfo(root));
+
+		auto restored = cache.GetRollbackState();
+		restored.flags.featureSetRevertPending = true;
+		cache.rollbackState.Publish(restored);
+		cache.WriteDiskCacheInfo();
+		assert(!SIE::HasDiskCacheInfo(root));
+		cache.rollbackState.Publish({});
+		globals::state->blockInfoWrite = true;
+		cache.WriteDiskCacheInfo();
+		assert(!cache.IsDiskCacheActive() && cache.GetRollbackFlags().diskCacheHeld);
+		globals::state->blockInfoWrite = false;
+		assert(cache.DeleteDiskCache() == Complete && cache.IsDiskCacheActive());
+		assert(SIE::HasDiskCacheInfo(root));
 	}
 
 	struct IsolatedFiles
@@ -636,6 +737,7 @@ int main()
 	SIE::ShaderCache cache;
 	globals::state = &state;
 	globals::shaderCache = &cache;
+	VerifyDiskClear(cache);
 	{
 		std::array<D3D_SHADER_MACRO, 5> macros{ { { "EXTRA", "1" }, { "PSHADER", "" }, { "WINPC", "" }, { "DX11", "" }, { nullptr, nullptr } } };
 		const Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "ps_5_0", "main", 34818, false };
@@ -704,10 +806,7 @@ int main()
 	state.enableAvoidFlowControl = true;
 	run(true, defines);
 	state.enableAvoidFlowControl = false;
-	REL::Module::vr = true;
-	run(true, defines);
 	run(false, defines);
-	REL::Module::vr = false;
 	state.developer = false;
 	Detail::Stop();
 	run(false, defines);
@@ -962,6 +1061,7 @@ int main()
 		state.snapshot = std::make_shared<TestState::Defines>();
 		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "1");
 		const auto captured = Util::CaptureShaderCompileContext();
+		assert(!captured.defines.empty() && captured.defines.front().first == "VR");
 		state.snapshot = std::make_shared<TestState::Defines>();
 		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "invalid_value");
 		std::vector<std::pair<const char*, const char*>> exact;

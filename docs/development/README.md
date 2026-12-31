@@ -19,16 +19,8 @@ Clone a fork with its submodules, then run from the repository root:
 
 ```powershell
 pwsh ./tools/setup-dev.ps1
-pwsh ./tools/cmake.ps1 --preset ALL
+pwsh ./tools/cmake.ps1 --preset VR
 pwsh ./tools/cmake.ps1 --build --preset CSmain
-```
-
-The AMD Anti-Lag 2 headers are pinned in `extern/AntiLag2-SDK`. Existing
-checkouts must initialize that submodule before configuring, including VR
-builds of the shared source:
-
-```powershell
-pwsh ./tools/git.ps1 submodule update --init extern/AntiLag2-SDK
 ```
 
 Keep local deployment configuration in the ignored `CMakeUserPresets.json`.
@@ -49,14 +41,13 @@ reviewed in `cmake/Streamline/CompatibleHeaders.cmake`.
 -   [Shader runtime comparison](shader-runtime-ab.md): compare baseline and candidate DXBC when bytecode differs.
 
 ```powershell
-pwsh ./tools/cmake.ps1 --build build/ALL --target prepare_shaders
-pwsh ./tools/cmake.ps1 --build build/ALL --target validate_changed
+pwsh ./tools/cmake.ps1 --build build/VR --target prepare_shaders
+pwsh ./tools/cmake.ps1 --build build/VR --target validate_changed
 pwsh tools/verify-shader-refactor.ps1 package/Shaders/Foo.hlsl
-python tools/build-shader-cache.py --runtime both --package
+python tools/build-shader-cache.py --runtime VR --package
 ```
 
-Use matching SE/AE and VR permutation inventories when preparing a universal
-package. Preserve existing shader caches unless regeneration is required.
+Use the VR inventory. Preserve existing caches unless regeneration is required.
 
 ## Worktrees and checks
 

@@ -78,9 +78,7 @@ struct VS_INPUT
 #	if defined(EYE)
 	float EyeParameter: TEXCOORD2;
 #	endif  // EYE
-#	if defined(VR) || defined(FUR_SHELLS)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR || FUR_SHELLS
 };
 #endif
 
@@ -123,10 +121,8 @@ struct VS_OUTPUT
 	float4 Color: COLOR0;
 	float4 FogParam: COLOR1;
 
-#if defined(VR)
 	float ClipDistance: SV_ClipDistance0;  // o11
 	float CullDistance: SV_CullDistance0;  // p11
-#endif
 
 	float3 ModelPosition: TEXCOORD12;
 #if defined(FUR_SHELLS)
@@ -139,17 +135,10 @@ struct VS_OUTPUT
 
 cbuffer PerTechnique : register(b0)
 {
-#	if !defined(VR)
-	float4 HighDetailRange[1] : packoffset(c0);  // loaded cells center in xy, size in zw
-	float4 FogParam : packoffset(c1);
-	float4 FogNearColor : packoffset(c2);
-	float4 FogFarColor : packoffset(c3);
-#	else
 	float4 HighDetailRange[2] : packoffset(c0);  // loaded cells center in xy, size in zw
 	float4 FogParam : packoffset(c2);
 	float4 FogNearColor : packoffset(c3);
 	float4 FogFarColor : packoffset(c4);
-#	endif  // VR
 };
 
 cbuffer PerMaterial : register(b1)
@@ -161,17 +150,6 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	row_major float3x4 World[1] : packoffset(c0);
-	row_major float3x4 PreviousWorld[1] : packoffset(c3);
-	float4 EyePosition[1] : packoffset(c6);
-	float4 LandBlendParams : packoffset(c7);  // offset in xy, gridPosition in yw
-	float4 TreeParams : packoffset(c8);       // wind magnitude in y, amplitude in z, leaf frequency in w
-	float2 WindTimers : packoffset(c9);
-	row_major float3x4 TextureProj[1] : packoffset(c10);
-	float IndexScale : packoffset(c13);
-	float4 WorldMapOverlayParameters : packoffset(c14);
-#	else   // VR has 49 vs 30 entries
 	row_major float3x4 World[2] : packoffset(c0);
 	row_major float3x4 PreviousWorld[2] : packoffset(c6);
 	float4 EyePosition[2] : packoffset(c12);
@@ -181,28 +159,17 @@ cbuffer PerGeometry : register(b2)
 	row_major float3x4 TextureProj[2] : packoffset(c17);
 	float IndexScale : packoffset(c23);
 	float4 WorldMapOverlayParameters : packoffset(c24);
-#	endif  // VR
 };
 
 cbuffer VS_PerFrame : register(b12)
 {
-#	if !defined(VR)
-	row_major float3x3 ScreenProj[1] : packoffset(c0);
-	row_major float4x4 Proj[1] : packoffset(c4);
-	row_major float4x4 ViewProj[1] : packoffset(c8);
-#		if defined(SKINNED)
-	float3 BonesPivot[1] : packoffset(c40);
-	float3 PreviousBonesPivot[1] : packoffset(c41);
-#		endif  // SKINNED
-#	else
 	row_major float3x3 ScreenProj[2] : packoffset(c0);
 	row_major float4x4 Proj[2] : packoffset(c8);
 	row_major float4x4 ViewProj[2] : packoffset(c16);
-#		if defined(SKINNED)
+#	if defined(SKINNED)
 	float3 BonesPivot[2] : packoffset(c80);
 	float3 PreviousBonesPivot[2] : packoffset(c82);
-#		endif  // SKINNED
-#	endif      // VR
+#	endif  // SKINNED
 };
 
 #	if defined(TREE_ANIM)
@@ -223,10 +190,7 @@ VS_OUTPUT main(VS_INPUT input)
 	precise float4 inputPosition = float4(input.Position.xyz, 1.0);
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#	if defined(VR)
-		input.InstanceID
-#	endif
-	);
+		input.InstanceID);
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
 	inputPosition = LodLandscape::AdjustLodLandscapeVertexPositionMS(inputPosition, float4x4(World[eyeIndex], float4(0, 0, 0, 1)), HighDetailRange[eyeIndex]);
 #	endif  // defined(LODLANDNOISE) || defined(LODLANDSCAPE)
@@ -392,12 +356,10 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.FogParam.xyz = lerp(FogNearColor.xyz, FogFarColor.xyz, fogColorParam);
 	vsout.FogParam.w = fogColorParam;
 
-#	if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(vsout.Position, eyeIndex);
 	vsout.Position = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#	endif  // VR
 
 	vsout.ModelPosition = input.Position.xyz;
 
@@ -700,24 +662,6 @@ cbuffer PerMaterial : register(b1)
 
 cbuffer PerGeometry : register(b2)
 {
-#	if !defined(VR)
-	float3 DirLightDirection : packoffset(c0);
-	float3 DirLightColor : packoffset(c1);
-	float4 ShadowLightMaskSelect : packoffset(c2);
-	float4 MaterialData : packoffset(c3);  // envmapLODFade in x, specularLODFade in y, alpha in z
-	float AlphaTestRef : packoffset(c4);
-	float3 EmitColor : packoffset(c4.y);
-	float4 ProjectedUVParams : packoffset(c6);
-	float4 SSRParams : packoffset(c7);
-	float4 WorldMapOverlayParametersPS : packoffset(c8);
-	float4 ProjectedUVParams2 : packoffset(c9);
-	float4 ProjectedUVParams3 : packoffset(c10);  // fProjectedUVDiffuseNormalTilingScale in x, fProjectedUVNormalDetailTilingScale in y, EnableProjectedNormals in w
-	row_major float3x4 DirectionalAmbient : packoffset(c11);
-	float4 AmbientSpecularTintAndFresnelPower : packoffset(c14);  // Fresnel power in z, color in xyz
-	float4 PointLightPosition[7] : packoffset(c15);               // point light radius in w
-	float4 PointLightColor[7] : packoffset(c22);
-	float2 NumLightNumShadowLight : packoffset(c29);
-#	else
 	// VR is [49] instead of [30]
 	float3 DirLightDirection : packoffset(c0);
 	float4 UnknownPerGeometry[12] : packoffset(c1);
@@ -736,15 +680,7 @@ cbuffer PerGeometry : register(b2)
 	float4 PointLightPosition[14] : packoffset(c27);              // point light radius in w
 	float4 PointLightColor[7] : packoffset(c41);
 	float2 NumLightNumShadowLight : packoffset(c48);
-#	endif  // VR
 };
-
-#	if !defined(VR)
-cbuffer AlphaTestRefBuffer : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif
 
 #	include "Common/LightingFlags.hlsli"
 
@@ -993,7 +929,6 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #		undef EXTENDED_MATERIALS
 #		undef WATER_BLENDING
 #		undef LIGHT_LIMIT_FIX
-#		undef WETNESS_EFFECTS
 #		undef DYNAMIC_CUBEMAPS
 #		undef WATER_EFFECTS
 #	endif
@@ -1015,7 +950,6 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	if defined(EYE)
 #		undef WETTERNESS
-#		undef WETNESS_EFFECTS
 #	endif
 
 #	if defined(EXTENDED_MATERIALS) && !defined(LOD) && (defined(PARALLAX) || defined(LANDSCAPE) || defined(ENVMAP) || defined(TRUE_PBR))
@@ -1054,24 +988,10 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #		include "InverseSquareLighting/InverseSquareLighting.hlsli"
 #	endif
 
-#	if defined(TREE_ANIM)
-#		undef WETNESS_EFFECTS
-#	endif
-
 #	if defined(WETTERNESS)
-#		define CS_WETNESS_SETTINGS SharedData::wetternessSettings
 #		include "Wetterness/WetternessLighting.hlsli"
 #		include "Wetterness/PuddleMask.hlsli"
 #		include "Wetterness/RainFilm.hlsli"
-#		define CS_TEX_PRECIP_OCCLUSION Wetterness::TexPrecipOcclusion
-#		define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) Wetterness::GetRainDrops(worldPos, time, normal, strength)
-#		define CS_REORIENT_NORMAL(n1, n2) Wetterness::ReorientNormal(n1, n2)
-#	elif defined(WETNESS_EFFECTS)
-#		define CS_WETNESS_SETTINGS SharedData::wetnessEffectsSettings
-#		include "WetnessEffects/WetnessEffects.hlsli"
-#		define CS_TEX_PRECIP_OCCLUSION WetnessEffects::TexPrecipOcclusion
-#		define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) WetnessEffects::GetRainDrops(worldPos, time, normal, strength)
-#		define CS_REORIENT_NORMAL(n1, n2) WetnessEffects::ReorientNormal(n1, n2)
 #	endif
 
 #	if defined(TERRAIN_BLENDING)
@@ -1094,9 +1014,7 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #		include "Wetterness/SnowMelt.hlsli"
 #	endif
 
-#	if defined(VR)
-#		include "Common/FoveatedShaderDetail.hlsli"
-#	endif
+#	include "Common/FoveatedShaderDetail.hlsli"
 
 #	if defined(CS_SKIN)
 #		include "Skin/Skin.hlsli"
@@ -1131,10 +1049,6 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	include "Common/LightingEval.hlsli"
 
-#	if defined(WETNESS_EFFECTS)
-#		define CS_GET_WETNESS_INDIRECT(lobeWeights, wetnessNormal, wetRoughness, indirectContext) GetWetnessIndirectLobeWeights(lobeWeights, wetnessNormal, wetRoughness, indirectContext)
-#	endif
-
 bool IsFiniteFloat3(float3 v)
 {
 	return all(Finite::IsFinite(v));
@@ -1157,7 +1071,6 @@ float3 SafeNormalize3(float3 v, float3 fallback)
 	return (lenSq > EPSILON_DIVISION && lenSq == lenSq && lenSq < 1.0e16) ? v * rsqrt(lenSq) : fallback;
 }
 
-#	if defined(VR)  // shader detail foveation
 float GetVRFoveatedDetailWeight(float mode, float2 eyeUv, uint eyeIndex)
 {
 	float2 centerOffset = eyeIndex == 0 ? SharedData::VRFoveationCenterOffsets.xy : SharedData::VRFoveationCenterOffsets.zw;
@@ -1183,49 +1096,36 @@ float GetVRLightingAuxiliaryDetailWeight(float2 eyeUv, uint eyeIndex)
 	return GetVRFoveatedDetailWeight(SharedData::VRFoveationData0.w, eyeUv, eyeIndex);
 }
 
-#		if defined(WETTERNESS)
+#	if defined(WETTERNESS)
 float GetVRWetternessDynamicDetailWeight(float2 eyeUv, uint eyeIndex)
 {
 	return GetVRFoveatedDetailWeight(SharedData::VRFoveationModes.z, eyeUv, eyeIndex);
 }
-#		endif
-#	endif  // defined(VR)
+#	endif
 
 float ApplyVRLightingAuxiliaryShadowWeight(float shadow, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	const float unshadowed = 1.0f;
 	return lerp(unshadowed, shadow, detailWeight);
-#	else   // !defined(VR)
-	float passthroughShadow = shadow;
-	return passthroughShadow;
-#	endif  // defined(VR)
 }
 
 float GetVRLightingAuxiliaryQuality(float fullQuality, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	float scaledQuality = fullQuality * detailWeight;
 	return scaledQuality;
-#	else   // !defined(VR)
-	float unchangedQuality = fullQuality;
-	return unchangedQuality;
-#	endif  // defined(VR)
 }
 
 void ApplyVRLightingAuxiliaryOutputWeight(inout DirectLightingOutput lightingOutput, DirectLightingOutput baseOutput, float detailWeight)
 {
-#	if defined(VR)  // shader detail foveation
 	lightingOutput.diffuse = lerp(baseOutput.diffuse, lightingOutput.diffuse, detailWeight);
 	lightingOutput.specular = lerp(baseOutput.specular, lightingOutput.specular, detailWeight);
 	lightingOutput.transmission = lerp(baseOutput.transmission, lightingOutput.transmission, detailWeight);
-#		if defined(TRUE_PBR)
+#	if defined(TRUE_PBR)
 	lightingOutput.coatDiffuse = lerp(baseOutput.coatDiffuse, lightingOutput.coatDiffuse, detailWeight);
-#		endif
-#	endif  // defined(VR)
+#	endif
 }
 
-#	if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
+#	if defined(WETTERNESS)
 /** Rain beads belong to the exposed fur surface, rather than every inner shell. */
 bool CanEvaluateSurfaceRainDrops(PS_INPUT input)
 {
@@ -1235,9 +1135,6 @@ bool CanEvaluateSurfaceRainDrops(PS_INPUT input)
 	return true;
 #		endif
 }
-#	endif
-
-#	if defined(WETTERNESS)
 struct WetnessSurfaceState
 {
 	float enabled;
@@ -1321,15 +1218,15 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 	const float puddleWaterlineExclusionHeight = 12.0;
 	const bool puddleSurfaceAllowed = shoreHeightDelta > puddleWaterlineExclusionHeight;
 	float wetnessDistToWater = abs(shoreHeightDelta);
-	float shoreRangeSafe = max(1.0, (float)CS_WETNESS_SETTINGS.ShoreRange);
+	float shoreRangeSafe = max(1.0, (float)SharedData::wetternessSettings.ShoreRange);
 	// Keep shore wetness continuous at the waterline. A hard height gate here creates
 	// a near-1 to 0 transition that shows up as a thin dark contour on shore geometry.
 	float shoreFactor = saturate(1.0 - (wetnessDistToWater / shoreRangeSafe));
 	float shoreFactorAlbedo = (input.WorldPosition.z < waterHeight) ? 1.0 : shoreFactor;
-	float shoreWetnessAlbedo = saturate(shoreFactorAlbedo * CS_WETNESS_SETTINGS.MaxShoreWetness);
+	float shoreWetnessAlbedo = saturate(shoreFactorAlbedo * SharedData::wetternessSettings.MaxShoreWetness);
 	float shoreWetnessDarkeningMask = shoreWetnessAlbedo * shoreWetnessAlbedo;
 	// This gate must remain uniform because model-space puddle normals use derivatives below.
-	const bool wetnessEnabled = (CS_WETNESS_SETTINGS.EnableWetnessEffects != 0);
+	const bool wetnessEnabled = (SharedData::wetternessSettings.EnableWetterness != 0);
 
 	[branch] if (wetnessEnabled)
 	{
@@ -1338,7 +1235,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		float raindropWetness = 0.0;
 		float rainContactVisible = 0.0;
 		float nonPuddleFilmMask = 1.0;
-		float postRainPuddleWaterStrength = max(0.0, CS_WETNESS_SETTINGS.PostRainPuddleWaterStrength);
+		float postRainPuddleWaterStrength = max(0.0, SharedData::wetternessSettings.PostRainPuddleWaterStrength);
 		// Packed control lane layout:
 		// - PackedPostRainControl[0..9]: post-rain spec boost (derived from Post-Rain Water Clarity)
 		// - PackedPostRainControl[10..19]: puddle sky/cubemap reflection scale
@@ -1349,7 +1246,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		// - PackedRainReflectionControl[20..29]: in-rain wet-film specular boost (derived from Rain Reflection Balance)
 		// - PackedRainReflectionControl[30]: occlusion projection validity flag
 		// - PackedRainReflectionControl[31]: restrict puddles to nearly horizontal mesh surfaces
-		uint packedPostRainControl = CS_WETNESS_SETTINGS.PackedPostRainControl;
+		uint packedPostRainControl = SharedData::wetternessSettings.PackedPostRainControl;
 #		if !defined(SKIN) && !defined(HAIR)
 		const bool preserveWetnessHighlights = (packedPostRainControl & (1u << 30)) != 0;
 #		else
@@ -1358,18 +1255,18 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		float postRainSpecBoostFromClarity = saturate((float)(packedPostRainControl & 0x3FFu) * (1.0 / 1023.0));
 		float puddleSkyReflectionScale = saturate((float)((packedPostRainControl >> 10) & 0x3FFu) * (1.0 / 1023.0));
 		float wetFilmRainingAmount = saturate((float)((packedPostRainControl >> 20) & 0x3FFu) * (1.0 / 1023.0));
-		uint packedRainReflectionControl = CS_WETNESS_SETTINGS.PackedRainReflectionControl;
+		uint packedRainReflectionControl = SharedData::wetternessSettings.PackedRainReflectionControl;
 		postRainCubemapGlareReductionFromClarity = saturate((float)(packedRainReflectionControl & 0x3FFu) * (1.0 / 1023.0));
 		float inRainCubemapSuppressionFromBalance = saturate((float)((packedRainReflectionControl >> 10) & 0x3FFu) * (1.0 / 1023.0));
 		float inRainFilmSpecularBoostFromBalance = saturate((float)((packedRainReflectionControl >> 20) & 0x3FFu) * (1.0 / 1023.0));
 		const bool hasOcclusionViewProj = (packedRainReflectionControl & (1u << 30)) != 0;
 		const bool restrictPuddleSlopes = (packedRainReflectionControl & (1u << 31)) != 0;
-		float wetnessDistanceFadeRange = max(1.0, asfloat(CS_WETNESS_SETTINGS.WetnessDistanceFadeRangePacked));
+		float wetnessDistanceFadeRange = max(1.0, asfloat(SharedData::wetternessSettings.WetnessDistanceFadeRangePacked));
 		float wetnessDistanceFade = lerp(1.0, 0.0, saturate(viewPosition.z / wetnessDistanceFadeRange));
-		float rainContactWetnessScale = max(0.0, CS_WETNESS_SETTINGS.RainContactWetnessScale);
+		float rainContactWetnessScale = max(0.0, SharedData::wetternessSettings.RainContactWetnessScale);
 #		if !defined(SKINNED) && defined(MODELSPACENORMALS)
 		float flatSurfacePuddleMask = 0.0;
-		bool needsPuddleSlope = CS_WETNESS_SETTINGS.PuddleWetness > 0.0;
+		bool needsPuddleSlope = SharedData::wetternessSettings.PuddleWetness > 0.0;
 #			if defined(SNOW_COVER)
 		needsPuddleSlope = needsPuddleSlope || SharedData::snowMeltSettings.enabled != 0;
 #			endif
@@ -1381,14 +1278,14 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 #		endif
 
 		// Calculate wetness angle and occlusion
-		float minWetnessValue = CS_WETNESS_SETTINGS.MinRainWetness;
+		float minWetnessValue = SharedData::wetternessSettings.MinRainWetness;
 		float minWetnessAngle = saturate(max(minWetnessValue, worldNormal.z));
 #		if !defined(MODELSPACENORMALS)
 		float rainSurfaceUpness = saturate(vertexNormal.z);
 #		else
 		float rainSurfaceUpness = saturate(worldNormal.z);
 #		endif
-		const float rainingAmount = saturate(CS_WETNESS_SETTINGS.Raining);
+		const float rainingAmount = saturate(SharedData::wetternessSettings.Raining);
 		const float inRainBlend = smoothstep(0.05, 0.35, rainingAmount);
 		const float wetFilmInRainBlend = max(inRainBlend, smoothstep(0.05, 0.35, wetFilmRainingAmount));
 		const float wetFilmPostRainBlend = 1.0 - smoothstep(0.02, 0.20, max(rainingAmount, wetFilmRainingAmount));
@@ -1403,7 +1300,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		vegetationFactor = dryingWeights.y;
 		dirtFactor = dryingWeights.z;
 		// Absorption classification only contributes to the two darkening channels.
-		[branch] if (CS_WETNESS_SETTINGS.WetDarkeningStrength != 0.0 || CS_WETNESS_SETTINGS.ShorePersistentDarkeningStrength != 0.0)
+		[branch] if (SharedData::wetternessSettings.WetDarkeningStrength != 0.0 || SharedData::wetternessSettings.ShorePersistentDarkeningStrength != 0.0)
 		{
 			float surfaceBrightness = dot(surfaceBaseColor, float3(0.299, 0.587, 0.114));
 			float surfaceMaxChannel = max(surfaceBaseColor.r, max(surfaceBaseColor.g, surfaceBaseColor.b));
@@ -1460,9 +1357,9 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		// Surface drying response should mainly act after rain has mostly stopped.
 		postRainBlend = 1.0 - smoothstep(0.02, 0.20, rainingAmount);
 		float surfaceDryingPower = 1.0;
-		float stoneDryingHours = clamp(CS_WETNESS_SETTINGS.StoneDryingMultiplier, 1.0, 24.0);
-		float dirtDryingHours = clamp(CS_WETNESS_SETTINGS.DirtDryingMultiplier, 1.0, 24.0);
-		float grassDryingHours = clamp(CS_WETNESS_SETTINGS.GrassDryingMultiplier, 1.0, 24.0);
+		float stoneDryingHours = clamp(SharedData::wetternessSettings.StoneDryingMultiplier, 1.0, 24.0);
+		float dirtDryingHours = clamp(SharedData::wetternessSettings.DirtDryingMultiplier, 1.0, 24.0);
+		float grassDryingHours = clamp(SharedData::wetternessSettings.GrassDryingMultiplier, 1.0, 24.0);
 		float stoneDryingPower = 24.0 / stoneDryingHours;
 		float dirtDryingPower = 24.0 / dirtDryingHours;
 		float grassDryingPower = 24.0 / grassDryingHours;
@@ -1488,7 +1385,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 
 		// Calculate raindrop effects
 		float4 raindropInfo = float4(0, 0, 1, 0);
-		float raindropRange = max(1.0, CS_WETNESS_SETTINGS.RaindropFxRange);
+		float raindropRange = max(1.0, SharedData::wetternessSettings.RaindropFxRange);
 		float maxRainDropDistance = raindropRange * raindropRange * 3.0;
 		float rainDropDistance = dot(viewPosition, viewPosition);
 		float distanceFadeout = saturate((1.0 - saturate(rainDropDistance / maxRainDropDistance)) * 3.0);
@@ -1496,11 +1393,11 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		float puddleRainExposure = 1.0;
 		const bool raindropFxActive =
 			rainSurfaceUpness > 0.05 &&
-			CS_WETNESS_SETTINGS.Raining > 0.0f &&
-			(CS_WETNESS_SETTINGS.EnableRaindropFx != 0) &&
+			SharedData::wetternessSettings.Raining > 0.0f &&
+			(SharedData::wetternessSettings.EnableRaindropFx != 0) &&
 			openSkyVisibility > 0.5 &&
 			(rainDropDistance < maxRainDropDistance);
-		const bool surfaceRainExposureNeeded = CS_WETNESS_SETTINGS.PuddleWetness != 0.0 ||
+		const bool surfaceRainExposureNeeded = SharedData::wetternessSettings.PuddleWetness != 0.0 ||
 		                                       (!preserveWetnessHighlights && wetFilmInRainBlend != 0.0);
 		// Drying film without puddles does not consume precipitation exposure; rain beads still do.
 		[branch] if (surfaceRainExposureNeeded || (raindropFxActive && vrWetternessDynamicDetailEnabled))
@@ -1510,13 +1407,13 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			const bool raindropOcclusionNeeded = raindropFxActive && vrWetternessDynamicDetailEnabled && inRainBlend > 0.0;
 			const bool shelterOcclusionNeeded = puddleOcclusionPhase * roofLikeMask > 1e-3;
 			if ((raindropOcclusionNeeded || shelterOcclusionNeeded) && hasOcclusionViewProj) {
-				float4 precipOcclusionTexCoord = mul(CS_WETNESS_SETTINGS.OcclusionViewProj, float4(input.WorldPosition.xyz, 1));
+				float4 precipOcclusionTexCoord = mul(SharedData::wetternessSettings.OcclusionViewProj, float4(input.WorldPosition.xyz, 1));
 				precipOcclusionTexCoord.y = -precipOcclusionTexCoord.y;
 				float2 precipOcclusionUV = precipOcclusionTexCoord.xy * 0.5 + 0.5;
 				float2 clampedPrecipOcclusionUV = saturate(precipOcclusionUV);
 				float2 occlusionOutsideDelta = abs(precipOcclusionUV - clampedPrecipOcclusionUV);
 				float occlusionDomainBlend = saturate(1.0 - max(occlusionOutsideDelta.x, occlusionOutsideDelta.y) * 8.0);
-				float precipOcclusionZ = CS_TEX_PRECIP_OCCLUSION.SampleLevel(SampColorSampler, clampedPrecipOcclusionUV, 0).x;
+				float precipOcclusionZ = Wetterness::TexPrecipOcclusion.SampleLevel(SampColorSampler, clampedPrecipOcclusionUV, 0).x;
 				float2 occlusionUvMargin = min(clampedPrecipOcclusionUV, 1.0 - clampedPrecipOcclusionUV);
 				float occlusionEdgeFade = saturate(min(occlusionUvMargin.x, occlusionUvMargin.y) * 16.0);
 				float occlusionValidity = occlusionDomainBlend * occlusionEdgeFade;
@@ -1543,19 +1440,19 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 
 			if (raindropFade > 0.0)
 #		if defined(SKINNED)
-				raindropInfo = CS_GET_RAIN_DROPS(input.ModelPosition.xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
+				raindropInfo = Wetterness::GetRainDrops(input.ModelPosition.xyz, SharedData::wetternessSettings.Time, worldNormal, raindropFade);
 #		elif defined(DEFERRED)
-				raindropInfo = CS_GET_RAIN_DROPS(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
+				raindropInfo = Wetterness::GetRainDrops(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, SharedData::wetternessSettings.Time, worldNormal, raindropFade);
 #		else
-				raindropInfo = CS_GET_RAIN_DROPS(!FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
+				raindropInfo = Wetterness::GetRainDrops(!FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, SharedData::wetternessSettings.Time, worldNormal, raindropFade);
 #		endif
 			raindropInfo.w *= raindropFade;
 		}
 		raindropWetness = raindropInfo.w;
 
 		// Calculate different wetness types
-		rainWetness = CS_WETNESS_SETTINGS.Wetness * minWetnessAngle * CS_WETNESS_SETTINGS.MaxRainWetness;
-		puddleWetness = CS_WETNESS_SETTINGS.PuddleWetness * minWetnessAngle;
+		rainWetness = SharedData::wetternessSettings.Wetness * minWetnessAngle * SharedData::wetternessSettings.MaxRainWetness;
+		puddleWetness = SharedData::wetternessSettings.PuddleWetness * minWetnessAngle;
 
 		// In-rain surface onset order:
 		// stone wets first, then dirt, then grass.
@@ -1575,7 +1472,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 #			if defined(HAIR)
 		characterWetnessScale = 0.8f;
 #			endif
-		rainWetness = CS_WETNESS_SETTINGS.SkinWetness * CS_WETNESS_SETTINGS.Wetness * characterWetnessScale;
+		rainWetness = SharedData::wetternessSettings.SkinWetness * SharedData::wetternessSettings.Wetness * characterWetnessScale;
 		float characterWetnessSpecular = saturate(rainWetness);
 #		endif
 
@@ -1589,7 +1486,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		// Keep puddle visual persistence decoupled from surface drying sliders.
 		// Puddle timing is controlled by the CPU puddle timeline (manual or weather-driven puddle hours).
 		puddleWetness = saturate(puddleWetness);
-		rainWetness = max(rainWetness, saturate(snowMeltWetness.x * CS_WETNESS_SETTINGS.MaxRainWetness));
+		rainWetness = max(rainWetness, saturate(snowMeltWetness.x * SharedData::wetternessSettings.MaxRainWetness));
 		puddleWetness = max(puddleWetness, snowMeltWetness.y);
 		// Trim residual low-end surface gloss so drying reaches a visibly dry endpoint.
 		float postRainDryCut = lerp(0.0, 0.08, postRainBlend);
@@ -1608,7 +1505,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			puddleWetness = 0.0;
 		}
 
-		float shoreWetness = shoreFactor * CS_WETNESS_SETTINGS.MaxShoreWetness;
+		float shoreWetness = shoreFactor * SharedData::wetternessSettings.MaxShoreWetness;
 		float rainContactMask = saturate(rainFilmWetness * wetnessDistanceFade);
 		float rainContactSlopeMask = smoothstep(0.32, 0.95, rainSurfaceUpness);
 		float rainContactBase = saturate(rainContactMask * rainContactSlopeMask);
@@ -1636,7 +1533,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 #		if !defined(SKINNED)
 		const bool puddleRuntimeActive = puddleAllowed && puddleWetness > 0.0 && wetnessDistanceFade > 0.0;
 		if (puddleRuntimeActive) {
-			float puddleMaxAngleSafe = max(CS_WETNESS_SETTINGS.PuddleMaxAngle, 1e-3);
+			float puddleMaxAngleSafe = max(SharedData::wetternessSettings.PuddleMaxAngle, 1e-3);
 			float puddleSlopeMask;
 			[branch] if (restrictPuddleSlopes)
 			{
@@ -1654,32 +1551,32 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			}
 			// Slope gate is exact: if this is zero, downstream puddle/noise terms are guaranteed to be zero.
 			if (puddleSlopeMask > 0.0) {
-				[branch] if (CS_WETNESS_SETTINGS.PuddleMaskMode == Wetterness::PUDDLE_MASK_SIMPLE)
+				[branch] if (SharedData::wetternessSettings.PuddleMaskMode == Wetterness::PUDDLE_MASK_SIMPLE)
 				{
 					puddleFootprintMask = puddleSlopeMask;
 					puddle = puddleWetness * puddleSlopeMask;
 				}
 				else
 				{
-					float puddleRadiusSafe = max(CS_WETNESS_SETTINGS.PuddleRadius, 1e-3);
+					float puddleRadiusSafe = max(SharedData::wetternessSettings.PuddleRadius, 1e-3);
 					float puddleRadiusT = saturate((puddleRadiusSafe - puddleRadiusMin) / max(1e-3, puddleRadiusMax - puddleRadiusMin));
 					float puddleFootprintT = sqrt(puddleRadiusT);
 					float puddleFootprintThreshold = lerp(0.72, 0.20, puddleFootprintT);
 					float puddleFootprintSoftness = lerp(0.08, 0.22, puddleFootprintT);
 
-					float puddleLayoutSafe = clamp(CS_WETNESS_SETTINGS.PuddleLayout, 0.3, 10.0);
+					float puddleLayoutSafe = clamp(SharedData::wetternessSettings.PuddleLayout, 0.3, 10.0);
 					float3 puddleCoordsBase = ((input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz) * 0.5 + 0.5) * 0.01;
 					float layoutT = saturate((puddleLayoutSafe - 0.3) / 9.7);
 					float layoutFrequency = lerp(0.75, 2.10, layoutT);
 					float puddleNoiseSignal = Wetterness::GetPuddleNoiseSignal(
 						puddleCoordsBase, puddleLayoutSafe, layoutT, layoutFrequency,
-						CS_WETNESS_SETTINGS.PuddleMaskMode, SampColorSampler);
+						SharedData::wetternessSettings.PuddleMaskMode, SampColorSampler);
 					float puddleSignal = puddleNoiseSignal;
 					float puddleRadiusGate = smoothstep(
 						puddleFootprintThreshold - puddleFootprintSoftness,
 						puddleFootprintThreshold + puddleFootprintSoftness,
 						puddleNoiseSignal);
-					puddleSignal = puddleSignal * ((minWetnessAngle / puddleMaxAngleSafe) * CS_WETNESS_SETTINGS.MaxPuddleWetness * 0.25) + 0.5;
+					puddleSignal = puddleSignal * ((minWetnessAngle / puddleMaxAngleSafe) * SharedData::wetternessSettings.MaxPuddleWetness * 0.25) + 0.5;
 					float puddleBlend = puddleWetness;
 					puddleFootprintMask = puddleRadiusGate * puddleSlopeMask;
 					puddle = puddleSignal * puddleBlend * puddleSlopeMask * puddleRadiusGate;
@@ -1699,7 +1596,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		wetPuddleSpecular = lerp(wetPuddleSpecular, wetPuddleSpecular * shoreFactor, input.WorldPosition.z < waterHeight);
 		// Thin rain-contact sheen: broad enough to show wet ground and raindrop hits,
 		// but kept separate from standing-water puddles.
-		float wetFilmFloorScale = max(0.0, CS_WETNESS_SETTINGS.WetFilmSpecularFloorScale);
+		float wetFilmFloorScale = max(0.0, SharedData::wetternessSettings.WetFilmSpecularFloorScale);
 		float wetFilmSpecular = rainContactVisible;
 		[branch] if (rainContactVisible != 0.0 && !preserveWetnessHighlights)
 		{
@@ -1728,9 +1625,9 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			// Keep post-rain readability focused on puddles rather than a broad uniform sheen.
 			wetFilmSpecular *= lerp(1.0, 0.28, wetFilmPostRainBlend);
 		}
-		// Match the legacy Wetness Effects shore mask: no extra height or slope gate.
+		// Shore reflections use the shoreline mask without a puddle slope gate.
 		float shoreWetnessSpecular = saturate(shoreWetness);
-		float puddleWaterThreshold = lerp(CS_WETNESS_SETTINGS.PuddleMinWetness, CS_WETNESS_SETTINGS.PuddleMinWetness * 0.8, inRainBlend);
+		float puddleWaterThreshold = lerp(SharedData::wetternessSettings.PuddleMinWetness, SharedData::wetternessSettings.PuddleMinWetness * 0.8, inRainBlend);
 		float puddleWaterStart = min(puddleWaterThreshold, 0.98);
 		float puddleWaterFull = lerp(0.78, 0.88, inRainBlend);
 		puddleWaterFull = min(max(puddleWaterFull, puddleWaterStart + 0.08), 1.0);
@@ -1822,7 +1719,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		wetnessGlossinessSpecular = saturate(wetnessGlossinessSpecular * lerp(1.0, 1.90, deepPuddleMask));
 
 		// Update flatness and normal calculations
-		float flatnessAmount = smoothstep(max(CS_WETNESS_SETTINGS.PuddleMaxAngle, 0.0), 1.0, minWetnessAngle);
+		float flatnessAmount = smoothstep(max(SharedData::wetternessSettings.PuddleMaxAngle, 0.0), 1.0, minWetnessAngle);
 		float puddleMinWetness = puddleWaterThreshold;
 		float puddleFlatness = smoothstep(puddleMinWetness, 1.0, wetPuddleSpecular);
 		float rainFilmFlatness = smoothstep(0.04, 0.22, wetFilmSpecularNonPuddle) * wetFilmInRainBlend * 0.16;
@@ -1837,7 +1734,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		raindropRippleMask = smoothstep(0.0025, 0.04, raindropRippleSlopeSqr);
 		if (any(raindropInfo.xyz != float3(0, 0, 1))) {
 			float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(1.0, flatnessAmount, 0.8)));
-			wetnessNormal = CS_REORIENT_NORMAL(rippleNormal, wetnessNormal);
+			wetnessNormal = NormalBlending::Reorient(rippleNormal, wetnessNormal);
 		}
 
 		if (preserveWetnessHighlights)
@@ -1849,7 +1746,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			// but reduce "milky white" highlights when viewed close to horizontal.
 			float wetnessViewNdotV = saturate(abs(dot(wetnessNormal, viewDirection)));
 			float wetHighlightMask = smoothstep(0.03, 0.18, wetFilmNonPuddleSpecular);
-			float wetHighlightReduction = max(0.25, CS_WETNESS_SETTINGS.WetHighlightReduction);
+			float wetHighlightReduction = max(0.25, SharedData::wetternessSettings.WetHighlightReduction);
 			float highlightReductionT = saturate((wetHighlightReduction - 1.0) / 9.0);
 			float highlightReductionCurve = (highlightReductionT * highlightReductionT) * wetHighlightMask;
 			float highlightRelaxT = saturate((1.0 - wetHighlightReduction) / 0.75) * wetHighlightMask;
@@ -1901,7 +1798,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			waterRoughnessSpecular = lerp(waterRoughnessSpecular,
 				Wetterness::GetRainFilmRoughness(surfaceRoughness, wetFilmFloorScale), rainFilmWeight);
 			wetnessLightingStrength = lerp(wetnessLightingStrength, saturate(wetnessGlossinessSpecular), rainFilmWeight);
-			filmHighlightReduction = Wetterness::GetRainFilmHighlightReduction(CS_WETNESS_SETTINGS.WetHighlightReduction,
+			filmHighlightReduction = Wetterness::GetRainFilmHighlightReduction(SharedData::wetternessSettings.WetHighlightReduction,
 				rainFilmWeight * saturate(wetFilmSpecularNonPuddle));
 		}
 #		endif
@@ -1946,10 +1843,9 @@ void ApplyWetnessDarkening(
 	float rainDarkeningAbsorption,
 	float shoreDarkeningAbsorption)
 {
-	// Persistent dry shoreline darkening uses the same shore wetness/range mask
-	// as legacy Wetness Effects, but remains available when rain runtime is dry.
+	// The shoreline mask also applies when the rain film is dry.
 	float shorePersistentDarkeningMask = shoreWetnessDarkeningMask;
-	float shorePersistentDarkeningStrength = max(0.0, CS_WETNESS_SETTINGS.ShorePersistentDarkeningStrength);
+	float shorePersistentDarkeningStrength = max(0.0, SharedData::wetternessSettings.ShorePersistentDarkeningStrength);
 	shorePersistentDarkeningStrength = (shorePersistentDarkeningStrength < 1e-5) ? 0.0 : shorePersistentDarkeningStrength;
 	const bool shorePersistentDarkeningEnabled = shorePersistentDarkeningStrength > 1e-4 && shorePersistentDarkeningMask > 1e-4;
 	[branch] if (wetnessEnabled || shorePersistentDarkeningEnabled)
@@ -1968,7 +1864,7 @@ void ApplyWetnessDarkening(
 #		elif defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX)
 		porosity = lerp(porosity, 0.0, saturate(sqrt(envMask)));
 #		endif
-		float wetDarkeningStrength = max(0.0, CS_WETNESS_SETTINGS.WetDarkeningStrength);
+		float wetDarkeningStrength = max(0.0, SharedData::wetternessSettings.WetDarkeningStrength);
 		float lodSafeWetDarkeningFade = 1.0;
 		float viewDistance = abs(viewPosition.z);
 		lodSafeWetDarkeningFade = 1.0 - smoothstep(4096.0, 12288.0, viewDistance);
@@ -2085,7 +1981,7 @@ WetnessDirectLightState CreateWetnessDirectLightState(
 	// The climate night weight preserves daytime shading even under dark weather.
 	// At night, protection must persist as animated ripple slopes cross zero.
 	const float darkRippleMask = saturate(raindropRippleMask * pointLightDarkness);
-	state.pointLightHighlightReduction = saturate(CS_WETNESS_SETTINGS.NightFactor * pointLightDarkness);
+	state.pointLightHighlightReduction = saturate(SharedData::wetternessSettings.NightFactor * pointLightDarkness);
 	state.pointLightRoughness = Wetterness::GetPointLightRoughness(
 		state.roughness, darkRippleMask, state.pointLightHighlightReduction);
 	state.pointLightHighlightReduction = max(state.pointLightHighlightReduction, filmHighlightReduction);
@@ -2194,7 +2090,7 @@ WetnessLightingState CreateWetnessLightingState(
 
 	[branch] if (wetLightingVisible)
 	{
-		WetReflectionParams wetReflectionParams = CreateWetReflectionParams(CS_WETNESS_SETTINGS.WetIndirectSpecularScale);
+		WetReflectionParams wetReflectionParams = CreateWetReflectionParams(SharedData::wetternessSettings.WetIndirectSpecularScale);
 		if (postRainOverridePhase > 1e-4) {
 			// Post-rain puddles keep the general Wet Reflection scale as the baseline.
 			// The post-rain controls only bias that baseline up or down.
@@ -2331,18 +2227,6 @@ void ApplyWetnessDirectLightingOutput(
 	EvaluateWetnessLighting(wetDirectLightState.normal, lightContext, roughness, params, lightingOutput);
 	ApplyVRLightingAuxiliaryOutputWeight(lightingOutput, baseLightingOutput, wetDirectLightState.detailWeight);
 }
-#	elif defined(WETNESS_EFFECTS)
-void ApplyWetnessDirectLightingOutput(
-	inout DirectLightingOutput lightingOutput,
-	float3 wetnessNormal,
-	DirectContext lightContext,
-	float wetRoughness,
-	float detailWeight)
-{
-	DirectLightingOutput baseLightingOutput = lightingOutput;
-	EvaluateWetnessLighting(wetnessNormal, lightContext, wetRoughness, lightingOutput);
-	ApplyVRLightingAuxiliaryOutputWeight(lightingOutput, baseLightingOutput, detailWeight);
-}
 #	endif
 
 #	if defined(FUR_SHELLS) && !defined(FUR_SHELLS_DEPTH)
@@ -2363,25 +2247,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
 	float screenNoise = Random::InterleavedGradientNoise(Stereo::EyeStableNoiseCoord(input.Position.xy, SharedData::BufferDim.xy), SharedData::FrameCount);
-#	if defined(VR)  // shader detail foveation
 	float vrAuxDetailWeight = GetVRLightingAuxiliaryDetailWeight(screenUV, eyeIndex);
 	bool vrAuxDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrAuxDetailWeight);
-#		if defined(WETTERNESS)
+#	if defined(WETTERNESS)
 	float vrWetternessDynamicDetailWeight = GetVRWetternessDynamicDetailWeight(screenUV, eyeIndex);
 	bool vrWetternessDynamicDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrWetternessDynamicDetailWeight);
 	float vrWetnessDirectDetailWeight = min(vrAuxDetailWeight, vrWetternessDynamicDetailWeight);
 	bool vrWetnessDirectDetailEnabled = ShouldEvaluateVRFoveatedDetail(vrWetnessDirectDetailWeight);
-#		endif
-#	else  // !defined(VR)
-	const float vrAuxDetailWeight = 1.0f;
-	const bool vrAuxDetailEnabled = vrAuxDetailWeight > 0.0f;
-#		if defined(WETTERNESS)
-	const float vrWetternessDynamicDetailWeight = 1.0;
-	const bool vrWetternessDynamicDetailEnabled = true;
-	const float vrWetnessDirectDetailWeight = 1.0;
-	const bool vrWetnessDirectDetailEnabled = true;
-#		endif
-#	endif  // defined(VR)
+#	endif
 
 #	if defined(DEFERRED)
 	const bool inWorld = true;
@@ -2679,10 +2552,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (SharedData::extendedMaterialSettings.EnableParallax && (PBRFlags & PBR::Flags::HasDisplacement) != 0)
 	{
 		PBRParallax = parallaxDepthEnabled;
-#				if defined(VR)
 		// Size-based retention is applied per light; interlayer shadows retain full strength.
 		pbrParallaxShadowFade = ExtendedMaterials::GetVRParallaxShadowFade(viewPosition.z, (PBRFlags & PBR::Flags::InterlayerParallax) != 0);
-#				endif
 		[branch] if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
 		{
 			displacementParams.HeightScale *= PBRParams1.y;
@@ -2983,11 +2854,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(DETAIL_MAPS) && !defined(MODELSPACENORMALS) && !defined(LANDSCAPE) && !defined(FUR_SHELLS)
 	float3 detailPosition = input.WorldPosition.xyz;
-#		if defined(VR)
 	// Both eyes use the head center so distance fading agrees across stereo views.
 	detailPosition += FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
 	                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
-#		endif
 	DetailMaps::Detail detailSample = DetailMaps::GetDetail(uv, length(detailPosition));
 	baseColor.xyz *= detailSample.Albedo;
 	normal.xyz = DetailMaps::ApplyNormal(normal.xyz, detailSample);
@@ -3037,7 +2906,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const bool hasSkinExtra = Skin::skinMaterialFlags.x > 0.5;
 	const bool hasSkinWetness = Skin::skinMaterialFlags.y > 0.5;
 	const float skinBodyTiling = Skin::skinMaterialFlags.z >= 2.0 ? 1.0 : skinData.skinDetailParams.y;
-#		if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
+#		if defined(WETTERNESS)
 	const bool skinNeedsWetness = skinData.physicalParams.w > 0 && skinData.wetResponse > 0 &&
 	                              (Skin::skinPerGeometry.x > 0 || Skin::skinPerGeometry.y > 0 || skinData.skinParams2.y > 0);
 #		else
@@ -3050,8 +2919,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			skinExtra = Skin::TexSkinExtra.Sample(SampColorSampler, uv);
 		if (Skin::skinMaterialFlags.w > 0.5 && skinData.sssParams.w > 0 && skinData.sssParams.x > 0)
 			skinThickness = 1 - saturate(Skin::TexSkinThickness.Sample(SampColorSampler, uv).x);
-#		if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
-		if (hasSkinWetness && skinData.physicalParams.w > 0 && skinData.wetResponse > 0 && (skinNeedsWetness || CS_WETNESS_SETTINGS.EnableWetnessEffects != 0)) {
+#		if defined(WETTERNESS)
+		if (hasSkinWetness && skinData.physicalParams.w > 0 && skinData.wetResponse > 0 && (skinNeedsWetness || SharedData::wetternessSettings.EnableWetterness != 0)) {
 			skinWetnessNormal = Skin::TexSkinWetness.Sample(SampColorSampler, uv);
 			// Opaque grayscale/red masks store wetness in red; packed normals use alpha.
 			bool grayscale = Skin::skinMaterialFlags.y > 1.5 || (skinWetnessNormal.a >= 0.99 &&
@@ -3166,16 +3035,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3x3 tbnTr = ReconstructTBN(input.WorldPosition.xyz, worldNormal, screenUV);
 #	else
 	float3 worldNormal = SafeNormalize3(mul(tbn, normal.xyz), float3(0.0, 0.0, 1.0));
-#		if defined(TREE_ANIM) && !defined(VR)
-#			if defined(SNOW_COVER)
-#				define TREE_SNOW_COVERAGE_NORMAL
-	// Snow coverage must not inherit the camera-facing lighting adjustment.
-	float3 treeSnowCoverageNormal = worldNormal;
-#			endif
-	float3 viewNormal = SafeNormalize3(FrameBuffer::WorldToView(worldNormal, false, eyeIndex), float3(0.0, 0.0, 1.0));
-	viewNormal = float3(viewNormal.xy, -abs(viewNormal.z));
-	worldNormal = SafeNormalize3(FrameBuffer::ViewToWorld(viewNormal, false, eyeIndex), worldNormal);
-#		elif defined(TREE_ANIM)
+#		if defined(TREE_ANIM)
 	// VR must keep tree normals eye/view independent. If foliage is too dark,
 	// tune foliage SSS in world/light space instead, e.g. controlled -NdotL/abs(NdotL).
 #		endif
@@ -3234,12 +3094,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(LODOBJECTSHD)
 	projWeight += (-0.5 + input.Color.w) * 2.5;
 #		endif  // LODOBJECTSHD
-#		if defined(TREE_SNOW_COVERAGE_NORMAL)
-	float treeSnowProjWeight = -ProjectedUVParams.x * projNoise + (dot(treeSnowCoverageNormal, texProj) * vertexAlpha - ProjectedUVParams.w);
-#			if defined(LODOBJECTSHD)
-	treeSnowProjWeight += (-0.5 + input.Color.w) * 2.5;
-#			endif
-#		endif
 #		if defined(SPARKLE)
 	if (projWeight < 0)
 		discard;
@@ -3247,9 +3101,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	rawBaseColor = Triplanar::SampleStochasticBias(TexColorSampler, SampColorSampler, projWorldPos, triWeights, ProjectedUVParams2.y, SharedData::MipBias, triNoise, projGradientPosition);
 	baseColor = float4(Color::Diffuse(rawBaseColor.rgb), rawBaseColor.a);
 	worldNormal.xyz = projectedNormal;
-#			if defined(TREE_SNOW_COVERAGE_NORMAL)
-	treeSnowCoverageNormal = worldNormal;
-#			endif
 #		elif !defined(FACEGEN) && !defined(MULTI_LAYER_PARALLAX) && !defined(PARALLAX) && !defined(SPARKLE)
 	if (ProjectedUVParams3.w > 0.5) {
 		float diffuseNormalScale = ProjectedUVParams3.x * ProjectedUVParams.z;
@@ -3260,9 +3111,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		bool projectedTextureIsSRGB = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ProjectedTextureIsSRGB) != 0;
 		float3 projBaseColor = Color::ProjectedTextureColor(Triplanar::SampleStochastic(TexProjDiffuseSampler, SampProjDiffuseSampler, projWorldPos, triWeights, diffuseNormalScale, triNoise, projGradientPosition).xyz, projectedTextureIsSRGB) * Color::ColorToLinear(ProjectedUVParams2.xyz);
 		projectedMaterialWeight = smoothstep(0, 1, 5 * (0.1 + projWeight));
-#			if defined(TREE_SNOW_COVERAGE_NORMAL)
-		const float treeSnowMaterialWeight = smoothstep(0, 1, 5 * (0.1 + treeSnowProjWeight));
-#			endif
 #			if defined(TRUE_PBR)
 		projBaseColor = max(0, projBaseColor.xyz * MaterialObjectRGBScale.xyz);
 		rawRMAOS.xyw = lerp(rawRMAOS.xyw, float3(ParallaxOccData.x, 0, ParallaxOccData.y), projectedMaterialWeight);
@@ -3278,18 +3126,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (SharedData::IsLODBlendingEnabled())
 			projBaseColor.xyz = Color::CategoryGamma(projBaseColor.xyz, SharedData::lodBlendingSettings.LODObjectSnowGamma) * SharedData::lodBlendingSettings.LODObjectSnowBrightness;
 #			endif  // LOD_BLENDING
-		if (projectedMaterialWeight > 0
-#			if defined(TREE_SNOW_COVERAGE_NORMAL)
-			|| treeSnowMaterialWeight > 0
-#			endif
-		) {
+		if (projectedMaterialWeight > 0) {
 			float3 projectedWorldNormal = SafeNormalize3(Triplanar::TransformStochasticNormal(finalProjNormal, tbnTr[2], triWeights, triNoise), tbnTr[2]);
-#			if defined(TREE_SNOW_COVERAGE_NORMAL)
-			if (treeSnowMaterialWeight > 0)
-				treeSnowCoverageNormal = SafeNormalize3(lerp(treeSnowCoverageNormal, projectedWorldNormal, treeSnowMaterialWeight), treeSnowCoverageNormal);
-			if (projectedMaterialWeight > 0)
-#			endif
-				worldNormal = SafeNormalize3(lerp(worldNormal, projectedWorldNormal, projectedMaterialWeight), worldNormal);
+			worldNormal = SafeNormalize3(lerp(worldNormal, projectedWorldNormal, projectedMaterialWeight), worldNormal);
 		}
 		baseColor.xyz = lerp(baseColor.xyz, projBaseColor, projectedMaterialWeight);
 
@@ -3331,9 +3170,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			const float normalBlend = TerrainBlending::GetObjectNormalBlend(buriedDepth, SharedData::terrainBlendingSettings.BlendStrength);
 			worldNormal = SafeNormalize3(lerp(worldNormal, float3(0, 0, 1), normalBlend), float3(0, 0, 1));
-#		if defined(TREE_SNOW_COVERAGE_NORMAL)
-			treeSnowCoverageNormal = SafeNormalize3(lerp(treeSnowCoverageNormal, float3(0, 0, 1), normalBlend), float3(0, 0, 1));
-#		endif
 #		if defined(LIGHT_LIMIT_FIX)
 			const float surfaceDepth = viewPosition.z - buriedDepth;
 			if (surfaceDepth > LightLimitFix::GetContactShadowMinSceneDepth())
@@ -3357,13 +3193,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(CS_SKIN_SHADING)
-#		if (defined(WETTERNESS) || defined(WETNESS_EFFECTS))
+#		if defined(WETTERNESS)
 	float3 skinWetNormal = worldNormal.xyz;
 	float skinWetness = 0.0f;
 #		endif
 	[branch] if (skinEnabled && (skinData.skinDetailParams.w > 0 || skinNeedsWetness))
 	{
-#		if (defined(WETTERNESS) || defined(WETNESS_EFFECTS))
+#		if defined(WETTERNESS)
 		float2 wetUV = uv * skinBodyTiling;
 		float2 dynamicWet = Skin::GetWetness(input.WorldPosition.z + FrameBuffer::CameraPosAdjust[eyeIndex].z, worldNormal.xyz);
 		skinWetness = skinNeedsWetness ? Skin::PerlinNoise(wetUV, skinData.wetParams.x, skinData.wetParams.y, skinData.wetParams.z, clamp(dynamicWet.x + dynamicWet.y + skinData.skinParams2.y, 0.f, 2.f)) * skinWetMask : 0;
@@ -3391,7 +3227,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				worldNormal.xyz = SafeNormalize3(mul(tbn, combinedTangentNormal), worldNormal.xyz);
 			}
 		}
-#		if (defined(WETTERNESS) || defined(WETNESS_EFFECTS))
+#		if defined(WETTERNESS)
 		if (skinWetness > 0.0f) {
 			float3 wetNormal = heightWetNormal;
 			if (hasSkinWetness) {
@@ -3681,11 +3517,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float porosity = 1.0;
 
 #	if defined(SKYLIGHTING)
-#		if defined(VR)
 	float3 positionMSSkylight = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#		else
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#		endif
 #		if !defined(DEFERRED) && defined(DYNAMIC_CUBEMAPS)
 	// Later snow and hair shading can change the normal; both probe heights must use the same bias.
 	const float3 skylightingSampleNormal = worldNormal;
@@ -3784,9 +3616,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(TREE_ANIM)
 			snowNormal = normalize(snowNormal + float3(0, 0, SnowCover::FoliageNormalBias));
 			float3 treeSnowNormal = snowNormal;
-#			if defined(TREE_SNOW_COVERAGE_NORMAL)
-			snowNormal = SafeNormalize3(treeSnowCoverageNormal + float3(0, 0, SnowCover::FoliageNormalBias), treeSnowCoverageNormal);
-#			endif
 			if (SharedData::snowCoverSettings.AffectTreeTint && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::NoFoliageTint))
 				SnowCover::ApplyFoliageColor(material.BaseColor, snowEnvironment);
 #		elif defined(DO_ALPHA_TEST)
@@ -3830,7 +3659,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				snowOcclusion, input.WorldPosition.z - waterHeight, snowViewDist, rooftopLift, snowEnvironment);
 #		endif
 #		if defined(WETTERNESS) && !defined(SKIN) && !defined(HAIR) && !defined(SKINNED)
-				[branch] if (SharedData::snowMeltSettings.enabled && CS_WETNESS_SETTINGS.EnableWetnessEffects && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::NoSnowMelt))
+				[branch] if (SharedData::snowMeltSettings.enabled && SharedData::wetternessSettings.EnableWetterness && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::NoSnowMelt))
 				{
 					float dryRoughness = material.Roughness;
 #			if !defined(TRUE_PBR)
@@ -3879,8 +3708,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	}
 #	endif  // SNOW_COVER
-	float waterRoughnessSpecular = 1;
-#	if defined(CS_SKIN) && (defined(WETTERNESS) || defined(WETNESS_EFFECTS))
+#	if defined(CS_SKIN) && defined(WETTERNESS)
 	float actorWetness = 0;
 	[branch] if (SharedData::skinData.skinParams.w > 0 && SharedData::skinData.physicalParams.w > 0)
 	{
@@ -3965,112 +3793,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float postRainOverridePhase = wetnessSurface.postRainOverridePhase;
 	float postRainPuddleReflectionOverrideScale = wetnessSurface.postRainPuddleReflectionOverrideScale;
 	float postRainCubemapGlareReductionFromClarity = wetnessSurface.postRainCubemapGlareReductionFromClarity;
-	waterRoughnessSpecular = wetnessSurface.roughnessSpecular;
+	const float waterRoughnessSpecular = wetnessSurface.roughnessSpecular;
 	const bool wetnessEnabled = wetnessSurface.enabled > 0.0;
-#	elif defined(WETNESS_EFFECTS)
-	// Initialize wetness parameters
-	float wetness = 0.0;
-	float3 wetnessNormal = vertexNormal.xyz;
-
-	// Calculate shore wetness factors
-	float wetnessDistToWater = abs(input.WorldPosition.z - waterHeight);
-	float shoreFactor = saturate(1.0 - (wetnessDistToWater / SharedData::wetnessEffectsSettings.ShoreRange));
-	float shoreFactorAlbedo = (input.WorldPosition.z < waterHeight) ? 1.0 : shoreFactor;
-
-	// Calculate wetness angle and occlusion
-	float minWetnessValue = SharedData::wetnessEffectsSettings.MinRainWetness;
-	float minWetnessAngle = saturate(max(minWetnessValue, vertexNormal.z));
-#		if defined(SKYLIGHTING)
-	float wetnessOcclusion = inWorld ? saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1))) : 0.0;
-#		else
-	float wetnessOcclusion = inWorld;
-#		endif
-	float flatnessAmount = smoothstep(SharedData::wetnessEffectsSettings.PuddleMaxAngle, 1.0, minWetnessAngle);
-	// Calculate raindrop effects
-	float4 raindropInfo = float4(0, 0, 1, 0);
-	bool shouldCalculateRaindrops = (worldNormal.z > 0.0) &&
-	                                (SharedData::wetnessEffectsSettings.Raining > 0.0) &&
-	                                (SharedData::wetnessEffectsSettings.EnableRaindropFx) &&
-	                                (wetnessOcclusion > 0.5);
-
-	if (shouldCalculateRaindrops && CanEvaluateSurfaceRainDrops(input)) {
-#		if defined(SKINNED)
-		float3 ripplePosition = input.ModelPosition.xyz;
-#		elif defined(DEFERRED)
-		float3 ripplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
-#		else
-		float3 ripplePosition = !FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
-#		endif
-		raindropInfo = CS_GET_RAIN_DROPS(ripplePosition, SharedData::wetnessEffectsSettings.Time, wetnessNormal, flatnessAmount);
-	}
-
-	// Calculate different wetness types
-	float rainWetness = SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness;
-	rainWetness = max(rainWetness, raindropInfo.w);
-
-#		if defined(SKIN) || defined(HAIR)
-	rainWetness = SharedData::wetnessEffectsSettings.SkinWetness * SharedData::wetnessEffectsSettings.Wetness;
-#		endif
-
-	float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
-	wetness = max(shoreWetness, rainWetness);
-
-	// Calculate puddle effects
-	float puddleWetness = SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle;
-	float puddle = wetness;
-
-#		if !defined(SKINNED) && !defined(SKIN)
-	if (wetness > 0.0 || puddleWetness > 0.0) {
-		float3 puddleCoords = ((input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz) * 0.5 + 0.5) * 0.01 / SharedData::wetnessEffectsSettings.PuddleRadius;
-		puddle = Random::perlinNoise(puddleCoords) * 0.5 + 0.5;
-		puddle = puddle * ((minWetnessAngle / SharedData::wetnessEffectsSettings.PuddleMaxAngle) * SharedData::wetnessEffectsSettings.MaxPuddleWetness * 0.25) + 0.5;
-		puddle *= lerp(wetness, puddleWetness, saturate(puddle - 0.25));
-	}
-#		endif
-
-	// Apply occlusion and distance factors
-	puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
-	wetnessNormal = lerp(worldNormal.xyz, wetnessNormal, saturate(puddle));
-
-	// Calculate wetness glossiness factors
-	float wetnessGlossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
-	wetnessGlossinessAlbedo *= wetnessGlossinessAlbedo;
-
-	float wetnessGlossinessSpecular = puddle;
-	if (input.WorldPosition.z < waterHeight) {
-		wetnessGlossinessSpecular *= shoreFactor;
-	}
-
-	// Update flatness and normal calculations
-	flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, wetnessGlossinessSpecular);
-
-	// Ripple normals can remain active even when the splotch channel is zero.
-	[branch] if (any(raindropInfo.xyz != float3(0, 0, 1)))
-	{
-		float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(flatnessAmount, 1.0, 0.5)));
-		wetnessNormal = CS_REORIENT_NORMAL(rippleNormal, wetnessNormal);
-	}
-
-	// Minimum roughness prevents an extreme retroreflective peak (NdotH→1) for near-zero
-	// roughness puddles. Real water has ripples and surface tension that keep it from being
-	// optically perfect; the ripple normal map adds micro-variation but GGX still peaks
-	// sharply without this floor.
-	static const float wetnessMinPuddleRoughness = 0.05;
-#		if defined(CS_SKIN_SHADING)
-	if (skinEnabled) {
-		wetnessGlossinessAlbedo *= skinWetMask;
-		wetnessGlossinessSpecular *= skinWetMask;
-		wetnessNormal = SafeNormalize3(lerp(worldNormal.xyz, wetnessNormal, skinWetMask), worldNormal.xyz);
-	}
-#		endif
-#		if defined(CS_SKIN)
-	wetnessGlossinessSpecular = max(wetnessGlossinessSpecular, actorWetness);
-#			if defined(CS_SKIN_SHADING)
-	if (actorWetness > 0)
-		wetnessNormal = SafeNormalize3(NormalBlending::Reorient(wetnessNormal, skinWetNormal, worldNormal.xyz), skinWetNormal);
-#			endif
-#		endif
-	waterRoughnessSpecular = max(saturate(1.0 - wetnessGlossinessSpecular), wetnessMinPuddleRoughness);
 #	endif
 
 	float llDirLightMult = Color::UseLinearLightingColorAdjustments() && !SharedData::linearLightingSettings.isDirLightLinear && !SharedData::InInterior ? SharedData::linearLightingSettings.dirLightMult : 1.0f;
@@ -4165,7 +3889,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
-#		if defined(VR) && defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(FACEGEN) && !defined(PARALLAX) && !defined(EMAT_ENVMAP)
+#		if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(FACEGEN) && !defined(PARALLAX) && !defined(EMAT_ENVMAP)
 	float shadowDistanceFade = inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0 && PBRParallax ? pbrParallaxShadowFade : 1.0;
 	ExtendedMaterials::VRParallaxShadowContext pbrParallaxShadowContext = ExtendedMaterials::PrepareVRParallaxShadowContext(shadowDistanceFade, displacementParams, uvOriginal_ddx, uvOriginal_ddy);
 #		endif
@@ -4200,9 +3924,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
 			float shadowFade = pbrParallaxShadowFade;
-#			if defined(VR)
 			shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, dirLightDirectionTS);
-#			endif
 			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
 		}
 #		endif  // LANDSCAPE
@@ -4372,10 +4094,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 #	if defined(WETTERNESS)
 	ApplyWetnessDirectLightingOutput(dirLightOutput, dirLightContext, wetnessLightingState.directLightState, false);
-#	elif defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1 && vrAuxDetailEnabled) {
-		ApplyWetnessDirectLightingOutput(dirLightOutput, wetnessNormal, dirLightContext, waterRoughnessSpecular, vrAuxDetailWeight);
-	}
 #	endif
 
 	lightsDiffuseColor += dirLightOutput.diffuse;
@@ -4450,10 +4168,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 #			if defined(WETTERNESS)
 		ApplyWetnessDirectLightingOutput(pointLightOutput, pointLightContext, wetnessLightingState.directLightState, true);
-#			elif defined(WETNESS_EFFECTS)
-		if (waterRoughnessSpecular < 1 && vrAuxDetailEnabled) {
-			ApplyWetnessDirectLightingOutput(pointLightOutput, wetnessNormal, pointLightContext, waterRoughnessSpecular, vrAuxDetailWeight);
-		}
 #			endif
 		lightsDiffuseColor += pointLightOutput.diffuse;
 		lightsSpecularColor += pointLightOutput.specular;
@@ -4473,11 +4187,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const bool contactShadowsEnabled = SharedData::lightLimitFixSettings.ContactShadowFlags != 0;
 	uint contactShadowOffset = 0;
 	uint contactShadowCount = 0;
+	uint2 contactShadowFilter = 0;
 	bool hasContactShadowRange = false;
 	float contactShadowNoise = 0.0;
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
 	float3 contactShadowViewPosition = viewPosition;
+	const float contactShadowViewDepth = viewPosition.z * contactShadowViewScale;
 #			endif
 	[branch] if (inWorld && LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))
 	{
@@ -4536,25 +4252,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		float3 normalizedLightDirection = lightDirection / lightDist;
 		float lightAngle = dot(worldNormal.xyz, normalizedLightDirection.xyz);
-#			if defined(DEFERRED)
-		const bool isParticleLight = (light.lightFlags & LightLimitFix::LightFlags::Particle) != 0;
-		const bool canUseContactShadow = contactShadowsEnabled && vrAuxDetailEnabled &&
-		                                 lightAngle > 0.0 && shadowComponent != 0.0 && intensityMultiplier > 1e-5 &&
-		                                 LightLimitFix::CanUseContactShadows(light, isParticleLight);
-		bool isContactShadowCandidate = false;
-		[branch] if (canUseContactShadow)
-		{
-			if (isClusteredLight) {
-				if (!hasContactShadowRange) {
-					LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount);
-					hasContactShadowRange = true;
-				}
-				isContactShadowCandidate = contactShadowCount > 0 && LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount);
-			} else {
-				isContactShadowCandidate = !isParticleLight && lightIndex < LightLimitFix::GetStrictContactShadowBudget();
-			}
-		}
-#			endif
 
 		float3 refractedLightDirection = normalizedLightDirection;
 #			if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
@@ -4602,9 +4299,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			{
 				float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
 				float shadowFade = pbrParallaxShadowFade;
-#					if defined(VR)
 				shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, lightDirectionTS);
-#					endif
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
 			}
 #				endif
@@ -4613,6 +4308,24 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		float contactShadow = 1.0;
 #			if defined(DEFERRED)
+		const bool isParticleLight = (light.lightFlags & LightLimitFix::LightFlags::Particle) != 0;
+		const bool canUseContactShadow = contactShadowsEnabled && vrAuxDetailEnabled && parallaxShadow != 0.0 &&
+		                                 LightLimitFix::IsContactShadowReceiverInRange(contactShadowViewDepth, isParticleLight) &&
+		                                 lightAngle > 0.0 && shadowComponent != 0.0 && intensityMultiplier > 1e-5 &&
+		                                 LightLimitFix::CanUseContactShadows(light, isParticleLight);
+		bool isContactShadowCandidate = false;
+		[branch] if (canUseContactShadow)
+		{
+			if (isClusteredLight) {
+				if (!hasContactShadowRange) {
+					LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
+					hasContactShadowRange = true;
+				}
+				isContactShadowCandidate = contactShadowCount > 0 && LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
+			} else {
+				isContactShadowCandidate = !isParticleLight && lightIndex < LightLimitFix::GetStrictContactShadowBudget();
+			}
+		}
 		[branch] if (isContactShadowCandidate)
 		{
 			if (!hasContactShadowNoise) {
@@ -4656,10 +4369,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 #			if defined(WETTERNESS)
 		ApplyWetnessDirectLightingOutput(pointLightOutput, pointLightContext, wetnessLightingState.directLightState, true);
-#			elif defined(WETNESS_EFFECTS)
-		if (waterRoughnessSpecular < 1 && vrAuxDetailEnabled) {
-			ApplyWetnessDirectLightingOutput(pointLightOutput, wetnessNormal, pointLightContext, waterRoughnessSpecular, vrAuxDetailWeight);
-		}
 #			endif
 
 		lightsDiffuseColor += pointLightOutput.diffuse;
@@ -4743,15 +4452,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(TREE_ANIM)
 	[branch] if (SharedData::foliageLightingSettings.EnableFoliageAmbientFlip != 0)
 	{
-#		if defined(VR)
 		// Use the left-eye model-space reference for both eyes. This preserves the
 		// intended backface response without introducing stereo-dependent tree normals.
 		float3 foliageAmbientViewDirection = -SafeNormalize3(
 			input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz,
 			float3(0.0, 0.0, 1.0));
-#		else
-		float3 foliageAmbientViewDirection = viewDirection;
-#		endif
 		if (dot(ambientNormal, foliageAmbientViewDirection) < 0.0)
 			ambientNormal = -ambientNormal;
 	}
@@ -4868,26 +4573,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		rainDarkeningAbsorption,
 		shoreDarkeningAbsorption);
 #		endif
-#	elif defined(WETNESS_EFFECTS)
-#		if !(defined(FACEGEN) || defined(FACEGEN_RGB_TINT) || defined(EYE)) || defined(TREE_ANIM)
-#			if defined(TRUE_PBR)
-#				if !defined(LANDSCAPE)
-	[branch] if ((PBRFlags & PBR::Flags::TwoLayer) != 0)
-	{
-		porosity = 0;
-	}
-	else
-#				endif
-	{
-		porosity = lerp(porosity, 0.0, saturate(sqrt(material.Metallic)));
-	}
-#			elif defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX)
-	porosity = lerp(porosity, 0.0, saturate(sqrt(envMask)));
-#			endif
-	float wetnessDarkeningAmount = porosity * wetnessGlossinessAlbedo;
-	[branch] if (wetnessDarkeningAmount != 0.0 || any(material.BaseColor < 0.0))
-		material.BaseColor = lerp(material.BaseColor, pow(abs(material.BaseColor), 1.0 + wetnessDarkeningAmount), 0.5);
-#		endif
 #	endif
 
 	float4 color = 0;
@@ -4908,14 +4593,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		indirectLobeWeights,
 		indirectContext,
 		wetnessLightingState.indirectLightState);
-#		else
-	float3 wetnessReflectance = 0.0;
-#		endif
-#	elif defined(WETNESS_EFFECTS)
-#		if defined(DYNAMIC_CUBEMAPS)
-	float3 wetnessReflectance = 0.0;
-	[branch] if (waterRoughnessSpecular < 1.0)
-		wetnessReflectance = CS_GET_WETNESS_INDIRECT(indirectLobeWeights, wetnessNormal, waterRoughnessSpecular, indirectContext);
 #		else
 	float3 wetnessReflectance = 0.0;
 #		endif
@@ -5022,8 +4699,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	bool needsSpecularSkylighting = any(baseMaterialCubemapSpecular > 0.0);
 #				if defined(WETTERNESS)
 	needsSpecularSkylighting = needsSpecularSkylighting || any(wetnessReflectance > 0.0);
-#				elif defined(WETNESS_EFFECTS)
-	needsSpecularSkylighting = needsSpecularSkylighting || (waterRoughnessSpecular < 1.0 && any(wetnessReflectance > 0.0));
 #				endif
 	sh2 skylightingSpecularSH = skylightingSH;
 	float skylightingSpecularFadeOut = 1.0;
@@ -5036,18 +4711,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		specularColor += baseMaterialCubemapSpecular * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, worldNormal, vertexNormal, viewDirection, material.Roughness, skylightingSpecularSH, skylightingSpecularFadeOut));
 #				if defined(WETTERNESS)
 	specularColor += GetWetnessCubemapContribution(screenUV, wetIndirectNormal, vertexNormal, viewDirection, waterRoughnessSpecular, wetnessReflectance, postRainBlend, postRainCubemapGlareReductionFromClarity, skylightingSpecularSH, skylightingSpecularFadeOut);
-#				elif defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1 && any(wetnessReflectance > 0))
-		specularColor += wetnessReflectance * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, wetnessNormal, vertexNormal, viewDirection, waterRoughnessSpecular, skylightingSpecularSH, skylightingSpecularFadeOut));
 #				endif
 #			else
 	if (any(baseMaterialCubemapSpecular > 0))
 		specularColor += baseMaterialCubemapSpecular * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, worldNormal, vertexNormal, viewDirection, material.Roughness));
 #				if defined(WETTERNESS)
 	specularColor += GetWetnessCubemapContribution(screenUV, wetIndirectNormal, vertexNormal, viewDirection, waterRoughnessSpecular, wetnessReflectance, postRainBlend, postRainCubemapGlareReductionFromClarity);
-#				elif defined(WETNESS_EFFECTS)
-	if (waterRoughnessSpecular < 1 && any(wetnessReflectance > 0))
-		specularColor += wetnessReflectance * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, wetnessNormal, vertexNormal, viewDirection, waterRoughnessSpecular));
 #				endif
 #			endif
 #		else
@@ -5212,13 +4881,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		waterRoughnessSpecular,
 		wetIndirectNormal,
 		eyeIndex);
-#		elif defined(WETNESS_EFFECTS)
-	indirectLobeWeights.specular += wetnessReflectance;
-	// The single deferred reflection lobe follows the water film only when it is smoother.
-	if (waterRoughnessSpecular < material.Roughness) {
-		screenSpaceNormal = normalize(FrameBuffer::WorldToView(wetnessNormal, false, eyeIndex));
-		material.Roughness = waterRoughnessSpecular;
-	}
 #		endif
 
 	psout.Reflectance = float4(saturate(indirectLobeWeights.specular), psout.Diffuse.w);

@@ -5,15 +5,14 @@ set(FFX_FSR3 ON)
 set(FFX_FSR ON)
 set(FFX_AUTO_COMPILE_SHADERS 1)
 
-# Keep the vendored SDK's binary tree deliberately compact. Its DX11 shader
-# generator appends long permutation header names to the binary path and is not
-# reliable once those paths approach the legacy Windows MAX_PATH boundary.
-# Allowing CMake to mirror extern/FidelityFX-SDK/sdk below a normally nested
-# build directory made successful builds depend on ad-hoc drive mappings.
-add_subdirectory(
+include("${CMAKE_CURRENT_LIST_DIR}/FidelityFX-Paths.cmake")
+csx_ffx_paths(_ffx_source _ffx_binary
   "${CMAKE_SOURCE_DIR}/extern/FidelityFX-SDK/sdk"
   "${CMAKE_BINARY_DIR}/ffx"
 )
+add_subdirectory("${_ffx_source}" "${_ffx_binary}")
+unset(_ffx_source)
+unset(_ffx_binary)
 
 # The vendored SDK hardcodes its static libs' output to a single shared
 # ${CMAKE_HOME_DIRECTORY}/bin/ffx_sdk directory (see its CMakeLists.txt).

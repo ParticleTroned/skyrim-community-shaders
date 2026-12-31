@@ -47,7 +47,7 @@ namespace CSX::Api
 	void InitializeAcceptedDrawService(ID3D11DeviceContext* a_context)
 	{
 		ready.store(false, std::memory_order_release);
-		if (!globals::game::isVR || !geometryHooksInstalled.load(std::memory_order_acquire) ||
+		if (!geometryHooksInstalled.load(std::memory_order_acquire) ||
 			!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
 			return;
 		if (!Upscaling::InstallAcceptedDrawD3DHooks(a_context)) {
@@ -157,8 +157,6 @@ namespace CSX::Api
 
 	void RegisterAcceptedDrawService()
 	{
-		if (!globals::game::isVR)
-			return;
 		const auto result = GetProcessServiceRegistry().Register({
 			.name = "csx.render.accepted_draw",
 			.capabilities = ServiceAPI::kCapabilityInspection | ServiceAPI::kCapabilityEventStream,
@@ -182,7 +180,7 @@ namespace CSX::Api
 
 extern "C" __declspec(dllexport) const CSXAcceptedDrawAPI::API* __cdecl CSX_GetAcceptedDrawAPI(uint32_t a_version, uint32_t a_minimumTableSize) noexcept
 {
-	if (a_version != CSXAcceptedDrawAPI::Version || a_minimumTableSize > sizeof(CSXAcceptedDrawAPI::API) || !REL::Module::IsVR())
+	if (a_version != CSXAcceptedDrawAPI::Version || a_minimumTableSize > sizeof(CSXAcceptedDrawAPI::API))
 		return nullptr;
 	return CSX::Api::GetAcceptedDrawAPI();
 }

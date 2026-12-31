@@ -35,18 +35,16 @@ namespace Util::VRLoadingMenuClear
 	{
 		if (installation.load(std::memory_order_acquire) == Installation::Installed)
 			return;
-		const bool isVR = REL::Module::IsVR();
-		const bool supportedRuntime = isVR && REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
-		if (!isVR || !supportedRuntime) {
-			installation.store(*ValidateAdmission(isVR, supportedRuntime, {}, {}), std::memory_order_release);
-			if (isVR)
-				logger::error("[VR loading clear] Unsupported runtime {}; renderer ownership guard not installed", REL::Module::get().version().string());
+		const bool supportedRuntime = REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+		if (!supportedRuntime) {
+			installation.store(*ValidateAdmission(supportedRuntime, {}, {}), std::memory_order_release);
+			logger::error("[VR loading clear] Unsupported runtime {}; renderer ownership guard not installed", REL::Module::get().version().string());
 			return;
 		}
 
 		const auto messageCall = REL::Offset(kMessageCallRva).address();
 		const auto renderRetryCall = REL::Offset(kRenderRetryCallRva).address();
-		const auto rejected = ValidateAdmission(isVR, supportedRuntime,
+		const auto rejected = ValidateAdmission(supportedRuntime,
 			{ reinterpret_cast<const std::uint8_t*>(messageCall), kMessageCall.size() },
 			{ reinterpret_cast<const std::uint8_t*>(renderRetryCall), kRenderRetryCall.size() });
 		if (rejected) {

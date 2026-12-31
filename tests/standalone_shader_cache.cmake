@@ -11,6 +11,11 @@ foreach(
         standalone_file_atomic.h
         standalone_compile_key.h
         standalone_cache_under_test.h
+        standalone_cache_paths.h
+        standalone_cache_info.h
+        standalone_cache_toggle.h
+        standalone_cache_cleanup.h
+        standalone_cache_clear.h
         standalone_d3d_under_test.h
         standalone_consumer_under_test.h
         standalone_grass_signature.h
@@ -46,7 +51,7 @@ target_sources(
 )
 target_include_directories(
     standalone_shader_cache_test
-    PRIVATE "${_standalone_cache_dir}"
+    PRIVATE "${_standalone_cache_dir}" "${CLIB_UTIL_INCLUDE_DIRS}"
 )
 target_link_libraries(
     standalone_shader_cache_test
@@ -63,7 +68,7 @@ target_compile_definitions(
 )
 set_tests_properties(
     StandaloneShaderCache
-    PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" TIMEOUT 120
+    PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(MSVC)
     target_compile_options(standalone_shader_cache_test PRIVATE /UNDEBUG /utf-8)

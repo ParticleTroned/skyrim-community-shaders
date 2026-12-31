@@ -1,18 +1,15 @@
 #pragma once
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 
 namespace Util::PrecipitationFade
 {
 	/** Match the native precipitation thresholds, including the endpoint margins. */
-	inline float Threshold(std::uint8_t value, bool outgoing, bool isAE)
+	inline float Threshold(std::uint8_t value, bool outgoing)
 	{
-		// AE folds the byte conversion differently from SE/VR and for each direction.
-		const float fade = isAE ? value * std::bit_cast<float>(outgoing ? 0x3B805F9BU : 0x3B805F9CU) :
-		                          value * (1.0f / 255.0f) * 0.999f;
+		const float fade = value * (1.0f / 255.0f) * 0.999f;
 		return outgoing ? fade + 0.001f : fade;
 	}
 
@@ -23,11 +20,11 @@ namespace Util::PrecipitationFade
 	}
 
 	/** Incoming rain starts at its authored threshold and reaches full strength at completion. */
-	inline float Incoming(std::uint8_t beginFadeIn, float progress, bool isAE)
+	inline float Incoming(std::uint8_t beginFadeIn, float progress)
 	{
 		if (!std::isfinite(progress))
 			return 0.0f;
-		const float start = Threshold(beginFadeIn, false, isAE);
+		const float start = Threshold(beginFadeIn, false);
 		if (progress <= start)
 			return 0.0f;
 		if (progress >= 1.0f)
@@ -36,11 +33,11 @@ namespace Util::PrecipitationFade
 	}
 
 	/** Outgoing rain reaches zero at its authored endpoint, independently of surface drying. */
-	inline float Outgoing(std::uint8_t endFadeOut, float progress, bool isAE)
+	inline float Outgoing(std::uint8_t endFadeOut, float progress)
 	{
 		if (!std::isfinite(progress))
 			return 0.0f;
-		const float end = Threshold(endFadeOut, true, isAE);
+		const float end = Threshold(endFadeOut, true);
 		if (progress >= end)
 			return 0.0f;
 		if (progress <= 0.0f)

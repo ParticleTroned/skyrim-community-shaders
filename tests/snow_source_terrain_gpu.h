@@ -1,8 +1,7 @@
-size_t CheckSnowSourceTerrain(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex, bool vr)
+size_t CheckSnowSourceTerrain(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11VertexShader* vertex)
 {
 	std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "TRUE_PBR", "1" }, { "LANDSCAPE", "1" } };
-	if (vr)
-		defines.push_back({ "VR", "1" });
+	defines.push_back({ "VR", "1" });
 	for (bool seams : { false, true })
 		for (bool deferred : { false, true }) {
 			auto production = defines;

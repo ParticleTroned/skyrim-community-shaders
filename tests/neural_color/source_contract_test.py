@@ -71,9 +71,9 @@ class Contracts(unittest.TestCase):
         self.assertIn("if (source && destination)", observer)
         self.assertLess(observer.index("game::mappedFrameBuffer = nullptr"), observer.index("if (source && destination)"))
         self.assertIn("resource == *game::perFrame && subresource == 0", observer)
-        self.assertLess(observer.index("CacheFramebuffer(&corrected)"), observer.index("context->Unmap("))
+        self.assertLess(observer.index("CacheFramebuffer(corrected)"), observer.index("context->Unmap("))
         install = source.split("void InstallVRFrameBufferUploadHook()", 1)[1].split("struct ID3D11DeviceContext_Map", 1)[0]
-        self.assertIn("if (!game::isVR || installed)", install)
+        self.assertIn("if (installed)", install)
         self.assertIn("SKSE::RUNTIME_VR_1_4_15", install)
         self.assertEqual(install.count("std::memcmp("), 3)
         self.assertIn("sizeof(FrameBufferVR) == 0x570", install)
@@ -117,10 +117,10 @@ class Contracts(unittest.TestCase):
         self.assertIn("state_->InvalidatePreparedMasks();", invalidate)
         self.assertIn("RetainCurrentCharacterAdmissions(state_->actorAdmissions_", invalidate)
         self.assertNotIn("state_->actorAdmissions_.clear()", invalidate)
-        authoring = upscaling.split("bool Upscaling::IsCharacterNeuralRenderingRouteRequested() const", 1)[1].split("\n}", 1)[0]
+        authoring = (ROOT / "src/Features/Upscaling/NeuralRendering/HostRouting.cpp").read_text().split("bool Upscaling::IsCharacterNeuralRenderingRouteRequested() const", 1)[1].split("\n}", 1)[0]
         self.assertNotIn("IsNeuralRenderingInsertionTransitionBlocked", authoring)
         self.assertIn("admission.sourceWorldFrame == admission.currentFrame", authoring)
-        claim = upscaling.split("bool Upscaling::TryClaimNeuralRenderingRoute(", 1)[1].split("\n}", 1)[0]
+        claim = (ROOT / "src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp").read_text().split("bool Upscaling::TryClaimNeuralRenderingRoute(", 1)[1].split("\n}", 1)[0]
         self.assertIn("IsNeuralRenderingInsertionTransitionBlocked()", claim)
         self.assertIn("~state_->capturedEnabledCategoryMask_", char)
         self.assertIn("state_->capturedFrame_ != sourceWorldFrame", char)

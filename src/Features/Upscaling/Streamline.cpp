@@ -41,38 +41,6 @@
 
 namespace
 {
-	using CameraStateEntry = Util::GraphicsCamera::FlatStateEntry;
-
-	/** Reads the flat world camera, preferring its jittered entry; VR retains its stereo source. */
-	std::optional<UpscalingCamera::CameraFrame> GetWorldCameraFrame()
-	{
-		if (globals::game::isVR || !globals::game::graphicsState)
-			return std::nullopt;
-		const auto* camera = RE::Main::WorldRootCamera();
-		if (!camera)
-			return std::nullopt;
-		const auto& table = globals::game::graphicsState->GetRuntimeData().cameraDataCacheA;
-		const auto* entries = reinterpret_cast<const CameraStateEntry*>(table.data());
-		const CameraStateEntry* match = nullptr;
-		for (std::uint32_t i = 0; i < table.size(); ++i) {
-			const auto& entry = entries[i];
-			if (entry.referenceCamera != camera)
-				continue;
-			match = &entry;
-			if (entry.useJitter)
-				break;
-		}
-		if (!match)
-			return std::nullopt;
-		const auto& view = match->viewData;
-		return UpscalingCamera::FromCameraTable(view.viewMat, view.viewProjMatrixUnjittered, view.previousViewProjMatrixUnjittered,
-			float3(match->posAdjust.x, match->posAdjust.y, match->posAdjust.z),
-			float3(match->previousPosAdjust.x, match->previousPosAdjust.y, match->previousPosAdjust.z));
-	}
-}
-
-namespace
-{
 	constexpr UINT NVIDIA_VENDOR_ID = 0x10DE;
 	constexpr uint32_t kDLSSDiagnosticMaxInitialLogs = 12;
 	constexpr uint32_t kDLSSDiagnosticRepeatFrameGap = 300;
@@ -969,7 +937,7 @@ namespace
 		};
 
 		static std::array<ThrottleState, static_cast<size_t>(DLSSDiagnosticStage::Count) * 2> throttle{};
-		const uint32_t boundedEye = globals::game::isVR ? std::min(a_diagnostics->eyeIndex, 1u) : 0u;
+		const uint32_t boundedEye = std::min(a_diagnostics->eyeIndex, 1u);
 		const size_t index = static_cast<size_t>(a_stage) * 2u + boundedEye;
 		auto& state = throttle[index];
 		const char* label = a_diagnostics->label ? a_diagnostics->label : "DLSS Evaluate";
@@ -1412,7 +1380,6 @@ bool Streamline::LoadInterposer()
 	adapterSupportsReflex = false;
 	adapterSupportsPCL = false;
 	boundDeviceIdentity = nullptr;
-	frameGenerationQuarantinedByReflex = false;
 
 	const std::filesystem::path pluginDir = std::filesystem::path(Streamline::PluginDir);
 	std::error_code pluginPathError;
@@ -1584,7 +1551,6 @@ void Streamline::Shutdown()
 	adapterSupportsReflex = false;
 	adapterSupportsPCL = false;
 	boundDeviceIdentity = nullptr;
-	frameGenerationQuarantinedByReflex = false;
 	if (CSX::NvidiaPipelinePolicy::MustRetainModuleAfterShutdown(
 			shutdownWasRequired, shutdownConfirmed)) {
 		logger::critical(
@@ -1872,8 +1838,7 @@ bool Streamline::PostDevice()
 	InvalidateDLSSOptionsCache();
 	BindNativeReflex(boundDeviceIdentity);
 	// Device binding precedes publication of the renderer globals.
-	if (globals::game::isVR)
-		Util::NvidiaBindingWorkaround::Initialize();
+	Util::NvidiaBindingWorkaround::Initialize();
 	featureCheckComplete = true;
 	return true;
 }
@@ -1983,21 +1948,18 @@ bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport, sl::FrameTok
 	slConstants.cameraNear = temporalSnapshot ? temporalSnapshot->scalars.cameraNear : *globals::game::cameraNear;
 	slConstants.cameraFar = temporalSnapshot ? temporalSnapshot->scalars.cameraFar : *globals::game::cameraFar;
 
-	auto camera = temporalSnapshot ? std::nullopt : GetWorldCameraFrame();
-	if (!camera) {
-		const auto& frameBuffer = globals::game::frameBufferCached;
-		const auto& position = temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].position : frameBuffer.GetCameraPosAdjust(eyeIndex);
-		const auto& previousPosition = temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].previousPosition : frameBuffer.GetCameraPreviousPosAdjust(eyeIndex);
-		camera = UpscalingCamera::FromConstantBuffer(
-			temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].viewInverse : frameBuffer.GetCameraViewInverse(eyeIndex),
-			temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].viewProjectionUnjittered : frameBuffer.GetCameraViewProjUnjittered(eyeIndex),
-			temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].previousViewProjectionUnjittered : frameBuffer.GetCameraPreviousViewProjUnjittered(eyeIndex),
-			float3(position.x, position.y, position.z), float3(previousPosition.x, previousPosition.y, previousPosition.z));
-	}
-	const auto& viewMatrix = camera->viewInverse;
-	const auto& cameraPosition = camera->origin;
+	const auto& frameBuffer = globals::game::frameBufferCached;
+	const auto& position = temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].position : frameBuffer.GetCameraPosAdjust(eyeIndex);
+	const auto& previousPosition = temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].previousPosition : frameBuffer.GetCameraPreviousPosAdjust(eyeIndex);
+	const auto camera = UpscalingCamera::FromConstantBuffer(
+		temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].viewInverse : frameBuffer.GetCameraViewInverse(eyeIndex),
+		temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].viewProjectionUnjittered : frameBuffer.GetCameraViewProjUnjittered(eyeIndex),
+		temporalSnapshot ? temporalSnapshot->eyes[eyeIndex].previousViewProjectionUnjittered : frameBuffer.GetCameraPreviousViewProjUnjittered(eyeIndex),
+		float3(position.x, position.y, position.z), float3(previousPosition.x, previousPosition.y, previousPosition.z));
+	const auto& viewMatrix = camera.viewInverse;
+	const auto& cameraPosition = camera.origin;
 	const auto cameraMatrices = UpscalingCamera::BuildReprojection(
-		viewMatrix, camera->viewProjection, camera->previousViewProjection, camera->origin - camera->previousOrigin);
+		viewMatrix, camera.viewProjection, camera.previousViewProjection, camera.origin - camera.previousOrigin);
 	const auto fullCameraViewToClipSL = std::bit_cast<sl::float4x4>(cameraMatrices.cameraViewToClip);
 	const auto currentCropMatrix = ToStreamlineMatrix(currentCropAffine.fullClipToCrop);
 	sl::matrixMul(
@@ -2135,7 +2097,7 @@ bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport, sl::FrameTok
 		((diagnostics->submitStageVRDLSS &&
 			 (diagnostics->viewportRole == DLSSViewportRole::FullEye ||
 				 diagnostics->viewportRole == DLSSViewportRole::SubmitStageFoveatedCenter)) ||
-			(globals::game::isVR && !diagnostics->submitStageVRDLSS &&
+			(!diagnostics->submitStageVRDLSS &&
 				diagnostics->viewportRole == DLSSViewportRole::FoveatedCenter));
 	DLSSFrameConstantsCache frameConstantsSignature{};
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -2419,7 +2381,7 @@ bool Streamline::TryResolveExistingVRDLSSViewport(
 	ID3D11Resource* a_colorInput,
 	sl::ViewportHandle& a_viewport) const
 {
-	if (!globals::game::isVR || a_eyeIndex >= 2 ||
+	if (a_eyeIndex >= 2 ||
 		!initialized || !featureDLSS || !slEvaluateFeature || !slDLSSSetOptions ||
 		!globals::d3d::context || !a_colorInput || !a_outputWidth || !a_outputHeight) {
 		return false;
@@ -2492,8 +2454,7 @@ bool Streamline::CanPrepareVRDLSSViewportWithoutRecycle(
 	uint32_t a_qualityMode,
 	uint32_t a_dlssPreset) const noexcept
 {
-	if (!globals::game::isVR ||
-		static_cast<uint32_t>(a_viewportRole) >= kVRDLSSViewportRoleCount ||
+	if (static_cast<uint32_t>(a_viewportRole) >= kVRDLSSViewportRoleCount ||
 		pendingDLSSResourceFreeIdleFence) {
 		return false;
 	}
@@ -2604,8 +2565,6 @@ Streamline::DLSSViewportPreparationResult Streamline::PrepareVRDLSSViewport(
 		a_observation->role = GetDLSSViewportRoleIndex(viewportRole);
 	}
 #endif
-	if (!globals::game::isVR)
-		return DLSSViewportPreparationResult::Ready;
 
 	const uint32_t clampedQualityMode = std::min<uint32_t>(qualityMode, Upscaling::kQualityModeMaxIndex);
 	const uint32_t clampedPreset = Upscaling::ClampDLSSPresetUInt(dlssPreset);
@@ -2708,7 +2667,7 @@ Streamline::DLSSViewportPreparationResult Streamline::PrepareVRDLSSViewport(
 					logger::warn("[Streamline] Deferring VR DLSS viewport preparation because the previous slot is still in flight.");
 					loggedSlotRecyclePending = true;
 				}
-				nonVRDLSSOptionsCache.valid = false;
+				fallbackDLSSOptionsCache.valid = false;
 				return DLSSViewportPreparationResult::Pending;
 			}
 			if (idleFenceResult == D3D11IdleFenceResult::Failed) {
@@ -2718,7 +2677,7 @@ Streamline::DLSSViewportPreparationResult Streamline::PrepareVRDLSSViewport(
 					logger::warn("[Streamline] VR DLSS viewport preparation failed because the slot recycle fence could not be queried.");
 					loggedSlotRecycleFenceFailure = true;
 				}
-				nonVRDLSSOptionsCache.valid = false;
+				fallbackDLSSOptionsCache.valid = false;
 				return DLSSViewportPreparationResult::Failed;
 			}
 			pendingSlotRecycle.victimSlot = kVRDLSSViewportSlotCount;
@@ -2735,7 +2694,7 @@ Streamline::DLSSViewportPreparationResult Streamline::PrepareVRDLSSViewport(
 				logger::warn("[Streamline] VR DLSS viewport preparation failed because the previous slot resources could not be released.");
 				loggedSlotRecycleFreeFailure = true;
 			}
-			nonVRDLSSOptionsCache.valid = false;
+			fallbackDLSSOptionsCache.valid = false;
 			return DLSSViewportPreparationResult::Failed;
 		}
 	}
@@ -2819,7 +2778,7 @@ bool Streamline::HasCompleteVRDLSSViewportResources(
 	const std::array<uint32_t, 2>& a_outputHeights,
 	const std::array<ID3D11Resource*, 2>& a_colorInputs) const noexcept
 {
-	if (!globals::game::isVR || !initialized || !featureDLSS ||
+	if (!initialized || !featureDLSS ||
 		static_cast<uint32_t>(a_viewportRole) >= kVRDLSSViewportRoleCount ||
 		!a_outputWidths[0] || !a_outputWidths[1] ||
 		!a_outputHeights[0] || !a_outputHeights[1] ||
@@ -2879,8 +2838,6 @@ bool Streamline::IsDLSSRuntimeReady() const noexcept
 bool Streamline::ResolveDLSSViewport(DLSSViewportRole viewportRole, sl::ViewportHandle p_viewport, uint32_t eyeIndex, uint32_t qualityMode, uint32_t dlssPreset, sl::ViewportHandle& outViewport)
 {
 	outViewport = p_viewport;
-	if (!globals::game::isVR)
-		return true;
 
 	if (PrepareVRDLSSViewport(viewportRole, qualityMode, dlssPreset) != DLSSViewportPreparationResult::Ready)
 		return false;
@@ -2891,7 +2848,7 @@ bool Streamline::ResolveDLSSViewport(DLSSViewportRole viewportRole, sl::Viewport
 	const uint32_t roleIndex = GetDLSSViewportRoleIndex(viewportRole);
 	const int slotIndex = FindVRDLSSViewportSlot(viewportRole, clampedQualityMode, clampedPreset);
 	if (slotIndex < 0) {
-		nonVRDLSSOptionsCache.valid = false;
+		fallbackDLSSOptionsCache.valid = false;
 		return false;
 	}
 
@@ -2903,8 +2860,6 @@ bool Streamline::ResolveDLSSViewport(DLSSViewportRole viewportRole, sl::Viewport
 
 Streamline::DLSSOptionsCache& Streamline::GetDLSSOptionsCache(DLSSViewportRole viewportRole, uint32_t eyeIndex, uint32_t qualityMode, uint32_t dlssPreset)
 {
-	if (!globals::game::isVR)
-		return nonVRDLSSOptionsCache;
 
 	const uint32_t eye = eyeIndex > 0 ? 1u : 0u;
 	const uint32_t clampedQualityMode = std::min<uint32_t>(qualityMode, Upscaling::kQualityModeMaxIndex);
@@ -2916,8 +2871,8 @@ Streamline::DLSSOptionsCache& Streamline::GetDLSSOptionsCache(DLSSViewportRole v
 		return vrDLSSViewportSlots[roleIndex][slotIndex].optionsCache[eye];
 
 	// Fallback for unexpected ordering; keeps behavior deterministic and forces option re-apply.
-	nonVRDLSSOptionsCache.valid = false;
-	return nonVRDLSSOptionsCache;
+	fallbackDLSSOptionsCache.valid = false;
+	return fallbackDLSSOptionsCache;
 }
 
 UpscalingDLSS::SuccessfulCropHistory* Streamline::GetDLSSCropHistory(
@@ -2926,8 +2881,6 @@ UpscalingDLSS::SuccessfulCropHistory* Streamline::GetDLSSCropHistory(
 	uint32_t qualityMode,
 	uint32_t dlssPreset)
 {
-	if (!globals::game::isVR)
-		return &nonVRDLSSCropHistory;
 
 	const uint32_t eye = eyeIndex > 0 ? 1u : 0u;
 	const uint32_t clampedQualityMode =
@@ -2947,8 +2900,6 @@ uint64_t Streamline::GetDLSSViewportGeneration(
 	uint32_t qualityMode,
 	uint32_t dlssPreset) const
 {
-	if (!globals::game::isVR)
-		return 1;
 
 	const uint32_t clampedQualityMode =
 		std::min<uint32_t>(qualityMode, Upscaling::kQualityModeMaxIndex);
@@ -2964,7 +2915,7 @@ uint64_t Streamline::GetDLSSViewportGeneration(
 
 void Streamline::InvalidateDLSSOptionsCache()
 {
-	nonVRDLSSOptionsCache = {};
+	fallbackDLSSOptionsCache = {};
 	for (auto& roleSlots : vrDLSSViewportSlots) {
 		for (auto& slot : roleSlots) {
 			for (auto& optionsCache : slot.optionsCache)
@@ -2976,7 +2927,6 @@ void Streamline::InvalidateDLSSOptionsCache()
 
 void Streamline::InvalidateDLSSCropHistory()
 {
-	nonVRDLSSCropHistory = {};
 	dlssFrameConstantsCache = {};
 	for (auto& roleSlots : vrDLSSViewportSlots) {
 		for (auto& slot : roleSlots) {
@@ -3026,7 +2976,7 @@ bool Streamline::HasDLSSResourcesPendingTeardown() const
 	if (activeDLSSViewportResourcesAllocated[0] || activeDLSSViewportResourcesAllocated[1])
 		return true;
 
-	if (nonVRDLSSOptionsCache.valid)
+	if (fallbackDLSSOptionsCache.valid)
 		return true;
 
 	for (const auto& roleSlots : vrDLSSViewportSlots) {
@@ -3080,7 +3030,6 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 	if (temporalSnapshot && (!temporalSnapshot->valid || !state))
 		return false;
 	const bool vendorLifecycleMutationDeferred =
-		globals::game::isVR &&
 		(upscaling.ShouldDeferVRVendorLifecycleMutation() || upscaling.ShouldReuseOrdinarySaveResources());
 	const bool existingProviderOnly =
 		vendorLifecycleMutationDeferred || useAuthoritativeProfile;
@@ -3131,7 +3080,6 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 	}
 	const sl::ViewportHandle requestedViewport = vp;
 	const bool submitStageVRDLSS =
-		globals::game::isVR &&
 		upscaling.IsPresentationUpscalingActive();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	const auto passRoute =
@@ -3359,7 +3307,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 		const sl::Result markerResult = slPCLSetMarker(marker, *frameToken);
 		if (markerResult != sl::Result::eOk) {
 			static bool markerErrorLogged[2][2] = { { false, false }, { false, false } };
-			const uint32_t logIdx = globals::game::isVR ? std::min(eyeIndex, 1u) : 0u;
+			const uint32_t logIdx = std::min(eyeIndex, 1u);
 			const uint32_t boundedStageIndex = std::min(stageIndex, 1u);
 			if (markerErrorLogged[logIdx][boundedStageIndex])
 				return;
@@ -3367,7 +3315,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 			logger::warn(
 				"[Streamline] slPCLSetMarker({}) failed{}: {}",
 				stageName,
-				globals::game::isVR ? std::format(" for eye {}", eyeIndex) : "",
+				std::format(" for eye {}", eyeIndex),
 				magic_enum::enum_name(markerResult));
 		}
 	};
@@ -3393,12 +3341,10 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 	};
 
 	if (state && state->frameAnnotations) {
-		if (globals::game::isVR) {
+		{
 			char buf[32];
 			snprintf(buf, sizeof(buf), "DLSS Evaluate Eye %u", eyeIndex);
 			state->BeginPerfEvent(buf);
-		} else {
-			state->BeginPerfEvent("DLSS Evaluate");
 		}
 	}
 
@@ -3432,7 +3378,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 	const bool evaluationSucceeded = DLSSResultPolicy::IsEvaluationSuccessful(evalResult);
 	if (evaluationSucceeded) {
 		std::array<ID3D11Resource*, 5> captureInputs{ colorIn, depth, mvec, reactiveMask, transparencyMask };
-		const char* captureLabel = globals::game::isVR ? (eyeIndex == 0 ? "DLSS left eye" : "DLSS right eye") : "DLSS";
+		const char* captureLabel = (eyeIndex == 0 ? "DLSS left eye" : "DLSS right eye");
 		globals::features::renderDoc.CaptureVendorOutput(context, colorOut, captureLabel, captureInputs, [&] {
 			const auto extent = [](const auto& value) {
 				return json{ { "left", value.left }, { "top", value.top }, { "width", value.width }, { "height", value.height } };
@@ -3505,11 +3451,11 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 	if (evalResult == sl::Result::eWarnOutOfVRAM) {
 		if (globals::features::upscaling.IsNeuralRenderingRequested())
 			NeuralRendering::Renderer::Instance().NotifyDlssMemoryPressure();
-		const uint32_t logEye = globals::game::isVR ? eyeIndex : 0u;
+		const uint32_t logEye = eyeIndex;
 		const uint32_t frame = state ? state->frameCount : 0u;
 		if (dlssBudgetWarningThrottle.ShouldLog(logEye, frame)) {
 			logger::warn("[Streamline] DLSS output valid but VRAM budget exceeded{} frame={} viewport={} result={} ({})",
-				globals::game::isVR ? std::format(" for eye {}", eyeIndex) : "",
+				std::format(" for eye {}", eyeIndex),
 				frame, static_cast<uint32_t>(vp), static_cast<int>(evalResult), magic_enum::enum_name(evalResult));
 		}
 	}
@@ -3519,7 +3465,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 #endif
 		static sl::ViewportHandle lastLoggedEvalErrorViewport[2] = {};
 		static sl::Result lastLoggedEvalErrorResult[2] = {};
-		uint32_t logIdx = globals::game::isVR ? std::min(eyeIndex, 1u) : 0;
+		uint32_t logIdx = std::min(eyeIndex, 1u);
 		if (lastLoggedEvalErrorViewport[logIdx] != vp || lastLoggedEvalErrorResult[logIdx] != evalResult) {
 			lastLoggedEvalErrorViewport[logIdx] = vp;
 			lastLoggedEvalErrorResult[logIdx] = evalResult;
@@ -3529,7 +3475,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 			TryGetTexture2DDesc(colorOut, colorOutDesc);
 			logger::error(
 				"[Streamline] slEvaluateFeature failed{} result={} viewport={} colorIn={}x{} fmt={} colorOut={}x{} fmt={} extentIn={}x{} extentOut={}x{}",
-				globals::game::isVR ? std::format(" for eye {}", eyeIndex) : "",
+				std::format(" for eye {}", eyeIndex),
 				static_cast<int>(evalResult),
 				static_cast<uint32_t>(vp),
 				colorInDesc.Width,
@@ -3591,7 +3537,7 @@ bool Streamline::UpscaleRegion(uint32_t eyeIndex, ID3D11Resource* colorIn, ID3D1
 	if (!initialized || !featureDLSS || !colorIn || !colorOut || !depth || !mvec || !reactiveMask || !transparencyMask)
 		return false;
 
-	sl::ViewportHandle vp = (globals::game::isVR && eyeIndex == 1) ? viewportRight : viewport;
+	sl::ViewportHandle vp = (eyeIndex == 1) ? viewportRight : viewport;
 	sl::Extent extentIn{ 0u, 0u, renderWidth, renderHeight };
 	sl::Extent extentOut{ 0u, 0u, outputWidth, outputHeight };
 
@@ -3624,7 +3570,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	auto& depthTexture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
 	auto& upscaling = globals::features::upscaling;
-	if (globals::game::isVR && upscaling.IsPresentationUpscalingActive()) {
+	if (upscaling.IsPresentationUpscalingActive()) {
 		upscaling.dlssUpscaleOutputInSharpenerTexture = false;
 		return false;
 	}
@@ -3636,31 +3582,15 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	if (renderSize.x <= 0.0f || renderSize.y <= 0.0f)
 		renderSize = Util::ConvertToDynamic(screenSize);
 	auto& mainTarget = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	const bool isVR = globals::game::isVR;
 	const bool sharpenerOutputReady =
 		upscaling.sharpenerTexture &&
 		upscaling.sharpenerTexture->resource &&
-		(isVR || upscaling.sharpenerTexture->resource.get() != a_upscalingTexture) &&
-		(!isVR || upscaling.sharpenerTexture->uav);
+		(upscaling.sharpenerTexture->uav);
 
-	// Flat DLSS must keep color input and output distinct. VR isolates its inputs
-	// before writing the combined sharpener target.
-	if (!isVR) {
-		static bool loggedMissingSharpenerOutput = false;
-		if (!sharpenerOutputReady) {
-			if (!loggedMissingSharpenerOutput) {
-				logger::error("[Upscaling] DLSS dispatch skipped because a distinct intermediate output is unavailable.");
-				loggedMissingSharpenerOutput = true;
-			}
-			upscaling.dlssUpscaleOutputInSharpenerTexture = false;
-			return false;
-		}
-		loggedMissingSharpenerOutput = false;
-	}
-
+	// Isolate each eye input before writing the combined sharpener target.
 	const bool useSharpenerOutput =
 		sharpenerOutputReady &&
-		upscaling.ShouldRouteDLSSMainPassThroughSharpener();
+		upscaling.ShouldApplyDLSSSharpening();
 	ID3D11Resource* colorOut = useSharpenerOutput ? upscaling.sharpenerTexture->resource.get() : a_upscalingTexture;
 	ID3D11UnorderedAccessView* colorOutUAV = useSharpenerOutput ? upscaling.sharpenerTexture->uav.get() : REX::W32::AsReal(mainTarget.UAV);
 	const bool outputToSharpener = useSharpenerOutput;
@@ -3668,7 +3598,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	// VR: Combined-buffer mode with extent offsets causes temporal ghosting on the right eye
 	// because DLSS's internal history buffers use extent offsets as indices.
 	// Per-eye isolation with extents at {0,0} is required.
-	if (globals::game::isVR) {
+	{
 		auto context = globals::d3d::context;
 		uint32_t eyeWidthOut = (uint32_t)(screenSize.x / 2);
 		uint32_t eyeHeightOut = (uint32_t)screenSize.y;
@@ -3724,7 +3654,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 						dlssPreset,
 						eyeWidthOut,
 						eyeHeightOut,
-						upscaling.vrIntermediateColorIn[eye]->resource.get(),
+						upscaling.BorrowVendorEye(eye).colorIn->resource.get(),
 						resolvedViewport)) {
 					upscaling.dlssUpscaleOutputInSharpenerTexture = false;
 					return false;
@@ -3774,22 +3704,21 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 		sl::Extent extentIn{ 0, 0, eyeWidthIn, eyeHeightIn };
 		sl::Extent extentOut{ 0, 0, eyeWidthOut, eyeHeightOut };
-		auto presentStretchFallback = [&]() {
-			bool stretched = true;
-			for (uint32_t i = 0; i < 2; ++i)
-				stretched = upscaling.StretchSubmitStageEyeOutput(i, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut) && stretched;
-			if (stretched)
-				upscaling.FinalizePerEyeOutputs(colorOut);
-			return stretched;
-		};
+		const std::array eyes{ upscaling.BorrowVendorEye(0), upscaling.BorrowVendorEye(1) };
+
+		const auto& destination = outputToSharpener ? upscaling.sharpenerTexture->desc : a_sourceDescriptions->color.Desc();
+		if (!context || !colorOut || !UpscalingTextures::CanCopyStereoPair(destination, eyes[0].colorOut->desc, eyes[1].colorOut->desc, eyeWidthOut, eyeHeightOut)) {
+			upscaling.dlssUpscaleOutputInSharpenerTexture = false;
+			return false;
+		}
 
 		// The sharpener target is private until the pair succeeds. Scene output must
 		// stay untouched even if one eye's evaluation or fallback fails.
-		ID3D11Resource* leftColorOut = outputToSharpener ? colorOut : upscaling.vrIntermediateColorOut[0]->resource.get();
+		ID3D11Resource* leftColorOut = outputToSharpener ? colorOut : eyes[0].colorOut->resource.get();
 		const bool leftEvaluated = EvaluateDLSS(viewport, 0,
-			upscaling.vrIntermediateColorIn[0]->resource.get(), leftColorOut,
-			REX::W32::AsReal(depthTexture.texture), upscaling.vrIntermediateMotionVectors[0]->resource.get(),
-			upscaling.vrIntermediateReactiveMask[0]->resource.get(), upscaling.vrIntermediateTransparencyMask[0]->resource.get(),
+			eyes[0].colorIn->resource.get(), leftColorOut,
+			REX::W32::AsReal(depthTexture.texture), eyes[0].motionVectors->resource.get(),
+			eyes[0].reactiveMask->resource.get(), eyes[0].transparencyMask->resource.get(),
 			extentIn, extentOut, eyeWidthOut,
 			outputToSharpener ? "VR direct eye0 combined" : "VR eye0 intermediate",
 			DLSSViewportRole::FullEye,
@@ -3800,9 +3729,9 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 		// Eye 1 writes to intermediate, then copy into right half of combined output.
 		const bool rightEvaluated = EvaluateDLSS(viewportRight, 1,
-			upscaling.vrIntermediateColorIn[1]->resource.get(), upscaling.vrIntermediateColorOut[1]->resource.get(),
-			upscaling.vrIntermediateDepth[1]->resource.get(), upscaling.vrIntermediateMotionVectors[1]->resource.get(),
-			upscaling.vrIntermediateReactiveMask[1]->resource.get(), upscaling.vrIntermediateTransparencyMask[1]->resource.get(),
+			eyes[1].colorIn->resource.get(), eyes[1].colorOut->resource.get(),
+			eyes[1].depth->resource.get(), eyes[1].motionVectors->resource.get(),
+			eyes[1].reactiveMask->resource.get(), eyes[1].transparencyMask->resource.get(),
 			extentIn, extentOut, eyeWidthOut,
 			"VR direct eye1 intermediate",
 			DLSSViewportRole::FullEye,
@@ -3812,22 +3741,13 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 		upscaling.RecordVRDLSSFullEyeEvaluation(1, rightEvaluated);
 
 		if (leftEvaluated && rightEvaluated) {
-			if (REX::W32::AsReal(depthTexture.depthSRV)) {
-				auto* leftColorOutUAV = outputToSharpener ? colorOutUAV : upscaling.vrIntermediateColorOut[0]->uav.get();
-				upscaling.ClearVRDirectUpscaledEyeOutput(0, leftColorOutUAV, REX::W32::AsReal(depthTexture.depthSRV), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
-				upscaling.ClearVRDirectUpscaledEyeOutput(1, upscaling.vrIntermediateColorOut[1]->uav.get(), REX::W32::AsReal(depthTexture.depthSRV), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
-			}
-
-			D3D11_BOX eyeOut = { 0, 0, 0, eyeWidthOut, eyeHeightOut, 1 };
-			if (!outputToSharpener)
-				context->CopySubresourceRegion(colorOut, 0, 0, 0, 0, leftColorOut, 0, &eyeOut);
-			context->CopySubresourceRegion(colorOut, 0, eyeWidthOut, 0, 0, upscaling.vrIntermediateColorOut[1]->resource.get(), 0, &eyeOut);
+			upscaling.CommitDirectVendorPair(context, colorOut, colorOutUAV, REX::W32::AsReal(depthTexture.depthSRV),
+				outputToSharpener, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
 		}
 
 		bool fallbackPresented = false;
 		if (!leftEvaluated || !rightEvaluated) {
-			upscaling.RequestHistoryReset();
-			fallbackPresented = presentStretchFallback();
+			fallbackPresented = upscaling.PresentVendorFallback(colorOut, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
 			static bool loggedVRDirectEvaluateFailure = false;
 			static bool loggedVRDirectStretchFallbackFailure = false;
 			if (fallbackPresented) {
@@ -3844,26 +3764,6 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 		upscaling.dlssUpscaleOutputInSharpenerTexture = outputToSharpener && ((leftEvaluated && rightEvaluated) || fallbackPresented);
 		return leftEvaluated && rightEvaluated;
 
-	} else {
-		// Non-VR: Simple full-texture upscale
-		sl::Extent extentIn{ 0, 0, (uint)renderSize.x, (uint)renderSize.y };
-		sl::Extent extentOut{ 0, 0, (uint)screenSize.x, (uint)screenSize.y };
-
-		const bool evaluated = EvaluateDLSS(viewport, 0,
-			a_upscalingTexture, colorOut,
-			REX::W32::AsReal(depthTexture.texture), a_motionVectors, a_reactiveMask, a_transparencyCompositionMask,
-			extentIn, extentOut, (uint)screenSize.x,
-			"Non-VR main");
-		upscaling.dlssUpscaleOutputInSharpenerTexture = outputToSharpener && evaluated;
-		if (!evaluated) {
-			upscaling.RequestHistoryReset();
-			static bool loggedEvaluateFailure = false;
-			if (!loggedEvaluateFailure) {
-				logger::warn("[Streamline] DLSS/DLAA evaluate failed; keeping the current scene texture instead of sharpening stale output.");
-				loggedEvaluateFailure = true;
-			}
-		}
-		return evaluated;
 	}
 }
 void Streamline::CancelDLSSRelatchDrain() noexcept
@@ -3881,7 +3781,7 @@ void Streamline::InvalidateDLSSRelatchDrain() noexcept
 
 bool Streamline::IsDLSSRelatchDrainReady(uint64_t a_epoch) const noexcept
 {
-	return globals::game::isVR && dlssRelatchDrainProof.IsReady(a_epoch) &&
+	return dlssRelatchDrainProof.IsReady(a_epoch) &&
 	       dlssRelatchDrainDevice.get() == globals::d3d::device &&
 	       boundDeviceIdentity == dlssRelatchDrainDevice.get() &&
 	       initialized && featureDLSS && slDLSSSetOptions && slFreeResources;
@@ -3889,7 +3789,7 @@ bool Streamline::IsDLSSRelatchDrainReady(uint64_t a_epoch) const noexcept
 
 Streamline::DLSSResourceTeardownResult Streamline::PollDLSSRelatchDrain(uint64_t a_epoch)
 {
-	if (!globals::game::isVR || a_epoch == 0 || !globals::d3d::device || !globals::d3d::context ||
+	if (a_epoch == 0 || !globals::d3d::device || !globals::d3d::context ||
 		boundDeviceIdentity != globals::d3d::device ||
 		!initialized || !featureDLSS || !slDLSSSetOptions || !slFreeResources ||
 		FAILED(globals::d3d::device->GetDeviceRemovedReason())) {
@@ -3932,7 +3832,7 @@ Streamline::DLSSResourceTeardownResult Streamline::DestroyDLSSResources(uint64_t
 	const bool hasTrackedViewportOwnership = [&]() {
 		if (activeDLSSViewportResourcesAllocated[0] ||
 			activeDLSSViewportResourcesAllocated[1] ||
-			nonVRDLSSOptionsCache.valid) {
+			fallbackDLSSOptionsCache.valid) {
 			return true;
 		}
 		for (const auto& roleSlots : vrDLSSViewportSlots) {
@@ -3989,7 +3889,7 @@ Streamline::DLSSResourceTeardownResult Streamline::DestroyDLSSResources(uint64_t
 			activeDLSSViewportResourcesAllocated[0] = false;
 	}
 
-	if (globals::game::isVR) {
+	{
 		if (activeDLSSViewportResourcesAllocated[1]) {
 			const bool rightFreed = FreeDLSSViewportResources(viewportRight, 1, true);
 			activeViewportResourcesFreed = rightFreed && activeViewportResourcesFreed;
@@ -4013,30 +3913,10 @@ Streamline::DLSSResourceTeardownResult Streamline::DestroyDLSSResources(uint64_t
 	           DLSSResourceTeardownResult::FailedAfterMutation;
 }
 
-bool Streamline::EnsureReflexDisabledForFrameGeneration()
-{
-	const auto outcome = reflexBackend.Disable(GetTickCount64());
-	LogReflexOutcome(outcome);
-	if (!outcome.disabled && !frameGenerationQuarantinedByReflex.load(std::memory_order_acquire)) {
-		frameGenerationQuarantinedByReflex.store(true, std::memory_order_release);
-		logger::error(
-			"[Streamline] Native Reflex disable is unconfirmed (NVAPI={}, health={}). Frame Generation is quarantined until restart.",
-			static_cast<int>(outcome.status.nativeStatus), magic_enum::enum_name(outcome.status.health));
-	}
-	return outcome.disabled && !frameGenerationQuarantinedByReflex.load(std::memory_order_acquire);
-}
-
 void Streamline::UpdateReflex()
 {
 	if (!initialized || !reflexSupportedOnCurrentAdapter || !featureReflex)
 		return;
-
-	const auto& upscaling = globals::features::upscaling;
-	const bool reflexBlockedByFrameGeneration = upscaling.IsFrameGenerationDx12PathActive();
-	if (reflexBlockedByFrameGeneration) {
-		(void)EnsureReflexDisabledForFrameGeneration();
-		return;
-	}
 
 	auto& settings = globals::features::upscaling.settings;
 

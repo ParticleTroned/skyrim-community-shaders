@@ -83,7 +83,7 @@ struct Feature
 	nlohmann::json defaults = { { "Enabled", true } };
 	std::string GetName() const { return name; }
 	bool HasFeatureSettings() const { return hasSettings; }
-	int loadFailures = 0, loads = 0;
+	int loadFailures = 0, loads = 0, defaultsApplied = 0;
 	void SaveSettings(nlohmann::json& value) const { value = settings; }
 	void SaveBaseSettings(nlohmann::json& value) const { value = settings; }
 	void LoadSettings(nlohmann::json& value)
@@ -95,7 +95,11 @@ struct Feature
 			throw std::runtime_error("Feature load failed");
 		}
 	}
-	void RestoreDefaultSettings() { settings = defaults; }
+	void RestoreDefaultSettings()
+	{
+		++defaultsApplied;
+		settings = defaults;
+	}
 	std::string GetShortName() const { return name; }
 	bool SupportsPerformanceCostMeasurement() const { return supportsMeasurement; }
 	std::string GetDisplayName() const { return name; }
@@ -118,10 +122,6 @@ struct Profiler
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = true;
-	}
 	struct FakeProfiler
 	{
 		bool enabled = true, initialized = true;
@@ -334,13 +334,12 @@ struct ProfilingRenderer
 	{
 		float frameMs = 15.84f, gameGpuMs = 12.32f, gameCpuMs = 5.87f, fps = 63;
 		bool hasGameGpu = true, hasGameCpu = true;
-		bool vrTiming = false;
 		bool openCompositeTiming = false;
 		Util::VRFrameTiming::Statistics vrDisplay;
 		float frameSampleMs = 0.0f, gameGpuSampleMs = 0.0f, gameCpuSampleMs = 0.0f;
 		bool hasFrameSample = false, hasGameGpuSample = false, hasGameCpuSample = false;
 		std::uint32_t frameCount = 0, sampleFrameCount = 0;
-		std::uint64_t samplePresentId = 0, vrTimingEpoch = 0, flatTimingEpoch = 0;
+		std::uint64_t vrTimingEpoch = 0;
 	};
 	static inline bool eligible = true;
 	static inline bool summaryRequestedCapture = false;
@@ -509,6 +508,9 @@ namespace logger
 	template <class... Args>
 	void warn(Args&&...)
 	{}
+	template <class... Args>
+	void info(Args&&...)
+	{}
 }
 namespace Util::FileHelpers
 {
@@ -593,8 +595,6 @@ namespace MenuUI::PerformancePage
 		return { { "accepted", name == "Automatic" && !rejectAutomatic }, { "error", "Automatic rejected" } };
 	}
 }
-void ApplyDefaultDisableAtBootSettings(nlohmann::json&) {}
-void ApplyForcedDisableAtBootSettings(nlohmann::json&) {}
 namespace globals
 {
 	using json = nlohmann::json;
@@ -809,10 +809,6 @@ struct float3
 	float x, y, z;
 };
 using float4 = ImVec4;
-namespace REL::Module
-{
-	bool IsVR() { return globals::features::vr.headset; }
-}
 bool pbrAvailable = true;
 bool IsTruePBRActive() { return pbrAvailable; }
 void DrawTruePBRDependentTooltip(bool, const char*) {}
@@ -2106,21 +2102,14 @@ int main()
 			globals::menu->settings.HideOverviewTabs = previousHideOverview;
 			frame(tools);
 			MenuUI::SettingsPage::Select("DevTools", "logging");
-			for (const bool vr : { false, true }) {
-				globals::game::isVR = vr;
-				const auto runtimePage = [&] {
-					MenuUI::SettingsPage page("Settings", { { "vr_menu", "VR Menu", "VR placement" }, { "behaviour", "Interface", "Menu settings" } });
-				};
-				MenuUI::SettingsPage::Select("Settings", "overview");
-				frame(runtimePage);
-				MenuUI::SettingsPage::Select("Settings", "overview");
-				frame(runtimePage);
-				require(MenuUI::SettingsPage::Selected("Settings") == (vr ? "vr_menu" : "behaviour"), "default navigation respects SE/AE and VR availability");
-			}
-			globals::game::isVR = false;
-			require(MenuUI::SettingsPage::Select("Settings", "overview") && MenuUI::SettingsPage::Selected("Settings") == "behaviour",
-				"redirected Overview routes recheck the runtime before using retained section metadata");
-			globals::game::isVR = true;
+			const auto runtimePage = [&] {
+				MenuUI::SettingsPage page("Settings", { { "vr_menu", "VR Menu", "VR placement" }, { "behaviour", "Interface", "Menu settings" } });
+			};
+			MenuUI::SettingsPage::Select("Settings", "overview");
+			frame(runtimePage);
+			MenuUI::SettingsPage::Select("Settings", "overview");
+			frame(runtimePage);
+			require(MenuUI::SettingsPage::Selected("Settings") == "vr_menu", "default navigation opens the VR menu");
 
 			bool showSettings = false, settingsTab = true;
 			ImRect explanationNoticeBounds;
@@ -2162,7 +2151,6 @@ int main()
 								"Overview remains accessible when it is the only route to settings cards");
 					}
 			globals::menu->settings.HideOverviewTabs = false;
-			globals::game::isVR = true;
 			MenuUI::SettingsPage::Select("Settings", "overview");
 		}
 
@@ -2337,8 +2325,7 @@ int main()
 		require(openedFeature == 1 && !independentSelections[1], "double-click opens the feature and undoes the first click's tile toggle");
 		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 		frame([] {});
-		for (const bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
 			const auto drawRuntimeSettings = [] {
 				MenuUI::SettingsPage page("Settings", { { "hotkeys", "Bindings", "Keyboard settings" },
 														  { "vr_menu", "VR Menu", "Headset settings" },
@@ -2347,10 +2334,10 @@ int main()
 			};
 			frame(drawRuntimeSettings);
 			for (const char* section : { "vr_menu", "vr_controls", "desktop" })
-				require(MenuUI::SettingsPage::Navigate("Settings", section) == vr, "VR settings routes must be unavailable on SE/AE");
+				require(MenuUI::SettingsPage::Navigate("Settings", section), "VR settings routes must be available");
 			for (const auto& page : MenuUI::SettingsPage::Describe())
 				if (page["page"] == "Settings")
-					require(page["tabs"].size() == (vr ? 5 : 2), "unsupported VR sections must not appear as tabs or overview cards");
+					require(page["tabs"].size() == 5, "VR sections must appear as tabs and overview cards");
 			MenuUI::SettingsPage::Select("Settings", "overview");
 		}
 		{
@@ -2548,29 +2535,24 @@ int main()
 																	 { "coverage", "Coverage", "Terrain coverage" },
 																	 { "material", "Materials", "Terrain materials" } });
 			};
-			const bool wasVR = globals::game::isVR;
-			for (const bool vr : { false, true }) {
-				globals::game::isVR = vr;
-				Util::controls.clear();
-				for (int i = 0; i < 3; ++i) frame(drawTerrain);
-				const auto& sections = MenuUI::navigation.at("TerrainTessellation").sections;
-				const auto tool = std::ranges::find_if(sections, [](const auto& section) { return std::string_view(section.id) == "profiling"; });
-				require(tool != sections.end() && tool->visible && tool->active && !tool->showTab,
-					"terrain must expose its trailing profiler icon before timing samples exist");
-				const auto icon = Util::controls.at("Profile this feature: open its live CPU and GPU timings.");
-				require(icon.Max.y < Util::controls.at("Terrain quality").Min.y, "terrain profiler icon must appear in the tab bar");
-				click(icon.GetCenter(), drawTerrain);
-				frame(drawTerrain);
-				require(MenuUI::SettingsPage::Selected("TerrainTessellation") == "profiling" && ProfilingRenderer::feature == "TerrainTessellation",
-					"terrain profiler icon must open terrain timings");
-				globals::profilerStorage.enabled = false;
-				Util::controls.clear();
-				frame(drawTerrain);
-				require(Util::controls.contains(disabledProfilingHelp) && !MenuUI::SettingsPage::Navigate("TerrainTessellation", "profiling"),
-					"disabled terrain profiling must retain its visible icon without starting capture");
-				globals::profilerStorage.enabled = true;
-			}
-			globals::game::isVR = wasVR;
+			Util::controls.clear();
+			for (int i = 0; i < 3; ++i) frame(drawTerrain);
+			const auto& sections = MenuUI::navigation.at("TerrainTessellation").sections;
+			const auto tool = std::ranges::find_if(sections, [](const auto& section) { return std::string_view(section.id) == "profiling"; });
+			require(tool != sections.end() && tool->visible && tool->active && !tool->showTab,
+				"terrain must expose its trailing profiler icon before timing samples exist");
+			const auto icon = Util::controls.at("Profile this feature: open its live CPU and GPU timings.");
+			require(icon.Max.y < Util::controls.at("Terrain quality").Min.y, "terrain profiler icon must appear in the tab bar");
+			click(icon.GetCenter(), drawTerrain);
+			frame(drawTerrain);
+			require(MenuUI::SettingsPage::Selected("TerrainTessellation") == "profiling" && ProfilingRenderer::feature == "TerrainTessellation",
+				"terrain profiler icon must open terrain timings");
+			globals::profilerStorage.enabled = false;
+			Util::controls.clear();
+			frame(drawTerrain);
+			require(Util::controls.contains(disabledProfilingHelp) && !MenuUI::SettingsPage::Navigate("TerrainTessellation", "profiling"),
+				"disabled terrain profiling must retain its visible icon without starting capture");
+			globals::profilerStorage.enabled = true;
 		}
 		MenuUI::SettingsPage::Select("TestPage", "performance");
 		for (int i = 0; i < 3; ++i) frame(drawPage);
@@ -3090,6 +3072,48 @@ int main()
 			Feature::features = previousFeatures;
 			globals::menu->savedFeatures.clear();
 			globals::state->savedFeature = nullptr;
+		}
+
+		{
+			using Action = MenuUI::GlobalSettingsAction;
+			Feature vr{ "VR" }, reverseZ{ "Reverse Z" }, upscaling{ "Upscaling" }, gi{ "Screen Space GI" }, shadows{ "Screen Space Shadows" };
+			const auto previousFeatures = Feature::features;
+			Feature::features = { &vr, &reverseZ, &upscaling, &gi, &shadows };
+			upscaling.settings = { { "foveatedCenterArea", .4 }, { "foveatedMaskSetup", { { "confirmed", false } } }, { "qualityMode", 4 }, { "sharpnessDLSS", .8 } };
+			gi.settings = { { "EnableFoveated", false }, { "ExperimentalOCUEffectFoveation", false }, { "NumSteps", 16 } };
+			shadows.settings = { { "EnableFoveated", 0 }, { "SampleCount", 64 } };
+			for (auto* savedFeature : Feature::features)
+				globals::menu->savedFeatures[savedFeature->name] = savedFeature->settings;
+			globals::menu->savedFeatures["Upscaling"] = { { "foveatedCenterArea", .7 }, { "foveatedMaskSetup", { { "confirmed", true } } }, { "qualityMode", 2 }, { "sharpnessDLSS", .2 } };
+			globals::menu->savedFeatures["Screen Space GI"] = { { "EnableFoveated", true }, { "ExperimentalOCUEffectFoveation", true }, { "NumSteps", 8 } };
+			globals::menu->savedFeatures["Screen Space Shadows"] = { { "EnableFoveated", 1 }, { "SampleCount", 32 } };
+			globals::state->disabledFeatures[gi.GetShortName()] = true;
+			globals::state->disabledFeatures[shadows.GetShortName()] = true;
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings["foveatedCenterArea"] == .7 &&
+						upscaling.settings["foveatedMaskSetup"]["confirmed"] == true && upscaling.settings["qualityMode"] == 4 && upscaling.settings["sharpnessDLSS"] == .8 &&
+						gi.settings["EnableFoveated"] == true && gi.settings["ExperimentalOCUEffectFoveation"] == true && gi.settings["NumSteps"] == 16 && shadows.settings["EnableFoveated"] == 1 && shadows.settings["SampleCount"] == 64,
+				"VR Load restores the complete fitted mask and hosted FOV switches while preserving performance and appearance");
+			const auto before = upscaling.settings;
+			shadows.loadFailures = 1;
+			globals::menu->savedFeatures["Upscaling"]["foveatedCenterArea"] = .5;
+			require(!MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings == before && gi.settings["EnableFoveated"] == true,
+				"A failing hosted effect load rolls the fitted mask and preceding FOV owners back atomically");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &vr) && !upscaling.settings.contains("foveatedCenterArea") &&
+						!upscaling.settings.contains("foveatedMaskSetup") && upscaling.settings["qualityMode"] == 4 && upscaling.settings["sharpnessDLSS"] == .8 &&
+						!gi.settings.contains("EnableFoveated") && !gi.settings.contains("ExperimentalOCUEffectFoveation") && gi.settings["NumSteps"] == 16 && shadows.settings["SampleCount"] == 64 &&
+						upscaling.defaultsApplied == 0 && gi.defaultsApplied == 0 && shadows.defaultsApplied == 0,
+				"VR Defaults uses native omitted-field defaults without temporarily resetting renderers or effect quality presets");
+			globals::menu->savedFeatures.erase("Upscaling");
+			globals::menu->savedFeatures.erase("Screen Space GI");
+			globals::menu->savedFeatures.erase("Screen Space Shadows");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings["qualityMode"] == 4 && gi.settings["NumSteps"] == 16,
+				"Older VR saves without hosted FOV sections restore their defaults without altering unrelated choices");
+			require(globals::state->IsFeatureDisabled(gi.GetShortName()) && globals::state->IsFeatureDisabled(shadows.GetShortName()),
+				"VR actions must retain pending effect startup choices while restoring their hosted FOV preferences");
+			globals::state->disabledFeatures.erase(gi.GetShortName());
+			globals::state->disabledFeatures.erase(shadows.GetShortName());
+			Feature::features = previousFeatures;
+			globals::menu->savedFeatures.clear();
 		}
 
 		{
@@ -4346,10 +4370,14 @@ int main()
 			desired["General"]["shaders"] = false;
 			desired["SnapshotFeature"]["Enabled"] = false;
 			desired["Disable at Boot"]["SnapshotFeature"] = true;
+			desired["Disable at Boot"]["WetnessEffects"] = true;
+			desired["Disable at Boot"]["Wetterness"] = false;
 			desired["Unavailable feature"]["detail"] = 23;
 			require(state.ApplySettingsSnapshot(desired, error) && !snapshotFeature.settings["Enabled"] &&
 						state.disabledFeatures[snapshotFeature.name] && !state.settings["General"]["shaders"],
 				"full snapshot applies global settings, native feature values and requested startup states");
+			require(!state.disabledFeatures.contains("WetnessEffects") && !state.disabledFeatures.at("Wetterness"),
+				"A retired boot flag must not disable Wetterness or survive a snapshot restore");
 			require(state.appliedPresetSettings["Unavailable feature"]["detail"] == 23 &&
 						!state.appliedPresetSettings.contains("Performance Profiles"),
 				"applied presets retain unavailable settings for subsequent saves without recursive profiles");
@@ -4832,7 +4860,6 @@ int main()
 			Feature feedbackFeature{ page }, editedFeature{ edited }, otherFeedbackFeature{ "Skylighting" };
 			g_featureTimingFeedback = {};
 			ProfilingRenderer::PerformanceTimingSummary summary;
-			summary.vrTiming = true;
 			summary.hasFrameSample = summary.hasGameGpuSample = summary.hasGameCpuSample = true;
 			summary.frameSampleMs = 10.0f;
 			summary.gameGpuSampleMs = 6.0f;
@@ -4840,7 +4867,7 @@ int main()
 			std::array<int, 4> directions{};
 			const auto observe = [&] {
 				++summary.frameCount;
-				summary.samplePresentId = summary.sampleFrameCount = summary.frameCount;
+				summary.sampleFrameCount = summary.frameCount;
 				directions = FeatureCounterDirections(&feedbackFeature, summary);
 			};
 			for (int i = 0; i < 90; ++i)

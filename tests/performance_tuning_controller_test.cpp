@@ -1,7 +1,6 @@
 #include "Menu/PerformanceQuickScan.h"
 #include "Menu/PerformanceTuningController.h"
 
-#include "Utils/FlatFrameTiming.h"
 #include "Utils/RuntimeToggle.h"
 #include "Utils/VRFrameTiming.h"
 #include <limits>
@@ -127,11 +126,9 @@ namespace
 	{
 		struct Summary
 		{
-			bool vrTiming = true;
-			std::uint64_t vrTimingEpoch = 1, flatTimingEpoch = 1, flatPresentId = 10;
+			std::uint64_t vrTimingEpoch = 1;
 			std::uint32_t vrLatestFrameIndex = 10;
 			std::vector<Util::VRFrameTiming::Sample> vrSamples;
-			std::vector<Util::FlatFrameTiming::Sample> flatSamples;
 		} summary;
 		PerformanceQuickScan::FrameTimingCapture capture;
 		capture.Begin(summary);
@@ -171,22 +168,6 @@ namespace
 		++summary.vrTimingEpoch;
 		capture.Push(summary);
 		Require(!capture.Mean(capture.frame), "clock discontinuities must invalidate the whole-frame aggregate");
-		summary.vrTiming = false;
-		capture.Begin(summary);
-		Util::FlatFrameTiming::Sample flat;
-		flat.presentId = 11;
-		flat.frameMs = 12;
-		flat.cpuMs = 3;
-		flat.hasFrame = flat.hasCpu = true;
-		flat.resolved = false;
-		summary.flatSamples.push_back(flat);
-		capture.Push(summary);
-		Require(!capture.Mean(capture.cpu) && !capture.Mean(capture.gpu), "unresolved desktop frames must wait for a complete matched sample");
-		summary.flatSamples[0].gpuMs = 7;
-		summary.flatSamples[0].hasGpu = summary.flatSamples[0].resolved = true;
-		capture.Push(summary);
-		Require(capture.Mean(capture.gpu) == 7 && capture.cpu.moments.sampleWeight == 1,
-			"late desktop GPU queries must resolve without duplicating CPU timing");
 	}
 
 	void TestQuickScan()

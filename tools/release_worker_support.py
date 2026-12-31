@@ -68,36 +68,20 @@ def release_archive_path(config: dict) -> Path:
 
 
 def cache_selection(config: dict) -> dict:
-    """Normalize explicit build selections while retaining legacy defaults."""
-    runtimes = config.get("runtimes", ["SE", "VR"])
+    """Validate the VR cache profile and selected depth modes."""
+    runtimes = config.get("runtimes", ["VR"])
     depths = config.get("depthModes", ["off"])
     profile = config.get("cacheProfile", "shipped")
-    if (not isinstance(runtimes, list) or not 1 <= len(runtimes) <= 16
-            or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", value) for value in runtimes)
-            or len(set(runtimes)) != len(runtimes)):
-        raise ValueError("runtimes must be a nonempty list of distinct runtime names")
+    if runtimes != ["VR"]:
+        raise ValueError("runtimes must select Skyrim VR")
     if (not isinstance(depths, list) or not depths
             or any(not isinstance(value, str) or value not in ("off", "on") for value in depths)
             or len(set(depths)) != len(depths)):
         raise ValueError("depthModes must select off, on, or both without duplicates")
     if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", profile):
         raise ValueError("cacheProfile must name a canonical cache profile")
-    return {"runtimes": sorted(runtimes), "depthModes": sorted(depths),
+    return {"runtimes": runtimes, "depthModes": sorted(depths),
             "cacheProfile": profile}
-
-
-def package_cache_sources(config: dict) -> dict[str, Path]:
-    """Combine new output with explicitly preserved, read-only runtime caches."""
-    sources = {runtime: Path(config["output"]) / runtime
-               for runtime in cache_selection(config)["runtimes"]}
-    sources.update({runtime: Path(path) for runtime, path in
-                    config.get("package", {}).get("additionalCaches", {}).items()})
-    return sources
-
-
-def package_selection(config: dict) -> dict:
-    """Keep compilation selections separate from the final installer runtimes."""
-    return {**cache_selection(config), "runtimes": sorted(package_cache_sources(config))}
 
 
 def checked_capture_manifest(manifest, mutable: list[Path]) -> str:
@@ -174,8 +158,7 @@ def validate_config(config: dict) -> dict:
     if "package" in config:
         package = config["package"]
         required_package = {"version", "sevenZip", "pwsh", "archiveName"}
-        if (not isinstance(package, dict) or not required_package <= package.keys()
-                or package.keys() - required_package - {"additionalCaches"}):
+        if not isinstance(package, dict) or package.keys() != required_package:
             raise ValueError("Invalid package settings")
         version = config["pluginVersion"].removeprefix("CSX ").removesuffix("-VR")
         if package["version"] != "csx" + version:
@@ -185,24 +168,6 @@ def validate_config(config: dict) -> dict:
                 rf"CSX_AIO-{re.escape(version)}-[A-Za-z0-9][A-Za-z0-9._-]{{0,180}}\.7z", archive_name)):
             raise ValueError("Unexpected release archive name")
         result["package"] = dict(package)
-        if "additionalCaches" in package:
-            additional = package["additionalCaches"]
-            if (not isinstance(additional, dict) or not additional
-                    or additional.keys() - {"SE", "VR"}
-                    or additional.keys() & set(result["runtimes"])):
-                raise ValueError("Additional caches must select distinct, unbuilt runtimes")
-            preserved = {}
-            for runtime, path in additional.items():
-                if not isinstance(path, str) or not Path(path).is_absolute():
-                    raise ValueError("Additional cache paths must be absolute")
-                resolved = checked_path(Path(path))
-                if (not resolved.is_dir() or any(resolved.is_relative_to(directory)
-                        or directory.is_relative_to(resolved) for directory in mutable)):
-                    raise ValueError("Additional caches must be read-only inputs outside worker output directories")
-                preserved[runtime] = str(resolved)
-            if len(set(preserved.values())) != len(preserved):
-                raise ValueError("Additional cache paths must be distinct")
-            result["package"]["additionalCaches"] = preserved
         for name in ("sevenZip", "pwsh"):
             if not isinstance(package[name], str) or not Path(package[name]).is_absolute():
                 raise ValueError("Package executable paths must be absolute")

@@ -26,22 +26,14 @@ namespace WaterEffects
 
 	bool ShouldEvaluateWaterParallax(float detailWeight)
 	{
-#if defined(VR)
 		return detailWeight > 1e-4;
-#else
-		return true;
-#endif
 	}
 
 	int GetWaterParallaxStepCount(float detailWeight, int minSteps, int maxSteps)
 	{
-#if defined(VR)
 		int clampedMinSteps = min(minSteps, maxSteps);
 		int stepCount = (int)ceil(lerp((float)clampedMinSteps, (float)maxSteps, saturate(detailWeight)));
 		return min(max(stepCount, clampedMinSteps), maxSteps);
-#else
-		return maxSteps;
-#endif
 	}
 
 	bool ShouldContinueWaterParallaxMarch(float currentHeight, float currentBound, int stepIndex, int stepCount, float detailWeight)
@@ -49,11 +41,7 @@ namespace WaterEffects
 		if (stepIndex >= maxParallaxStepMultiplier * stepCount)
 			return false;
 
-#if defined(VR)
 		return currentHeight > currentBound && (detailWeight >= 0.9999 || stepIndex < stepCount);
-#else
-		return currentHeight > currentBound;
-#endif
 	}
 
 	/** Interpolates a crossed height segment, or returns the last bound if no hit was reached. */

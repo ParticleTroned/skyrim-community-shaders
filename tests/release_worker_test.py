@@ -24,7 +24,7 @@ from release_worker import (build_selection, runtime_build_options, validate_sel
                             captured_build_options, captured_runtime_options)
 from release_worker_support import (cache_selection, validate_config, checked_path, file_inventory,
                                     worker_ownership, retain_interrupted, exclusive_owner)
-from release_worker_package import completed_package, finish_package, package_inputs, package_runtime_options
+from release_worker_package import completed_package, finish_package, package_inputs
 from build_provenance import sha256_file
 import shader_cache_depth_variants_test as depth_fixtures
 
@@ -217,7 +217,7 @@ class CheckpointTests(unittest.TestCase):
 
     def test_atomic_status_update_is_readable(self):
         status = self.root / "status.json"
-        atomic_json(status, {"phase": "SE"})
+        atomic_json(status, {"phase": "VR"})
         atomic_json(status, {"phase": "VR"})
         self.assertEqual(json.loads(status.read_bytes()), {"phase": "VR"})
 
@@ -421,27 +421,27 @@ class WorkerBoundaryTests(unittest.TestCase):
         import release_worker as worker
         manifests = {}
         inventories = {}
-        for runtime in ("SE", "VR"):
-            inventory = json.loads((ROOT / f"config/shader-cache-captures/{runtime}.json").read_bytes())
-            inventory["engine"] = inventory["engine"][:1]
-            inventory["standalone"] = []
-            path = self.root / f"{runtime}.json"
-            path.write_text(json.dumps(inventory))
-            manifests[runtime] = str(path)
-            inventories[runtime] = inventory
+        runtime = "VR"
+        inventory = json.loads((ROOT / f"config/shader-cache-captures/{runtime}.json").read_bytes())
+        inventory["engine"] = inventory["engine"][:1]
+        inventory["standalone"] = []
+        path = self.root / f"{runtime}.json"
+        path.write_text(json.dumps(inventory))
+        manifests[runtime] = str(path)
+        inventories[runtime] = inventory
         config = validate_config({**self.config, "captureManifests": manifests})
         with patch.object(worker, "source_inventory", return_value={}), \
                 patch.object(worker, "file_inventory", return_value={}):
             identity = worker.immutable_inputs(config)
             options = captured_runtime_options(config, depth_fixtures.BUILDER, identity)
             self.assertEqual({runtime: value["captured_inputs"] for runtime, value in options.items()}, inventories)
-            Path(manifests["SE"]).write_text(json.dumps(inventories["SE"]) + "\n")
+            Path(manifests["VR"]).write_text(json.dumps(inventories["VR"]) + "\n")
             with self.assertRaisesRegex(ValueError, "inputs changed"):
                 worker.assert_inputs_unchanged(config, identity)
             with self.assertRaisesRegex(ValueError, "changed before parsing"):
                 captured_runtime_options(config, depth_fixtures.BUILDER, identity)
         with self.assertRaisesRegex(ValueError, "differs from its selected runtime"):
-            captured_runtime_options({**config, "captureManifests": {"SE": manifests["VR"]}}, depth_fixtures.BUILDER)
+            captured_runtime_options({**config, "captureManifests": {"unknown": manifests["VR"]}}, depth_fixtures.BUILDER)
         legacy = captured_runtime_options({**self.config, "captureManifest": manifests["VR"]}, depth_fixtures.BUILDER)
         self.assertEqual(legacy, {"VR": {"captured_inputs": inventories["VR"]}})
 
@@ -449,14 +449,14 @@ class WorkerBoundaryTests(unittest.TestCase):
         manifest = self.root / "captured.json"
         manifest.write_text("{}")
         for mapping in ({}, [], {"unknown": str(manifest)}, {"VR": "relative"},
-                        {"SE": str(manifest), "VR": str(manifest)}, {"VR": self.config["output"]}):
+                        {"unknown": str(manifest), "VR": str(manifest)}, {"VR": self.config["output"]}):
             with self.subTest(mapping=mapping), self.assertRaises(ValueError):
                 validate_config({**self.config, "captureManifests": mapping})
         with self.assertRaisesRegex(ValueError, "not both"):
             validate_config({**self.config, "captureManifest": str(manifest),
                              "captureManifests": {"VR": str(manifest)}})
-        with self.assertRaisesRegex(ValueError, "built runtimes"):
-            validate_config({**self.config, "runtimes": ["SE"], "captureManifests": {"VR": str(manifest)}})
+        with self.assertRaisesRegex(ValueError, "must select Skyrim VR"):
+            validate_config({**self.config, "runtimes": ["unknown-runtime"], "captureManifests": {"VR": str(manifest)}})
         output = Path(self.config["output"])
         output.mkdir()
         mutable = output / "captured.json"
@@ -472,8 +472,8 @@ class WorkerBoundaryTests(unittest.TestCase):
         inventory["standalone"] = []
         manifest.write_text(json.dumps(inventory))
         config = {**self.config, "captureManifest": str(manifest), "runtimes": ["VR"]}
-        with self.assertRaisesRegex(ValueError, "runtime is not selected"):
-            captured_build_options({**config, "runtimes": ["SE"]}, depth_fixtures.BUILDER)
+        with self.assertRaisesRegex(ValueError, "must select Skyrim VR"):
+            captured_build_options({**config, "runtimes": ["unknown-runtime"]}, depth_fixtures.BUILDER)
         with self.assertRaisesRegex(ValueError, "does not support"):
             captured_build_options(config, SimpleNamespace())
         parser = depth_fixtures.BUILDER.captured_shader_cache
@@ -571,10 +571,10 @@ class WorkerBoundaryTests(unittest.TestCase):
         abi = provenance.sha256_bytes(provenance.canonical_bytes({}))
         identity = {"shaderCache": {"contract": {}, "abiId": abi},
                     "source": {"commit": self.config["sourceCommit"], "dirty": False},
-                    "build": {"configuration": "Release", "pluginVersion": self.config["pluginVersion"],
+                    "build": {"configuration": "Release", "runtime": "VR", "pluginVersion": self.config["pluginVersion"],
                               "options": {"TRACY_SUPPORT": "OFF", "DEVBENCH_BRIDGE": "OFF", "NVPERF_SUPPORT": "OFF",
-                                          "CSX_GPU_CRASH_LOGGING": "OFF", "ENABLE_SKYRIM_SE": "ON",
-                                          "ENABLE_SKYRIM_AE": "ON", "ENABLE_SKYRIM_VR": "ON"}}}
+                                          "CSX_GPU_CRASH_LOGGING": "OFF", "ENABLE_SKYRIM_SE": "OFF",
+                                          "ENABLE_SKYRIM_AE": "OFF", "ENABLE_SKYRIM_VR": "ON"}}}
 
         def save():
             atomic_json(plugins / "CSX.BuildManifest.json", {
@@ -584,7 +584,7 @@ class WorkerBoundaryTests(unittest.TestCase):
 
         save()
         self.assertEqual(production_core_abi(self.config), abi)
-        for flag in ("TRACY_SUPPORT", "DEVBENCH_BRIDGE", "NVPERF_SUPPORT", "CSX_GPU_CRASH_LOGGING"):
+        for flag in ("TRACY_SUPPORT", "DEVBENCH_BRIDGE", "NVPERF_SUPPORT", "CSX_GPU_CRASH_LOGGING", "ENABLE_SKYRIM_AE", "ENABLE_SKYRIM_SE"):
             with self.subTest(flag=flag):
                 identity["build"]["options"][flag] = "ON"
                 save()
@@ -612,7 +612,7 @@ class WorkerBoundaryTests(unittest.TestCase):
                   "package": {"sevenZip": str(archiver)}}
         inputs = package_inputs(config)
         self.assertEqual(set(inputs["caches"]), {"VR"})
-        for change in ({"runtimes": ["SE"]}, {"depthModes": ["off"]},
+        for change in ({"depthModes": ["off"]},
                        {"cacheProfile": "patka"}):
             with self.subTest(change=change):
                 self.assertNotEqual(package_inputs({**config, **change}), inputs)
@@ -626,38 +626,6 @@ class WorkerBoundaryTests(unittest.TestCase):
                      "CSX_AIO-1.2.3-" + "x" * 182 + ".7z"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validate_config({**self.config, "package": {**package, "archiveName": name}})
-
-    def test_preserved_cache_inputs_reject_writable_paths_and_built_runtimes(self):
-        preserved = self.root / "preserved-vr"
-        preserved.mkdir()
-        package = {"version": "csx1.2.3", "sevenZip": self.config["fxc"],
-                   "pwsh": self.config["fxc"], "archiveName": "CSX_AIO-1.2.3-Combined.7z",
-                   "additionalCaches": {"VR": str(preserved)}}
-        config = {**self.config, "runtimes": ["SE"], "package": package}
-        self.assertEqual(validate_config(config)["package"]["additionalCaches"], {"VR": str(preserved.resolve())})
-        for additional in ({}, [], {"SE": str(preserved)}, {"unknown": str(preserved)},
-                           {"VR": "relative"}, {"VR": str(self.root / "missing")},
-                           {"VR": self.config["output"]}, {"VR": str(self.root)}):
-            with self.subTest(additional=additional), self.assertRaises(ValueError):
-                validate_config({**config, "package": {**package, "additionalCaches": additional}})
-        self.assertFalse(Path(config["state"]).exists())
-
-    def test_package_identity_binds_preserved_cache_bytes(self):
-        source = Path(self.config["repository"])
-        (source / "tools").mkdir()
-        (source / "tools/build-fomod-package.py").write_text("installer")
-        preserved = self.root / "preserved-vr"
-        preserved.mkdir()
-        blob = preserved / "pack"
-        blob.write_bytes(b"VR cache")
-        config = {**self.config, "runtimes": ["SE"], "depthModes": ["off", "on"],
-                  "package": {"sevenZip": self.config["fxc"], "additionalCaches": {"VR": str(preserved)}}}
-        inputs = package_inputs(config)
-        self.assertEqual(set(inputs["caches"]), {"SE", "VR"})
-        self.assertEqual(inputs["selection"]["runtimes"], ["SE", "VR"])
-        blob.write_bytes(b"changed VR cache")
-        self.assertNotEqual(package_inputs(config), inputs)
-        self.assertFalse((self.root / "state").exists())
 
     def test_compiler_revision_must_match_the_frozen_requirements(self):
         source = self.root / "source"
@@ -721,7 +689,7 @@ class WorkerBoundaryTests(unittest.TestCase):
         archive = self.root / "aio.7z"
         archive.write_bytes(b"old archive")
         marker = self.root / "package.json"
-        inputs = {"core": "old", "VR": "old", "SE": "old", "settings": {"version": "old"}}
+        inputs = {"core": "old", "VR": "old", "settings": {"version": "old"}}
         atomic_json(marker, {"inputs": inputs, "size": archive.stat().st_size, "sha256": sha256_file(archive)})
         self.assertTrue(completed_package(marker, archive, inputs))
         for key in inputs:
@@ -737,10 +705,10 @@ class WorkerBoundaryTests(unittest.TestCase):
         (source / "tools").mkdir()
         (source / "tools/build-fomod-package.py").write_text("canonical")
         (Path(config["core"]) / "dll").write_bytes(b"production")
-        for runtime in ("SE", "VR"):
-            cache = Path(config["output"]) / runtime / "ShaderCache"
-            cache.mkdir(parents=True)
-            (cache / "pack").write_bytes(runtime.encode())
+        runtime = "VR"
+        cache = Path(config["output"]) / runtime / "ShaderCache"
+        cache.mkdir(parents=True)
+        (cache / "pack").write_bytes(runtime.encode())
         state = Path(config["state"])
         state.mkdir()
         archiver = self.root / "7z.exe"
@@ -751,10 +719,8 @@ class WorkerBoundaryTests(unittest.TestCase):
         validations = []
         corrupt_extraction = [False]
 
-        def stage(core, se, vr, destination, version, *, include_vr=True, **kwargs):
+        def stage(core, vr, destination, version):
             shutil.copytree(core, destination / "Core")
-            if se is not None:
-                shutil.copytree(se, destination / "ShaderCache-SE-AE")
             if vr is not None:
                 shutil.copytree(vr, destination / "ShaderCache-VR")
             (destination / "fomod").mkdir()
@@ -770,35 +736,23 @@ class WorkerBoundaryTests(unittest.TestCase):
                     (Path(kwargs["cwd"]) / "Core/dll").write_bytes(b"wrong extraction")
             return SimpleNamespace(returncode=0)
 
-        def validate(output, version, include_se_ae=True, include_vr=True):
-            validations.append((output, version, include_se_ae, include_vr))
+        def validate(output, version):
+            validations.append((output, version))
 
         fomod = SimpleNamespace(stage_package=stage, validate_staged_package=validate,
-                                selected_cache_variants=depth_fixtures.FOMOD.selected_cache_variants,
-                                RUNTIME_SE_AE=depth_fixtures.FOMOD.RUNTIME_SE_AE)
+                                CACHE_ROOT=depth_fixtures.FOMOD.CACHE_ROOT)
         with patch("release_worker_package.subprocess.run", side_effect=run):
             archive = finish_package(config, fomod)
             self.assertTrue(archive.is_file())
             self.assertEqual(len(validations), 1)
             finish_package(config, fomod)
             self.assertEqual(len(stages), 1)
-            preserved = self.root / "preserved-vr"
-            shutil.copytree(Path(config["output"]) / "VR", preserved)
-            expanded = {**config, "runtimes": ["SE"],
-                        "package": {**config["package"], "additionalCaches": {"VR": str(preserved)}}}
-            finish_package(expanded, fomod)
-            self.assertEqual(validations[-1][2:], (True, True))
             self.assertEqual((stages[-1] / "ShaderCache-VR/ShaderCache/pack").read_bytes(), b"VR")
-            previous_stages = len(stages)
-            finish_package(expanded, fomod)
-            self.assertEqual(len(stages), previous_stages)
-            for runtimes in (["VR"], ["SE"]):
-                scoped = {**config, "runtimes": runtimes, "depthModes": ["off", "on"]}
-                finish_package(scoped, fomod)
-                self.assertEqual({path.name for path in stages[-1].iterdir()},
-                                 {"Core", "fomod", "ShaderCache-VR" if runtimes == ["VR"] else "ShaderCache-SE-AE"})
-                self.assertEqual(validations[-1][2:], ("SE" in runtimes, "VR" in runtimes))
-                finish_package(scoped, fomod)
+            scoped = {**config, "runtimes": ["VR"], "depthModes": ["off", "on"]}
+            finish_package(scoped, fomod)
+            self.assertEqual({path.name for path in stages[-1].iterdir()},
+                             {"Core", "fomod", "ShaderCache-VR"})
+            finish_package(scoped, fomod)
             previous_stages = len(stages)
             (Path(config["core"]) / "dll").write_bytes(b"changed production")
             finish_package(config, fomod)
@@ -813,25 +767,13 @@ class WorkerBoundaryTests(unittest.TestCase):
 
 
 class CacheSelectionTests(unittest.TestCase):
-    def test_older_frozen_assembler_keeps_supported_runtime_selections(self):
-        def old_stage(core, se, vr, destination, version, *, include_se_ae=True):
-            pass
-
-        fomod = SimpleNamespace(stage_package=old_stage)
-        for runtimes in (["SE", "VR"], ["VR"]):
-            options = package_runtime_options(cache_selection({"runtimes": runtimes}), fomod)
-            inspect.signature(old_stage).bind(None, None, None, None, "test", **options)
-            self.assertEqual(options, {"include_se_ae": "SE" in runtimes})
-        with self.assertRaisesRegex(ValueError, "frozen FOMOD"):
-            package_runtime_options(cache_selection({"runtimes": ["SE"]}), fomod)
-
-    def test_legacy_defaults_and_canonical_profile_validation(self):
-        self.assertEqual(cache_selection({}), {"runtimes": ["SE", "VR"], "depthModes": ["off"],
+    def test_vr_defaults_and_canonical_profile_validation(self):
+        self.assertEqual(cache_selection({}), {"runtimes": ["VR"], "depthModes": ["off"],
                                                "cacheProfile": "shipped"})
         config = {"repository": str(ROOT), "runtimes": ["VR"], "cacheProfile": "patka"}
         self.assertEqual(build_selection(config, depth_fixtures.BUILDER)["cacheProfile"], "patka")
         for change in ({"runtimes": ["unknown"]}, {"cacheProfile": "unknown"},
-                       {"runtimes": ["SE"]}):
+                       {"runtimes": ["unknown-runtime"]}):
             with self.subTest(change=change), self.assertRaises((ValueError, SystemExit)):
                 build_selection({**config, **change}, depth_fixtures.BUILDER)
 
@@ -840,39 +782,39 @@ class CacheSelectionTests(unittest.TestCase):
         signature = inspect.signature(builder.compile_runtime_depth)
         abi = builder.sha256_bytes(builder.canonical_bytes(
             builder.shader_contract_identity(ROOT, builder.DEFAULT_SHADER_CONTRACT_FILES)))
-        for runtime in ("SE", "VR"):
-            for depths in (["off"], ["on"], ["on", "off"]):
-                with self.subTest(runtime=runtime, depths=depths), tempfile.TemporaryDirectory() as temporary:
-                    root = Path(temporary)
-                    selection = build_selection({"repository": str(ROOT), "runtimes": [runtime],
-                                                 "depthModes": depths}, builder)
-                    observed = []
+        runtime = "VR"
+        for depths in (["off"], ["on"], ["on", "off"]):
+            with self.subTest(runtime=runtime, depths=depths), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                selection = build_selection({"repository": str(ROOT), "runtimes": [runtime],
+                                             "depthModes": depths}, builder)
+                observed = []
 
-                    def compile_depth(*args, **kwargs):
-                        request = signature.bind(*args, **kwargs).arguments
-                        observed.append((request["runtime"], request["reverse_z_enabled"]))
-                        result = {}
-                        for variant in builder.cache_variants_for(request["profile"]):
-                            cache = root / runtime / (variant.directory + request["cache_suffix"])
-                            depth_fixtures.DepthVariantTests.loose(cache, request["reverse_z_enabled"])
-                            info = cache / builder.INFO_FILE_NAME
-                            info.write_text(info.read_text().replace(depth_fixtures.DepthVariantTests.ABI, abi))
-                            result[variant.name] = (cache, 4, 3, {"ReverseZ": True})
-                        return result
+                def compile_depth(*args, **kwargs):
+                    request = signature.bind(*args, **kwargs).arguments
+                    observed.append((request["runtime"], request["reverse_z_enabled"]))
+                    result = {}
+                    for variant in builder.cache_variants_for(request["profile"]):
+                        cache = root / runtime / (variant.directory + request["cache_suffix"])
+                        depth_fixtures.DepthVariantTests.loose(cache, request["reverse_z_enabled"])
+                        info = cache / builder.INFO_FILE_NAME
+                        info.write_text(info.read_text().replace(depth_fixtures.DepthVariantTests.ABI, abi))
+                        result[variant.name] = (cache, 4, 3, {"ReverseZ": True})
+                    return result
 
-                    with patch.object(builder, "compile_runtime_depth", side_effect=compile_depth):
-                        result, counts, _ = builder.build_runtime(
-                            source_root=ROOT, stage=root, workspace=root, runtime=runtime,
-                            config_path=builder.configs_for(ROOT)[runtime], plugin_version="test",
-                            jobs=1, fxc="fxc", compiler=("compiler",), yaml=None, write_manifest=lambda: None,
-                            **runtime_build_options(selection, builder))
-                    self.assertEqual(set(observed), {(runtime, mode == "on") for mode in depths})
-                    self.assertEqual(len(counts), len(depths))
-                    validate_selected_cache(result, runtime, abi, selection, depth_fixtures.FOMOD)
-                    wrong = ["off", "on"] if len(depths) == 1 else ["off"]
-                    with self.assertRaises(ValueError):
-                        validate_selected_cache(result, runtime, abi,
-                                                {**selection, "depthModes": wrong}, depth_fixtures.FOMOD)
+                with patch.object(builder, "compile_runtime_depth", side_effect=compile_depth):
+                    result, counts, _ = builder.build_runtime(
+                        source_root=ROOT, stage=root, workspace=root, runtime=runtime,
+                        config_path=builder.configs_for(ROOT)[runtime], plugin_version="test",
+                        jobs=1, fxc="fxc", compiler=("compiler",), yaml=None, write_manifest=lambda: None,
+                        **runtime_build_options(selection, builder))
+                self.assertEqual(set(observed), {(runtime, mode == "on") for mode in depths})
+                self.assertEqual(len(counts), len(depths))
+                validate_selected_cache(result, runtime, abi, selection, depth_fixtures.FOMOD)
+                wrong = ["off", "on"] if len(depths) == 1 else ["off"]
+                with self.assertRaises(ValueError):
+                    validate_selected_cache(result, runtime, abi,
+                                            {**selection, "depthModes": wrong}, depth_fixtures.FOMOD)
 
 
 

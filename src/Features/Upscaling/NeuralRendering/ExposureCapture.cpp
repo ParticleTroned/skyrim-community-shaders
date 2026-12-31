@@ -370,7 +370,7 @@ namespace NeuralRendering::Color
 			if (frameCB) {
 				D3D11_BUFFER_DESC cb{};
 				frameCB->GetDesc(&cb);
-				e.gammaOffset = (globals::game::isVR ? 84u : 42u) * 16u;
+				e.gammaOffset = (84u) * 16u;
 				if (cb.ByteWidth >= e.gammaOffset + sizeof(float) && cb.ByteWidth <= D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u) {
 					if (!e.gammaStaging || e.gammaBytes != cb.ByteWidth) {
 						e.gammaStaging.Reset();

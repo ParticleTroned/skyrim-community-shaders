@@ -99,7 +99,7 @@ struct GrassAlphaFixture
 		return pixels;
 	}
 
-	void CheckBillboardVertexNormals(bool vr, bool enhanced)
+	void CheckBillboardVertexNormals(bool enhanced)
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -117,9 +117,7 @@ VS_OUTPUT NormalVertex(uint vertex : SV_VertexID) {
     VS_OUTPUT output = main(input);
     float2 corner = corners[vertex % 6];
     output.HPosition = float4(-1 + (texel + corner.x) * 0.5, 1 - corner.y * 2, 0.5, 1);
-#ifdef VR
     output.ClipDistance = output.CullDistance = 1;
-#endif
     return output;
 }
 #else
@@ -132,9 +130,9 @@ float4 NormalPixel(PS_INPUT input) : SV_Target0 {
 }
 #endif
 )";
-		auto defines = GrassDefines(true, vr, enhanced, false, false, false, false, true);
+		auto defines = GrassDefines(true, enhanced, false, false, false, false, true);
 		auto vertexCode = CompileProgram(defines.data(), true, source, "NormalVertex");
-		defines = GrassDefines(false, vr, enhanced, false, false, false, false, true);
+		defines = GrassDefines(false, enhanced, false, false, false, false, true);
 		auto pixelCode = CompileProgram(defines.data(), false, source, "NormalPixel");
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11PixelShader> pixel;
@@ -201,7 +199,7 @@ float4 NormalPixel(PS_INPUT input) : SV_Target0 {
 		}
 	}
 
-	void CheckClassificationThreshold(bool vr)
+	void CheckClassificationThreshold()
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -215,9 +213,7 @@ PS_INPUT ClassifierVertex(uint vertex : SV_VertexID) {
     input.HPosition = float4(-1 + (texel + corner.x) * 0.5, 1 - corner.y * 2, 0.5, 1);
     input.TexCoord.xy = float2((texel + 0.5) / 4, 0.75);
     input.TextureNormalLength = TestNormalLength[0];
-#ifdef VR
     input.ClipDistance = input.CullDistance = 1;
-#endif
     return input;
 }
 float4 ClassifierPixel(PS_INPUT input) : SV_Target0 {
@@ -226,7 +222,7 @@ float4 ClassifierPixel(PS_INPUT input) : SV_Target0 {
     return float4(color.xyz, complex ? 1 : 0);
 }
 )";
-		auto defines = GrassDefines(false, vr, true, false, false, false, false, true);
+		auto defines = GrassDefines(false, true, false, false, false, false, true);
 		auto vertexCode = CompileProgram(defines.data(), true, source, "ClassifierVertex");
 		auto pixelCode = CompileProgram(defines.data(), false, source, "ClassifierPixel");
 		ComPtr<ID3D11VertexShader> vertex;
@@ -266,7 +262,7 @@ float4 ClassifierPixel(PS_INPUT input) : SV_Target0 {
 			}
 	}
 
-	unsigned CheckVariant(bool vr, bool optimized, bool enhanced, bool pbr, bool depth, bool alpha, bool billboard = false, bool authoredPBR = false)
+	unsigned CheckVariant(bool optimized, bool enhanced, bool pbr, bool depth, bool alpha, bool billboard = false, bool authoredPBR = false)
 	{
 		constexpr const char* source = R"(
 #include "RunGrass.hlsl"
@@ -313,13 +309,11 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 #ifdef RENDER_DEPTH
     input.Depth = float2(0.5, 1);
 #endif
-#ifdef VR
     input.ClipDistance = input.CullDistance = 1;
-#endif
     return input;
 }
 )";
-		auto defines = GrassDefines(false, vr, enhanced, pbr, depth, alpha, false, optimized);
+		auto defines = GrassDefines(false, enhanced, pbr, depth, alpha, false, optimized);
 		if (billboard) {
 			defines.back() = { "GRASS_TEST_BILLBOARD", "1" };
 			// Keep the zero-initialized fixture outside scene-specific colour grading.
@@ -331,7 +325,7 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 			code = CompileProgram(defines.data(), false);
 			vertexCode = CompileProgram(defines.data(), true, source, "AlphaVertex");
 		} catch (...) {
-			std::cerr << "Alpha permutation: VR=" << vr << " GO=" << optimized << " enhanced=" << enhanced
+			std::cerr << "Alpha permutation: GO=" << optimized << " enhanced=" << enhanced
 					  << " PBR=" << pbr << " depth=" << depth << " alpha=" << alpha << '\n';
 			throw;
 		}
@@ -363,7 +357,7 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 			D3D11_SHADER_BUFFER_DESC buffer{};
 			Check(reflection->GetConstantBufferByIndex(i)->GetDesc(&buffer));
 			auto& value = constants.emplace_back(std::make_unique<D3D11ShaderTest::ConstantBuffer>(device.Get(), reflection.Get(), buffer.Name));
-			if (std::strcmp(buffer.Name, vr ? "VRValues" : "AlphaTestRefCB") == 0)
+			if (std::strcmp(buffer.Name, "VRValues") == 0)
 				alphaReference = value.get();
 			if (std::strcmp(buffer.Name, "SharedData::FeatureData") == 0)
 				features = value.get();
@@ -422,8 +416,7 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 						for (UINT channel = 0; channel < 3; ++channel)
 							if (!std::isfinite(pixels[texel][channel]) || pixels[texel][channel] <= 0 ||
 								std::abs(pixels[texel][channel] - pixels[0][channel]) >= 1e-5f)
-								throw std::runtime_error("Far billboard lighting mismatch: VR=" + std::to_string(vr) +
-														 " enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) +
+								throw std::runtime_error("Far billboard lighting mismatch: enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) +
 														 " path=" + std::to_string(path) + " texel=" + std::to_string(texel) +
 														 " value=" + std::to_string(pixels[texel][channel]) + " expected=" + std::to_string(pixels[0][channel]));
 					Require(features != nullptr, "Far billboard must expose grass lighting settings");
@@ -448,8 +441,7 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 					const bool covered = !(depth || alpha) || fadedAlpha[texel] >= threshold;
 					const float expectedAlpha = covered ? (depth ? fadedAlpha[texel] : 1.0f) : 0.0f;
 					if (pixels[texel][3] != expectedAlpha)
-						throw std::runtime_error("Grass alpha coverage mismatch: VR=" + std::to_string(vr) +
-												 " GO=" + std::to_string(optimized) + " enhanced=" + std::to_string(enhanced) +
+						throw std::runtime_error("Grass alpha coverage mismatch: GO=" + std::to_string(optimized) + " enhanced=" + std::to_string(enhanced) +
 												 " PBR=" + std::to_string(pbr) + " depth=" + std::to_string(depth) +
 												 " alpha=" + std::to_string(alpha) + " path=" + std::to_string(path) +
 												 " threshold=" + std::to_string(threshold) + " texel=" + std::to_string(texel));
@@ -464,24 +456,20 @@ PS_INPUT AlphaVertex(uint vertex : SV_VertexID) {
 unsigned CheckGrassAlphaCoverage()
 {
 	GrassAlphaFixture fixture;
-	for (bool vr : { false, true })
-		fixture.CheckClassificationThreshold(vr);
-	for (bool vr : { false, true })
-		for (bool enhanced : { false, true })
-			fixture.CheckBillboardVertexNormals(vr, enhanced);
-	std::cout << "12 production vertex normal transport cases passed" << std::endl;
+	fixture.CheckClassificationThreshold();
+	for (bool enhanced : { false, true })
+		fixture.CheckBillboardVertexNormals(enhanced);
+	std::cout << "6 production vertex normal transport cases passed" << std::endl;
 	unsigned cases = 0;
-	for (bool vr : { false, true })
-		for (bool optimized : { false, true })
-			for (UINT mode = 0; mode < 3; ++mode)
-				for (bool depth : { false, true })
-					for (bool alpha : { false, true })
-						cases += fixture.CheckVariant(vr, optimized, mode != 0, mode == 2, depth, alpha);
-	for (bool vr : { false, true })
+	for (bool optimized : { false, true })
 		for (UINT mode = 0; mode < 3; ++mode)
 			for (bool depth : { false, true })
 				for (bool alpha : { false, true })
-					for (bool authoredPBR : { false, true })
-						cases += fixture.CheckVariant(vr, true, mode != 0, mode == 2, depth, alpha, true, authoredPBR);
+					cases += fixture.CheckVariant(optimized, mode != 0, mode == 2, depth, alpha);
+	for (UINT mode = 0; mode < 3; ++mode)
+		for (bool depth : { false, true })
+			for (bool alpha : { false, true })
+				for (bool authoredPBR : { false, true })
+					cases += fixture.CheckVariant(true, mode != 0, mode == 2, depth, alpha, true, authoredPBR);
 	return cases;
 }

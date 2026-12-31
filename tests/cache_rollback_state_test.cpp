@@ -67,6 +67,19 @@ try {
 	Require(store.GetFlags() == Store::Flags{}, "initial flags must permit the normal cache path");
 	Require(store.GetSnapshot().previousCacheMismatches.empty(), "initial restore details must be empty");
 
+	Store::Snapshot accessFailure;
+	accessFailure.flags.diskCacheHeld = true;
+	Require(!accessFailure.CanAcceptRebuild(), "an unreadable cache must not offer a rebuild");
+	auto selection = MakeHeldState();
+	Require(!selection.CanAcceptRebuild(), "a pending automatic change cannot be accepted manually");
+	selection.flags.featureSetChanged = false;
+	Require(selection.CanAcceptRebuild(), "a held feature selection must permit a rebuild");
+	selection.cacheMismatches.push_back({ Mismatch::Kind::ShaderAbi, "ABI", "ABI", "changed" });
+	Require(!selection.CanAcceptRebuild(), "a contract failure cannot be accepted as a feature change");
+	selection.cacheMismatches.pop_back();
+	selection.flags.diskCacheHeld = false;
+	Require(!selection.CanAcceptRebuild(), "resolved cache changes must not permit a second rebuild");
+
 	auto backup = MakeBackupState();
 	store.Publish(backup);
 	Require(store.GetFlags().AllowsDiskCache(), "a completed backup must permit writes to the active cache");

@@ -18,7 +18,7 @@ namespace LightLimitFix
 		Light StrictLights[15];
 	};
 
-#if defined(LIGHTING)
+#if defined(LIGHTING) || defined(LLF_PREPARED_POINT_LIGHT_COLOUR)
 #	include "LightLimitFix/PreparedPointLightColour.hlsli"
 #endif
 	StructuredBuffer<Light> lights : register(t35);
@@ -63,26 +63,31 @@ namespace LightLimitFix
 		return IsSaturated(value.x) && IsSaturated(value.y);
 	}
 
-	bool IsContactShadowCandidate(uint lightIndex, uint contactShadowOffset, uint contactShadowCount)
+	bool IsContactShadowCandidate(uint lightIndex, uint contactShadowOffset, uint contactShadowCount, uint2 contactShadowFilter)
 	{
-		contactShadowCount = min(contactShadowCount, MAX_CONTACT_SHADOW_LIGHTS);
-
-		[unroll] for (uint i = 0; i < MAX_CONTACT_SHADOW_LIGHTS; ++i)
+		bool found = false;
+		[branch] if (ContactShadowFilterMayContain(lightIndex, contactShadowFilter))
 		{
-			if (i >= contactShadowCount)
-				break;
+			[unroll] for (uint i = 0; i < MAX_CONTACT_SHADOW_LIGHTS; ++i)
+			{
+				if (i >= contactShadowCount)
+					break;
 
-			if (contactShadowList[contactShadowOffset + i] == lightIndex)
-				return true;
+				if (contactShadowList[contactShadowOffset + i] == lightIndex) {
+					found = true;
+					break;
+				}
+			}
 		}
 
-		return false;
+		return found;
 	}
 
-	bool GetContactShadowClusterRange(uint clusterIndex, out uint contactShadowOffset, out uint contactShadowCount)
+	bool GetContactShadowClusterRange(uint clusterIndex, out uint contactShadowOffset, out uint contactShadowCount, out uint2 contactShadowFilter)
 	{
 		contactShadowOffset = 0;
 		contactShadowCount = 0;
+		contactShadowFilter = 0;
 
 		const uint3 clusterSize = SharedData::lightLimitFixSettings.ClusterSize.xyz;
 		const uint clusterCount = clusterSize.x * clusterSize.y * clusterSize.z;
@@ -106,6 +111,7 @@ namespace LightLimitFix
 
 		contactShadowOffset = offset;
 		contactShadowCount = count;
+		contactShadowFilter = uint2(cachedLights.contactShadowFilter[0], cachedLights.contactShadowFilter[1]);
 		return true;
 	}
 
@@ -138,22 +144,21 @@ namespace LightLimitFix
 		return isParticle ? 512.0 : 1024.0;
 	}
 
+	bool IsContactShadowReceiverInRange(float viewDepth, bool isParticle)
+	{
+		return !(abs(viewDepth) >= GetContactShadowFadeDistance(isParticle));
+	}
+
 	float2 GetContactShadowScreenDim()
 	{
 		float2 screenDim = SharedData::BufferDim.xy;
-#	if defined(VR)
 		screenDim.x *= 0.5;
-#	endif
 		return screenDim;
 	}
 
 	float2 GetContactShadowNoiseCoord(float2 screenPosition, float2 screenUV, float2 screenDim)
 	{
-#	if defined(VR)
 		return screenUV * screenDim;
-#	else
-		return screenPosition;
-#	endif
 	}
 
 	float GetContactShadowMinSceneDepth()
@@ -165,7 +170,7 @@ namespace LightLimitFix
 	{
 		const float fadeDistance = GetContactShadowFadeDistance(isParticle);
 		const float viewDistance = abs(viewPosition.z);
-		if (viewDistance >= fadeDistance)
+		if (!IsContactShadowReceiverInRange(viewPosition.z, isParticle))
 			return 1.0;
 
 		float3 lightPositionVS = FrameBuffer::WorldToView(lightPositionWS, true, eyeIndex);
@@ -190,9 +195,7 @@ namespace LightLimitFix
 		float2 inverseDepth = rcp(float2(startVS.z, endVS.z));
 		uint2 renderDimensions = GetContactShadowRenderDimensions(SharedData::BufferDim.xy, FrameBuffer::DynamicResolutionParams1.xy);
 		float2 activeScreenDim = screenDim * (float2(renderDimensions) / SharedData::BufferDim.xy);
-#	if defined(VR)
 		activeScreenDim.x = eyeIndex == 0 ? (renderDimensions.x >> 1) : renderDimensions.x - (renderDimensions.x >> 1);
-#	endif
 
 		float2 rayPixels = (endUV - startUV) * activeScreenDim;
 		float rayPixelsLength = length(rayPixels);

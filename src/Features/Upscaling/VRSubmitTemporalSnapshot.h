@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TextureExtent.h"
 #include "Utils/DepthConvention.h"
 #include <array>
 #include <cmath>
@@ -40,14 +41,10 @@ namespace VRSubmitTemporalSnapshot
 
 	[[nodiscard]] constexpr bool IsValid(const Key& a_key) noexcept
 	{
-		constexpr std::uint32_t maxTextureDimension = 16384;
-		const auto validDimension = [](std::uint32_t a_dimension) {
-			return a_dimension != 0 && a_dimension <= maxTextureDimension;
-		};
 		return a_key.frame != std::numeric_limits<std::uint32_t>::max() && a_key.method != 0 &&
 		       a_key.compositorCycle <= MaxCompositorCycle &&
-		       validDimension(a_key.inputWidth) && validDimension(a_key.inputHeight) &&
-		       validDimension(a_key.outputWidth) && validDimension(a_key.outputHeight);
+		       UpscalingTextures::ValidExtent(a_key.inputWidth, a_key.inputHeight) &&
+		       UpscalingTextures::ValidExtent(a_key.outputWidth, a_key.outputHeight);
 	}
 
 	[[nodiscard]] inline bool IsValid(const Scalars& a_scalars) noexcept
@@ -100,12 +97,48 @@ namespace VRSubmitTemporalSnapshot
 		{
 			return IsImmediateCameraHistorySuccessor(producer, a_candidate);
 		}
-		/** Publish only after both eyes have successfully written their history. */
-		constexpr void Commit(const Key& a_producer) noexcept { producer = a_producer; }
-		constexpr void Reset() noexcept { producer = {}; }
+		[[nodiscard]] constexpr std::uint32_t ReadIndex() const noexcept { return readIndex; }
+
+		/** A retry can overwrite the pending eye even when the new dispatch fails. */
+		constexpr void BeginEyeWrite(std::uint32_t eye) noexcept
+		{
+			if (pendingEye == eye)
+				pendingEye = 2;
+		}
+
+		/** Only opposite eyes from the same frozen producer can advance the history. */
+		constexpr void CompleteEye(std::uint32_t eye, const Key& key) noexcept
+		{
+			if (eye >= 2 || !IsValid(key)) {
+				pendingEye = 2;
+				return;
+			}
+			if (pendingEye == (eye ^ 1u) && pending == key) {
+				Commit(key);
+			} else {
+				pendingEye = eye;
+				pending = key;
+			}
+		}
+
+		/** Publish a complete pair once, including on repeated compositor submits. */
+		constexpr void Commit(const Key& key) noexcept
+		{
+			pendingEye = 2;
+			if (!IsValid(key)) {
+				Reset();
+			} else if (producer != key) {
+				producer = key;
+				readIndex ^= 1u;
+			}
+		}
+		constexpr void Reset() noexcept { *this = {}; }
 
 	private:
 		Key producer{};
+		Key pending{};
+		std::uint32_t pendingEye = 2;
+		std::uint32_t readIndex = 0;
 	};
 
 	/** A reset frame may seed unavailable history; an adjacent frame may use retained history. */

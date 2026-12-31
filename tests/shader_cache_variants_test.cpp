@@ -344,7 +344,6 @@ struct Upscaling
 	NeuralRendering::RenderingMode GetNeuralRenderingMode() const { return NeuralRendering::RenderingMode::FullResolution; }
 	UpscaleMethod GetRuntimeUpscaleMethod() const { return UpscaleMethod::kDLSS; }
 	bool IsFoveatedVendorDispatchEnabled(UpscaleMethod) const { return false; }
-	bool IsNeuralRenderingFrameGenerationBlocked() const { return false; }
 	NeuralRendering::CharacterSettings GetCharacterNeuralRenderingSettings() const;
 };
 namespace

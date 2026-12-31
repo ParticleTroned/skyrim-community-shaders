@@ -60,6 +60,12 @@ namespace FeatureIssues
 								 .removedInVersion = { 1, 0, 0 },
 								 .modifiedShaderDirectory = true,
 								 .issueType = FeatureIssueInfo::IssueType::OBSOLETE } },
+		{ "WetnessEffects", { .shortName = "WetnessEffects",
+								.displayName = "Wetness Effects",
+								.rejectionReason = "Replaced by Wetterness",
+								.replacementFeature = "Wetterness",
+								.userMessage = "Remove the obsolete package and use the Wetterness included with CSX.",
+								.issueType = FeatureIssueInfo::IssueType::OBSOLETE } },
 		{ "WaterBlending", { .shortName = "WaterBlending",
 							   .displayName = "Water Blending",
 							   .rejectionReason = "Replaced by unified WaterEffects feature",
@@ -799,20 +805,6 @@ namespace FeatureIssues
 					// Skip if this feature is in the active list (it will be processed normally)
 					if (activeFeatureNames.find(featureName) != activeFeatureNames.end()) {
 						continue;
-					}
-
-					// Skip VR feature when not in VR mode (it's a core feature)
-					if (featureName == "VR" && !REL::Module::IsVR()) {
-						logger::info("Ignoring VR.ini in non-VR mode");
-						continue;
-					}
-
-					// A known feature can be absent from the runtime-filtered active list.
-					if (auto* known = Feature::FindRegisteredFeatureByShortName(featureName)) {
-						if (REL::Module::IsVR() && !known->SupportsVR()) {
-							logger::info("Ignoring {}.ini, not supported on VR", featureName);
-							continue;
-						}
 					}
 
 					// This is an orphaned INI file - check if it's a known obsolete feature

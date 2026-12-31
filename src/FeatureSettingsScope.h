@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Features/UnifiedWaterSettingsMigration.h"
+#include "Features/Upscaling/Foveation/SettingsKeys.h"
 #include "Presets/SettingsDomains.h"
 #include "SettingsMigrations.h"
 
+#include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 
@@ -15,6 +18,14 @@ namespace FeatureSettingsScope
 	inline constexpr const char* kReverseZ = "Reverse Z";
 	inline constexpr const char* kUnifiedWater = "Unified Water";
 	inline constexpr const char* kWaterHorizon = "Water Horizon";
+	inline constexpr const char* kUpscaling = "Upscaling";
+	inline constexpr std::array<std::string_view, 3> kVRFoveationSections{ kUpscaling, "Screen Space GI", "Screen Space Shadows" };
+
+	/** VR hosts the shared mask and effect FOV switches, not their quality or appearance controls. */
+	inline bool IsVRFoveationScope(std::string_view owner, std::string_view section)
+	{
+		return owner == kVR && std::ranges::find(kVRFoveationSections, section) != kVRFoveationSections.end();
+	}
 
 	/** Visuals owns the surface appearance fields while Unified Water retains mesh settings. */
 	inline bool IsWaterSurfaceScope(std::string_view owner, std::string_view section)
@@ -39,28 +50,45 @@ namespace FeatureSettingsScope
 
 	inline bool IsPartialSection(std::string_view owner, std::string_view section)
 	{
-		return IsWaterSurfaceScope(owner, section) || IsWaterMeshScope(owner, section);
+		return IsWaterSurfaceScope(owner, section) || IsWaterMeshScope(owner, section) || IsVRFoveationScope(owner, section);
 	}
 
 	/** Includes settings hosted by a page, retaining their existing serialized sections. */
 	inline bool Includes(std::string_view owner, std::string_view section)
 	{
-		return owner == section || (owner == kVR && section == kReverseZ) || IsWaterSurfaceScope(owner, section) || IsWaterHorizonScope(owner, section);
+		return owner == section || (owner == kVR && section == kReverseZ) || IsWaterSurfaceScope(owner, section) || IsWaterHorizonScope(owner, section) || IsVRFoveationScope(owner, section);
 	}
 
-	/** Mesh-only actions leave appearance profile ownership unchanged. */
+	/** Hosted FOV and mesh actions leave appearance profile ownership unchanged. */
 	inline bool IncludesAppearance(std::string_view owner, std::string_view section)
 	{
-		return Includes(owner, section) && !IsWaterMeshScope(owner, section);
+		return Includes(owner, section) && !IsWaterMeshScope(owner, section) && !IsVRFoveationScope(owner, section);
 	}
 
-	/** Replaces only a page's fields while retaining the other water page's values. */
+	/** Replaces only a page's hosted fields, retaining the other owners' values. */
 	inline nlohmann::json MergeSection(std::string_view owner, std::string_view section,
 		const nlohmann::json& current, const nlohmann::json& incoming)
 	{
 		if (!IsPartialSection(owner, section))
 			return incoming;
 		auto result = current.is_object() ? current : nlohmann::json::object();
+		if (IsVRFoveationScope(owner, section)) {
+			const auto copyField = [&](std::string_view key) {
+				if (const auto value = incoming.find(key); value != incoming.end())
+					result[std::string(key)] = *value;
+				else
+					result.erase(std::string(key));
+			};
+			if (section == kUpscaling)
+				for (const auto key : UpscalingFoveation::kSettingsKeys)
+					copyField(key);
+			else {
+				copyField("EnableFoveated");
+				if (section == "Screen Space GI")
+					copyField("ExperimentalOCUEffectFoveation");
+			}
+			return result;
+		}
 		if (IsWaterMeshScope(owner, section)) {
 			if (const auto value = incoming.find("UseOptimisedMeshes"); value != incoming.end())
 				result["UseOptimisedMeshes"] = *value;
@@ -158,8 +186,17 @@ namespace FeatureSettingsScope
 					target.erase(menu);
 			}
 		}
-		if (name == kVR)
+		if (name == kVR) {
 			Copy(target, source, kReverseZ);
+			for (const auto section : kVRFoveationSections) {
+				const auto hosted = MergeSection(name, section, target.value(std::string(section), nlohmann::json::object()),
+					source.value(std::string(section), nlohmann::json::object()));
+				if (!hosted.empty())
+					target[std::string(section)] = hosted;
+				else
+					target.erase(std::string(section));
+			}
+		}
 		if (IsWaterHorizonScope(name, kWaterHorizon))
 			Copy(target, source, kWaterHorizon);
 		if (IsWaterSurfaceScope(name, kUnifiedWater)) {
@@ -180,6 +217,11 @@ namespace FeatureSettingsScope
 		const auto* presetB = PresetSelection(right, name);
 		if (presetA && presetB ? *presetA != *presetB : presetA != presetB)
 			return false;
+		if (name == kVR)
+			for (const auto section : kVRFoveationSections)
+				if (MergeSection(name, section, nlohmann::json::object(), left.value(std::string(section), nlohmann::json::object())) !=
+					MergeSection(name, section, nlohmann::json::object(), right.value(std::string(section), nlohmann::json::object())))
+					return false;
 		if (IsWaterHorizonScope(name, kWaterHorizon) && left.value(kWaterHorizon, nlohmann::json::object()) != right.value(kWaterHorizon, nlohmann::json::object()))
 			return false;
 		if (IsWaterSurfaceScope(name, kUnifiedWater))

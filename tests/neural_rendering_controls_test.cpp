@@ -29,11 +29,16 @@ namespace globals
 		uint32_t frameCount = 4;
 	};
 	State* state = nullptr;
-	namespace game
+	struct Menu
 	{
-		bool isVR = true;
+		struct Palette
+		{
+			int Warning = 0;
+		} StatusPalette;
+		const Menu& GetTheme() const { return *this; }
+	} menuFixture;
+	Menu* menu = &menuFixture;
 	}
-}
 namespace logger
 {
 	template <class... T>
@@ -83,6 +88,8 @@ std::optional<int> GetFoveatedHeadsetGeometry(bool) { return headsetProjectionAv
 constexpr int ImGuiHoveredFlags_AllowWhenDisabled = 1;
 namespace ImGui
 {
+	bool CollapsingHeader(const char*) { return true; }
+	void Text(const char*, ...) {}
 	int disabled = 0, selectedMode = -1;
 	bool taaDisabled = false;
 	std::string tooltip, renderedMessage, unformattedText;
@@ -90,7 +97,7 @@ namespace ImGui
 	bool Button(const char* label) { return disabled ? false : std::string(label) == "Automatic Headset Setup" ? captureHeadset :
 		                                                   std::string(label) == "Mask setup finished"         ? finishSetup :
 		                                                                                                         captureCalibration; }
-	bool SliderFloat(const char*, float*, float, float, const char*) { return false; }
+	bool SliderFloat(const char*, float*, float, float, const char* = nullptr) { return false; }
 	bool IsItemActive() { return false; }
 	void TextWrapped(const char*, const char* text) { renderedMessage = text; }
 	template <class... T>
@@ -116,6 +123,11 @@ namespace ImGui
 namespace Util
 {
 	bool HoverTooltipWrapper() { return false; }
+	struct StatusButtonStyle
+	{
+		explicit StatusButtonStyle(int) {}
+		~StatusButtonStyle() {}
+	};
 	struct DisableGuard
 	{
 		bool disabled;
@@ -166,8 +178,8 @@ struct Upscaling
 		uint32_t neuralRenderingInsertionPoint = 0, neuralRenderingMode = 0;
 		uint32_t neuralRenderingConfidenceRejectionPercent = 0;
 		float foveatedCenterArea = 0.8f, periphery_taa_center_area = 0.3f;
-		float foveatedOuterBlendFeather = 0.05f, periphery_taa_outer_scale = 0.9f, periphery_taa_center_blend_feather = 0.05f;
-		bool foveatedDisableOuterFeather = false;
+		float foveatedOuterBlendFeather = 0.05f, periphery_taa_outer_scale = 0.8f, periphery_taa_center_blend_feather = 0.05f;
+		bool foveatedDisableOuterFeather = true;
 		FoveatedMaskCalibration::Reference foveatedCalibrationReference;
 		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 		float foveatedAutomaticMaskScaling = 100.0f, foveatedCenterHorizontalScale = 1.0f;
@@ -216,7 +228,7 @@ struct Upscaling
 	bool ConfirmFoveatedMaskSetup(Settings&, std::string&) const;
 	bool coverageAvailable = true, coverageGap = false;
 	FoveatedMaskCalibration::CoverageCheck GetFoveatedBinocularCoverage(const Settings&) const { return { .available = coverageAvailable, .hasGap = coverageGap }; }
-	void EditOuterFeatherFromMenu(bool disabled, bool fullEye = false);
+	void EditFovScaleFromMenu(float scale);
 	mutable FoveatedMaskCalibration::CaptureMode capturedMode = FoveatedMaskCalibration::CaptureMode::Reuse;
 	bool calibrationSucceeds = true;
 	bool PrepareFoveatedMaskCalibration(Settings& candidate, FoveatedMaskCalibration::CaptureMode mode, float percent, std::string& error) const
@@ -233,9 +245,9 @@ struct Upscaling
 	bool HandleNeuralRenderingSettingsTransition(const Settings&, const char*, bool* = nullptr);
 };
 
-float GetNormalFoveatedBlendFeather(const Upscaling::Settings& settings, bool)
+float GetNormalFoveatedBlendFeather(const Upscaling::Settings& settings, bool usePeripheryTaaPath)
 {
-	return FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather);
+	return usePeripheryTaaPath ? FoveatedMaskCalibration::GetInnerFeather(settings) : 0.0f;
 }
 json NeuralRenderingStatusJson(const Upscaling& upscaling)
 {
@@ -260,53 +272,96 @@ void SetFovOnlySetup(Upscaling& upscaling)
 	reference.leftToRight = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 	reference.feather = 0.05f;
 	upscaling.settings.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(upscaling.settings);
+	FoveatedMaskCalibration::InheritFovOnlyBoundary(upscaling.settings);
 }
 
-void CheckOuterFeatherMenuTransactions()
+void CheckFovMenuRollback()
 {
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	for (bool taa : { false, true }) {
-		for (float feather : { 0.0f, 0.0001f, 0.05f }) {
-			renderer = {};
-			Upscaling upscaling;
-			SetFovOnlySetup(upscaling);
-			upscaling.settings.foveatedOuterBlendFeather = feather;
-			upscaling.settings.foveatedCalibrationReference.feather = FoveatedCommon::GetOuterFeather(feather);
-			upscaling.settings.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(upscaling.settings);
-			upscaling.settings.periphery_taa_enable = taa;
-			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
-			const auto reference = upscaling.settings.foveatedCalibrationReference;
-			for (bool disabled : { true, false }) {
-				const auto resets = upscaling.historyResets;
-				upscaling.EditOuterFeatherFromMenu(disabled);
-				Require(upscaling.historyResets == resets + 1,
-					"Menu outer-edge changes must explicitly reset history even at the minimum width with NR off");
-				Require(upscaling.settings.foveatedDisableOuterFeather == disabled && upscaling.settings.periphery_taa_enable == taa &&
-							upscaling.settings.foveatedCalibrationReference == reference,
-					"Menu toggle must preserve calibration and the selected TAA mode");
-				upscaling.EditOuterFeatherFromMenu(disabled);
-				Require(upscaling.historyResets == resets + 1, "Unchanged menu controls must not reset history every frame");
-			}
-		}
-	}
 	Upscaling rejected;
 	SetFovOnlySetup(rejected);
 	rejected.settings.neuralRenderingEnabled = true;
-	NeuralRendering::NormalizeRenderingCoverage(rejected.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(rejected.settings);
 	const auto saved = rejected.settings;
 	renderer = {};
 	renderer.quarantined = true;
 	renderer.resetSucceeds = false;
-	rejected.EditOuterFeatherFromMenu(true, true);
+	rejected.EditFovScaleFromMenu(1.0f);
 	Require(rejected.settings == saved && !Util::Text::warning.empty(),
-		"Unsafe menu transitions must retain the toggle and the entire saved fit");
+		"Unsafe menu transitions must retain the entire saved fit");
+	renderer = {};
+}
+
+void CheckHardOuterBoundaryAssertions()
+{
+	auto& renderer = NeuralRendering::Renderer::Instance();
+
+	for (const bool taa : { false, true }) {
+		for (const bool nr : { false, true }) {
+			if (taa && nr)
+				continue;
+			for (const float legacyFeather : { 0.0f, 0.0001f, 0.05f }) {
+				Upscaling upscaling;
+				upscaling.settings.foveatedOuterBlendFeather = legacyFeather;
+				SetFovOnlySetup(upscaling);
+				upscaling.settings.periphery_taa_enable = taa;
+				upscaling.settings.neuralRenderingEnabled = nr;
+				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
+				const auto saved = upscaling.settings;
+				renderer = {};
+				renderer.quarantined = true;
+				renderer.resetSucceeds = false;
+				for (unsigned fields : { 1u, 2u, 3u, 4u, 5u, 6u, 7u }) {
+					FoveationConfigurationRequest assertion;
+					if (fields & 1u)
+						assertion.disableOuterFeather = true;
+					if (fields & 2u)
+						assertion.fovOnlyOuterFeather = 0.0f;
+					if (fields & 4u)
+						assertion.neuralFinalLdrBlendFeather = 0.0f;
+					Require(assertion.HasAnyControl() && !assertion.HasSettingsControl(),
+						"Compatibility assertions must not become mutable settings controls");
+					const auto response = ApplyFoveationConfiguration(upscaling, assertion, "foveation_configure", true);
+					Require(response.at("ok") == true && response.at("noOp") == true && response.at("mutationApplied") == false &&
+								response.at("settingsChanged") == false && !response.contains("errorCode") && upscaling.settings == saved,
+						"Valid hard-boundary assertions must succeed without overwriting legacy calibration metadata");
+					Require(response.at("historyResetRequested") == false && response.at("frameScopedStateInvalidated") == false &&
+								response.at("neuralSettingsTransitionAttempted") == false && upscaling.historyResets == 0 &&
+								upscaling.invalidations == 0 && renderer.resets == 0,
+						"Boundary assertions must not reset history, invalidate state or retire NR");
+				}
+				const auto rejectsAtomically = [&](FoveationConfigurationRequest request) {
+					request.automaticHeadsetSetup = true;
+					request.maskVisualization = true;
+					request.maskBinocularGapVisualization = true;
+					const auto response = ApplyFoveationConfiguration(upscaling, request, "foveation_configure", true);
+					Require(response.at("ok") == false && response.at("errorCode") == "foveation_outer_boundary_fixed" &&
+								response.at("settingsChanged") == false && response.at("mutationApplied") == false &&
+								upscaling.settings == saved && !upscaling.foveatedMaskBinocularGapVisualization &&
+								upscaling.capturedMode == FoveatedMaskCalibration::CaptureMode::Reuse && upscaling.historyResets == 0 &&
+								upscaling.invalidations == 0 && renderer.resets == 0,
+						"Forbidden boundary requests must fail before calibration, preview edits or NR transitions");
+				};
+				FoveationConfigurationRequest softBoundary;
+				softBoundary.disableOuterFeather = false;
+				rejectsAtomically(softBoundary);
+				for (const auto field : { &FoveationConfigurationRequest::fovOnlyOuterFeather, &FoveationConfigurationRequest::neuralFinalLdrBlendFeather }) {
+					for (const float invalid : { 0.01f, -0.01f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+						FoveationConfigurationRequest request;
+						request.*field = invalid;
+						rejectsAtomically(request);
+					}
+				}
+			}
+		}
+	}
 	renderer = {};
 }
 
 void CheckFoveationTransactions()
 {
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	globals::game::isVR = true;
+
 	for (const uint32_t mode : { 0u, 2u }) {
 		for (const bool succeeds : { false, true }) {
 			Upscaling upscaling;
@@ -315,7 +370,7 @@ void CheckFoveationTransactions()
 			upscaling.settings.foveatedAutomaticMaskScaling = 80.0f;
 			upscaling.settings.neuralRenderingMode = mode;
 			upscaling.settings.neuralRenderingEnabled = true;
-			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 			const auto previous = upscaling.settings;
 			renderer = {};
 			renderer.quarantined = true;
@@ -386,7 +441,7 @@ void CheckFoveationTransactions()
 	Upscaling preview;
 	SetFovOnlySetup(preview);
 	preview.settings.neuralRenderingEnabled = true;
-	NeuralRendering::NormalizeRenderingCoverage(preview.settings, true);
+	NeuralRendering::NormalizeRenderingCoverage(preview.settings);
 	const auto saved = preview.settings;
 	renderer.quarantined = true;
 	renderer.resetSucceeds = false;
@@ -406,20 +461,6 @@ void CheckFoveationTransactions()
 		Require(repeated.at("noOp") == true && repeated.at("previewChanged") == false &&
 					repeated.at("errorCode") == "foveation_configure_noop",
 			"An unchanged preview request must retain the normal no-op contract");
-	}
-	renderer = {};
-	Upscaling hardBoundary;
-	SetFovOnlySetup(hardBoundary);
-	hardBoundary.settings.periphery_taa_enable = true;
-	for (bool disabled : { true, false }) {
-		FoveationConfigurationRequest toggle;
-		toggle.disableOuterFeather = disabled;
-		const auto savedReference = hardBoundary.settings.foveatedCalibrationReference;
-		const auto response = ApplyFoveationConfiguration(hardBoundary, toggle, "foveation_configure", true);
-		Require(response.at("ok") == true && response.at("settingsChanged") == true &&
-					hardBoundary.settings.foveatedDisableOuterFeather == disabled &&
-					hardBoundary.settings.periphery_taa_enable && hardBoundary.settings.foveatedCalibrationReference == savedReference,
-			"The saved outer-fade toggle must retain TAA and calibration in both directions");
 	}
 	renderer = {};
 	Upscaling uncalibrated;
@@ -453,15 +494,17 @@ void CheckMaskSetupConfirmation()
 	Require(FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings), "Finish button must unlock a checked manual fit");
 	upscaling.DrawPeripheryTAAControl();
 	Require(!ImGui::taaDisabled && upscaling.settings.periphery_taa_enable, "Confirmed setup must enable the TAA dropdown");
-	for (bool hardEdge : { true, false }) {
+	for (const float innerFeather : { 0.04f, 0.07f }) {
 		FoveationConfigurationRequest inner;
-		inner.disableOuterFeather = hardEdge;
+		inner.disableOuterFeather = true;
+		inner.fovOnlyOuterFeather = 0.0f;
 		inner.peripheryTaaCenterScale = 0.4f;
-		inner.peripheryTaaBlendFeather = 0.07f;
+		inner.peripheryTaaBlendFeather = innerFeather;
 		const auto confirmed = upscaling.settings.foveatedMaskSetup;
 		Require(ApplyFoveationConfiguration(upscaling, inner, "foveation_configure", false).at("ok") == true &&
-					upscaling.settings.foveatedMaskSetup == confirmed && upscaling.settings.periphery_taa_center_blend_feather == 0.07f,
-			"Inner feather and size edits must preserve the outer fit with or without outer feather");
+					upscaling.settings.foveatedMaskSetup == confirmed && upscaling.settings.periphery_taa_center_blend_feather == innerFeather &&
+					FoveatedMaskCalibration::GetInnerFeather(upscaling.settings) == innerFeather,
+			"Inner feather and size edits must retain their smooth transition inside the hard outer fit");
 		const auto locked = upscaling.settings;
 		FoveationConfigurationRequest outer;
 		outer.leftEyeOffsetX = 0.1f;
@@ -487,47 +530,44 @@ void CheckManualSetupConfirmation()
 {
 	NeuralRendering::Renderer::Instance() = {};
 	headsetProjectionAvailable = false;
-	for (const bool hardEdge : { false, true }) {
-		Upscaling upscaling;
-		upscaling.coverageAvailable = false;
-		upscaling.settings.foveatedDisableOuterFeather = hardEdge;
-		const auto before = upscaling.settings;
-		ImGui::finishSetup = true;
-		upscaling.DrawFoveatedCalibration();
-		ImGui::finishSetup = false;
-		auto expected = before;
-		expected.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(expected);
-		Require(upscaling.settings == expected && FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings),
-			"Explicit manual confirmation must accept unavailable headset checks without changing the mask");
-		Require(!upscaling.GetFoveatedBinocularCoverage(upscaling.settings).available,
-			"Manual acceptance must not invent an automatic coverage result");
-		ImGui::selectedMode = 1;
-		upscaling.DrawPeripheryTAAControl();
-		ImGui::selectedMode = -1;
-		Require(!ImGui::taaDisabled && upscaling.settings.periphery_taa_enable,
-			"A manually confirmed fit must unlock TAA with feathered or hard outer boundaries");
-		upscaling.settings.neuralRenderingEnabled = true;
-		upscaling.settings.periphery_taa_enable = false;
-		ImGui::selectedMode = 1;
-		upscaling.DrawPeripheryTAAControl();
-		upscaling.DrawFoveatedCalibration();
-		ImGui::selectedMode = -1;
-		Require(ImGui::taaDisabled && !upscaling.settings.periphery_taa_enable &&
-					ImGui::unformattedText.find("unavailable while NR") != std::string::npos,
-			"Manual confirmation must keep NR incompatible with TAA and explain its unavailability");
-		upscaling.settings = before;
-		FoveationConfigurationRequest finish;
-		finish.maskSetupFinished = true;
-		upscaling.setupContextAvailable = false;
-		Require(ApplyFoveationConfiguration(upscaling, finish, "foveation_configure", false).at("ok") == false && upscaling.settings == before,
-			"DevBench confirmation must retain settings when the setup context is unavailable");
-		upscaling.setupContextAvailable = true;
-		Require(ApplyFoveationConfiguration(upscaling, finish, "foveation_configure", false).at("ok") == true &&
-					FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings) && upscaling.settings.foveatedMaskSetup == expected.foveatedMaskSetup &&
-					upscaling.settings.foveatedDisableOuterFeather == hardEdge && upscaling.settings.foveatedCalibrationReference == before.foveatedCalibrationReference &&
-					upscaling.settings.foveatedAutomaticMaskScaling == before.foveatedAutomaticMaskScaling,
-			"DevBench must share the manual-confirmation path without changing the outer fit or inventing calibration data");
-	}
+	Upscaling upscaling;
+	upscaling.coverageAvailable = false;
+	const auto before = upscaling.settings;
+	ImGui::finishSetup = true;
+	upscaling.DrawFoveatedCalibration();
+	ImGui::finishSetup = false;
+	auto expected = before;
+	expected.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(expected);
+	Require(upscaling.settings == expected && FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings),
+		"Explicit manual confirmation must accept unavailable headset checks without changing the mask");
+	Require(!upscaling.GetFoveatedBinocularCoverage(upscaling.settings).available,
+		"Manual acceptance must not invent an automatic coverage result");
+	ImGui::selectedMode = 1;
+	upscaling.DrawPeripheryTAAControl();
+	ImGui::selectedMode = -1;
+	Require(!ImGui::taaDisabled && upscaling.settings.periphery_taa_enable,
+		"A manually confirmed fit must unlock TAA inside the hard outer boundary");
+	upscaling.settings.neuralRenderingEnabled = true;
+	upscaling.settings.periphery_taa_enable = false;
+	ImGui::selectedMode = 1;
+	upscaling.DrawPeripheryTAAControl();
+	upscaling.DrawFoveatedCalibration();
+	ImGui::selectedMode = -1;
+	Require(ImGui::taaDisabled && !upscaling.settings.periphery_taa_enable &&
+				ImGui::unformattedText.find("unavailable while NR") != std::string::npos,
+		"Manual confirmation must keep NR incompatible with TAA and explain its unavailability");
+	upscaling.settings = before;
+	FoveationConfigurationRequest finish;
+	finish.maskSetupFinished = true;
+	upscaling.setupContextAvailable = false;
+	Require(ApplyFoveationConfiguration(upscaling, finish, "foveation_configure", false).at("ok") == false && upscaling.settings == before,
+		"DevBench confirmation must retain settings when the setup context is unavailable");
+	upscaling.setupContextAvailable = true;
+	Require(ApplyFoveationConfiguration(upscaling, finish, "foveation_configure", false).at("ok") == true &&
+				FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings) && upscaling.settings.foveatedMaskSetup == expected.foveatedMaskSetup &&
+				upscaling.settings.foveatedDisableOuterFeather && upscaling.settings.foveatedCalibrationReference == before.foveatedCalibrationReference &&
+				upscaling.settings.foveatedAutomaticMaskScaling == before.foveatedAutomaticMaskScaling,
+		"DevBench must share the manual-confirmation path without changing the outer fit or inventing calibration data");
 	headsetProjectionAvailable = true;
 }
 
@@ -567,8 +607,8 @@ void CheckConfirmedCalibrationFailure()
 
 void CheckReconstructionHistoryTransition()
 {
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (bool enabled : { false, true }) {
 			for (unsigned mode : { 0u, 2u }) {
 				auto& renderer = NeuralRendering::Renderer::Instance();
@@ -576,7 +616,7 @@ void CheckReconstructionHistoryTransition()
 				Upscaling upscaling;
 				upscaling.settings.neuralRenderingEnabled = enabled;
 				upscaling.settings.neuralRenderingMode = mode;
-				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, vr);
+				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 				const auto previous = upscaling.settings;
 				upscaling.settings.neuralRenderingConfidenceRejectionPercent = 50;
 				bool retired = true;
@@ -592,13 +632,13 @@ void CheckReconstructionHistoryTransition()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 }
 
 void CheckLegacyTaaControls()
 {
 	NeuralRendering::Renderer::Instance() = {};
-	globals::game::isVR = true;
+
 	Upscaling upscaling;
 	upscaling.settings.periphery_taa_enable = true;
 	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, false);
@@ -652,11 +692,12 @@ int main()
 	CheckConfirmedCalibrationFailure();
 	CheckMaskSetupConfirmation();
 	CheckManualSetupConfirmation();
-	CheckOuterFeatherMenuTransactions();
+	CheckFovMenuRollback();
+	CheckHardOuterBoundaryAssertions();
 	CheckFoveationTransactions();
 	auto& renderer = NeuralRendering::Renderer::Instance();
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		for (const bool menuWithoutFrame : { false, true }) {
 			globals::State frame;
 			globals::state = menuWithoutFrame ? nullptr : &frame;
@@ -666,7 +707,7 @@ int main()
 						Upscaling upscaling;
 						upscaling.settings.neuralRenderingEnabled = true;
 						upscaling.settings.neuralRenderingMode = previousMode;
-						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, isVR);
+						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 						const auto previous = upscaling.settings;
 						upscaling.settings.neuralRenderingMode = nextMode;
 						renderer = {};
@@ -690,7 +731,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	globals::state = nullptr;
 	{
 		globals::State frame;
@@ -718,7 +759,7 @@ int main()
 			upscaling.settings.neuralRenderingEnabled = true;
 			upscaling.settings.neuralRenderingMode = static_cast<uint32_t>(mode);
 			upscaling.settings.foveatedVendorDispatch = false;
-			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+			NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 			const auto before = upscaling.settings;
 			upscaling.settings.foveatedVendorDispatch = true;
 			renderer = {};
@@ -830,27 +871,27 @@ int main()
 		upscaling.settings.neuralRenderingEnabled = true;
 		Require(upscaling.HandleNeuralRenderingSettingsTransition(previous, "enable NR"), "Enabling NR must succeed");
 		Require(upscaling.neuralRenderingReplacedFovTaa == priorTaa, "Warning must remember an actual TAA fallback only");
-		for (const bool isVR : { false, true }) {
-			globals::game::isVR = isVR;
+		{
+
 			for (const bool fovAvailable : { false, true }) {
 				upscaling.fovAvailable = fovAvailable;
 				for (uint32_t mode = 0; mode < 3; ++mode) {
 					upscaling.settings.neuralRenderingMode = mode;
 					for (const bool fovOnly : { false, true }) {
 						upscaling.settings.foveatedVendorDispatch = fovOnly;
-						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, isVR);
+						NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 						Util::Text::warning.clear();
 						upscaling.DrawNeuralRenderingFovWarning(true);
-						Require(!Util::Text::warning.empty() == (isVR && fovOnly && (!fovAvailable || priorTaa)),
+						Require(!Util::Text::warning.empty() == (fovOnly && (!fovAvailable || priorTaa)),
 							"NR menu explains missing FOV or the active FOV+TAA replacement");
 						Util::Text::warning.clear();
 						upscaling.DrawNeuralRenderingFovWarning(false);
-						Require(!Util::Text::warning.empty() == (isVR && fovOnly), "Upscaling must retain its NR-on warning regardless of prior TAA or NR mode");
+						Require(!Util::Text::warning.empty() == (fovOnly), "Upscaling must retain its NR-on warning regardless of prior TAA or NR mode");
 					}
 				}
 			}
 		}
-		globals::game::isVR = true;
+
 		previous = upscaling.settings;
 		Require(upscaling.HandleNeuralRenderingSettingsTransition(previous, "redraw"), "Passive redraw must succeed");
 		Require(upscaling.neuralRenderingReplacedFovTaa == priorTaa, "Passive redraw must retain the actual fallback notice");

@@ -56,8 +56,6 @@ public:
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
 
-	virtual bool SupportsVR() override { return true; }
-
 	virtual void PostPostLoad() override;
 	virtual void EarlyPrepass() override;
 	bool IsEnabled() const { return loaded && runtimeEnabled.load(std::memory_order_acquire); }

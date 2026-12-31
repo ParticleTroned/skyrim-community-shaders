@@ -32,7 +32,9 @@ checks = {
     "src/Hooks.cpp": ["ExposureCapture::"],
     "src/FrameAnnotations.cpp": ["ExposureProducerScope"],
     "src/Features/Upscaling.h": ["foveatedMaskBinocularGapVisualization", "NeuralCaptureRecord", "neuralCaptureMutex", "neuralPassTelemetryMutex", "neuralStereoRouteSnapshotMutex", "SetNeuralCaptureExecutionContext"],
-    "src/Features/Upscaling.cpp": ["foveatedMaskBinocularGapVisualization", "neuralCaptureMutex", "neuralPassTelemetryMutex", "neuralStereoRouteSnapshotMutex"],
+    "src/Features/Upscaling/FoveatedVendorDispatch.cpp": ["foveatedMaskBinocularGapVisualization"],
+    "src/Features/Upscaling/VRSubmit.cpp": ["neuralCaptureMutex"],
+    "src/Features/Upscaling/NeuralRendering/HostRouting.cpp": ["neuralPassTelemetryMutex", "neuralStereoRouteSnapshotMutex"],
     "src/Features/Upscaling/Streamline.h": ["dlssPassTelemetryMutex", "dlssPassTelemetryFrames", "dlssViewportCropTelemetryMutex", "dlssViewportCropTelemetry{}"],
     "src/Features/Upscaling/Streamline.cpp": ["collectPassTelemetry", "publishCropTelemetry", "dlssPassTelemetryMutex", "dlssPassTelemetryFrames", "dlssViewportCropTelemetryMutex", "dlssViewportCropTelemetry["],
     "src/Features/ScreenshotApi.cpp": ["RetainNeuralDiagnostics", "FinalizeNeuralDiagnostics"],
@@ -66,7 +68,8 @@ with tempfile.TemporaryDirectory(prefix="csx-nr-diagnostics-") as temporary:
                 assert "args.modelResolutionPercent = NeuralRendering::EffectiveModelResolutionPercent" in output[enabled]
         if name == "src/Globals.cpp":
             for enabled in (False, True):
-                assert "frameBufferCached.vr = *frameBufferVR" in output[enabled]
+                assert "frameBufferCached.vr = buffer" in output[enabled]
+                assert output[enabled].count("CacheFramebuffer(corrected)") == 2
                 assert "void ObserveVRFrameBufferUpload" in output[enabled]
                 assert "context->Unmap(resource, subresource)" in output[enabled]
         if name == "src/Features/Upscaling/Streamline.cpp":

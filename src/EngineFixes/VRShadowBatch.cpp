@@ -421,8 +421,6 @@ namespace VRShadowBatch
 	{
 		static_assert(sizeof(Renderer::PassGroup) == 0x30);
 		static_assert(offsetof(Pass, passGroupNext) == 0x30);
-		if (!REL::Module::IsVR())
-			return;
 		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
 			stl::report_and_fail("VR shadow batch isolation requires Skyrim VR 1.4.15.");
 		for (const auto& site : kHookSites) {

@@ -16,7 +16,7 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_hmd_mask_resources_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_hmd_mask_resources.cmake"
     DEPENDS
-        src/Features/Upscaling.cpp src/Features/Upscaling.h
+        src/Features/Upscaling.cpp src/Features/Upscaling/Detail/HMDMaskClear.h src/Features/Upscaling/VRPresentation.cpp src/Features/Upscaling.h
         tests/extract_hmd_mask_resources.cmake tests/extract_source_region.cmake
     VERBATIM
 )
@@ -25,7 +25,7 @@ add_custom_target(
     DEPENDS ${_hmd_mask_resources_test_headers}
 )
 function(add_hmd_mask_resources_test TARGET_NAME TEST_NAME)
-    add_d3d_shader_test(
+    add_d3d_test(
         ${TARGET_NAME} ${TEST_NAME} tests/hmd_mask_resources_test.cpp
     )
     add_dependencies(${TARGET_NAME} hmd_mask_resources_test_headers)

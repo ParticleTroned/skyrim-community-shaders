@@ -103,6 +103,10 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 // uv - normalised position in FrameDim, both eye
 // texCoord - texture coordinate
 
+#if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
+#	define SSGI_REPROJECTION
+#endif
+
 #ifdef HALF_RES
 #	define RES_MIP 1
 #	define READ_DEPTH(tex, px) tex.Load(int3(px, RES_MIP))
@@ -131,11 +135,9 @@ int2 ClampFramePixelCoord(int2 pxCoord, uint eyeIndex, float2 frameDim, uint2 va
 {
 	int2 maxCoord = int2(max(validDim, 1u)) - 1;
 	int2 minCoord = 0;
-#ifdef VR
 	int eyeSplit = clamp((int)ceil(frameDim.x * 0.5 - 0.5), 0, maxCoord.x + 1);
 	minCoord.x = eyeIndex == 0 ? 0 : eyeSplit;
 	maxCoord.x = eyeIndex == 0 ? max(eyeSplit - 1, 0) : maxCoord.x;
-#endif
 	return clamp(pxCoord, minCoord, maxCoord);
 }
 
@@ -149,7 +151,6 @@ int2 ClampHistoryPixelCoord(int2 pxCoord, uint eyeIndex)
 	return ClampFramePixelCoord(pxCoord, eyeIndex, OUT_FRAME_DIM);
 }
 
-#ifdef VR
 uint GetEyeWidthPixels(float frameWidth)
 {
 	return max(1u, (uint)round(frameWidth * 0.5));
@@ -199,7 +200,6 @@ float2 ClampPackedUVToEye(float2 uv, uint eyeIndex, float2 packedFrameDim, float
 	const float maxY = (packedFrameDim.y - 0.5) / safeTexHeight;
 	return clamp(uv, float2(minX, minY), float2(maxX, maxY));
 }
-#endif
 
 float2 GetCenterFullMaskOffset(uint eyeIndex)
 {
@@ -219,9 +219,7 @@ float3 ScreenToViewPosition(const float2 screenPos, const float viewspaceDepth, 
 {
 	float2 _mul = eyeIndex == 0 ? NDCToViewMul.xy : NDCToViewMul.zw;
 	const float2 _add = eyeIndex == 0 ? NDCToViewAdd.xy : NDCToViewAdd.zw;
-#ifdef VR
 	_mul.x *= 0.5;
-#endif
 
 	float3 ret;
 	ret.xy = (_mul * screenPos.xy + _add) * viewspaceDepth;

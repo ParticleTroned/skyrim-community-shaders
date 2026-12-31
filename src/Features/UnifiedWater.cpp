@@ -5,19 +5,20 @@
 
 #include "Menu.h"
 #include "Menu/OverlayRenderer.h"
-#include "Menu/ThemeManager.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/Finite.h"
 
 #include "RE/B/BSMultiBound.h"
 #include "RE/B/BSVisit.h"
+#include "RE/G/GridCellArray.h"
 #include "RE/L/LoadingMenu.h"
 #include "RE/M/MapMenu.h"
 #include "RE/N/NiRefObject.h"
 #include "RE/P/PlayerCharacter.h"
 #include "RE/R/Renderer.h"
 #include "RE/R/RendererShadowState.h"
+#include "RE/T/TESObjectCELL.h"
 #include "RE/T/TESWaterNormals.h"
 #include "RE/T/TESWaterReflections.h"
 
@@ -62,7 +63,7 @@ namespace
 	/** @brief Uses the engine's deferred-release path before dropping the array's last reference. */
 	void QueueDeferredRelease(RE::NiPointer<RE::NiRefObject>& object)
 	{
-		static REL::Relocation<void(RE::NiPointer<RE::NiRefObject>*)> func{ REL::VariantID(69180, 70544, 0xCA7290) };
+		static REL::Relocation<void(RE::NiPointer<RE::NiRefObject>*)> func{ REL::Offset(0xCA7290) };
 		func(&object);
 	}
 
@@ -220,9 +221,9 @@ static bool DisableVanillaFlowmapUpdates()
 	if (patched)
 		return true;
 
-	const auto flowMapCall1 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x1B7, 0x1F7);
-	const auto flowMapCall2 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x1EA, 0x22A);
-	const auto flowMapCall3 = REL::RelocationID(35561, 36560).address() + REL::Relocate(0x202, 0x242);
+	const auto flowMapCall1 = REL::ID(35561).address() + 0x1B7;
+	const auto flowMapCall2 = REL::ID(35561).address() + 0x1EA;
+	const auto flowMapCall3 = REL::ID(35561).address() + 0x202;
 	for (const auto address : { flowMapCall1, flowMapCall2, flowMapCall3 }) {
 		if (*reinterpret_cast<const std::uint8_t*>(address) != 0xE8) {
 			logger::error("[Unified Water] Cannot replace native flowmap updates; unexpected instruction at {:X}", address);
@@ -236,9 +237,6 @@ static bool DisableVanillaFlowmapUpdates()
 	patched = true;
 	return true;
 }
-
-// Engine behavior: CellState value 6 is the transition/attached state.
-static constexpr auto kTransitionAttachedCellState = static_cast<RE::TESObjectCELL::CellState>(6);
 
 static void ClearWaterNodeChildren(RE::NiNode* node, RE::TESWaterSystem* waterSystem)
 {
@@ -277,121 +275,68 @@ static void DetachAllChildOccurrences(RE::NiNode* node, const RE::NiAVObject* ch
 	}
 }
 
-static bool ShouldCullAtCell(
-	const RE::TES* tes,
-	int32_t cellX,
-	int32_t cellY,
-	bool* isInGrid = nullptr,
-	bool* isAttached = nullptr)
+enum class WaterCellCoverage
 {
-	if (isInGrid)
-		*isInGrid = false;
-	if (isAttached)
-		*isAttached = false;
-	if (!tes || !tes->gridCells)
-		return false;
-
-	const auto& gridCells = tes->gridCells;
-	const int32_t offsetX = tes->currentGridX - static_cast<int32_t>(gridCells->length >> 1);
-	const int32_t offsetY = tes->currentGridY - static_cast<int32_t>(gridCells->length >> 1);
-	const int32_t length = static_cast<int32_t>(gridCells->length);
-
-	const int32_t x = cellX - offsetX;
-	const int32_t y = cellY - offsetY;
-	if (x < 0 || y < 0 || x >= length || y >= length)
-		return false;
-
-	if (isInGrid)
-		*isInGrid = true;
-
-	if (const auto cell = gridCells->GetCell(x, y)) {
-		const bool attached = cell->cellState.any(RE::TESObjectCELL::CellState::kAttached, kTransitionAttachedCellState);
-		if (isAttached)
-			*isAttached = attached;
-
-		// Keep LOD visible when a loaded dry cell has no active water to replace it.
-		return attached && cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater);
-	}
-
-	return false;
-}
-
-struct CullCompletionState
-{
-	bool foundAttachedCell = false;
-	bool hasPotentiallyAttachableChild = false;
-
-	bool IsComplete() const
-	{
-		return foundAttachedCell && !hasPotentiallyAttachableChild;
-	}
+	Uncovered,
+	Pending,
+	Covered
 };
 
-// Cull waterParent children using tes->gridCells attachment state.
-// Pass tes explicitly when globals::game::tes is not ready (e.g., TES_SetWorldSpace).
-static CullCompletionState CullWaterParentByGridCells(RE::NiNode* waterParent, RE::TES* tes = nullptr)
+static bool HasWaterGrid(const RE::TES* tes)
 {
-	if (!tes)
-		tes = globals::game::tes;
-	if (!tes || !waterParent)
-		return {};
+	return tes && !tes->interiorCell && tes->gridCells && tes->gridCells->cells && tes->gridCells->length;
+}
 
-	CullCompletionState state;
+static WaterCellCoverage GetWaterCellCoverage(const RE::TES* tes, int32_t cellX, int32_t cellY)
+{
+	const auto* gridCells = tes->gridCells;
+	const auto length = gridCells->length;
+	const auto x = static_cast<int64_t>(cellX) - tes->currentGridX + length / 2;
+	const auto y = static_cast<int64_t>(cellY) - tes->currentGridY + length / 2;
+	if (x < 0 || y < 0 || x >= length || y >= length)
+		return WaterCellCoverage::Uncovered;
 
+	const auto cell = gridCells->GetCell(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	if (!cell)
+		return WaterCellCoverage::Pending;
+
+	// CellState is an ordinal. A bit test would also accept loading and detaching cells.
+	const auto state = cell->cellState.get();
+	if (state != RE::TESObjectCELL::CellState::kAttaching && state != RE::TESObjectCELL::CellState::kAttached)
+		return WaterCellCoverage::Pending;
+
+	// A grid slot can still refer to the previous exterior during a transition.
+	const auto* coordinates = cell->GetCoordinates();
+	if (!coordinates || coordinates->cellX != cellX || coordinates->cellY != cellY)
+		return WaterCellCoverage::Pending;
+
+	return cell->cellFlags.any(RE::TESObjectCELL::Flag::kHasWater) ? WaterCellCoverage::Covered : WaterCellCoverage::Uncovered;
+}
+
+// Only unresolved cells in the loaded grid need another visibility pass.
+static bool CullWaterParentByGridCells(RE::NiNode* waterParent, const RE::TES* tes, UnifiedWaterLOD::PendingCells* unresolved = nullptr)
+{
+	if (!HasWaterGrid(tes))
+		return true;
+
+	bool pending = false;
 	for (const auto& child : waterParent->GetChildren()) {
 		if (!child)
 			continue;
 		int32_t x, y;
 		Util::WorldToCell(child->world.translate, x, y);
-		bool isInGrid = false;
-		bool isAttached = false;
-		const bool cull = ShouldCullAtCell(tes, x, y, &isInGrid, &isAttached);
-		if (isAttached)
-			state.foundAttachedCell = true;
-		else if (isInGrid)
-			state.hasPotentiallyAttachableChild = true;
-		child->SetAppCulled(cull);
+		const auto coverage = GetWaterCellCoverage(tes, x, y);
+		if (coverage == WaterCellCoverage::Pending) {
+			pending = true;
+			if (unresolved)
+				unresolved->emplace_back(x, y);
+		}
+		const bool cull = coverage == WaterCellCoverage::Covered;
+		if (child->GetAppCulled() != cull)
+			child->SetAppCulled(cull);
 	}
 
-	return state;
-}
-
-// Cull all tiles under every water LOD parent.
-static bool CullAllWaterLODParents(RE::NiNode* waterLOD, RE::TES* tes = nullptr)
-{
-	if (!waterLOD)
-		return false;
-
-	CullCompletionState aggregate;
-
-	for (const auto& waterParentPtr : waterLOD->GetChildren()) {
-		if (!waterParentPtr)
-			continue;
-		const auto waterParent = waterParentPtr->AsNode();
-		if (!waterParent || !globals::features::unifiedWater.IsGeneratedWater(waterParent))
-			continue;
-		const auto state = CullWaterParentByGridCells(waterParent, tes);
-		aggregate.foundAttachedCell = aggregate.foundAttachedCell || state.foundAttachedCell;
-		aggregate.hasPotentiallyAttachableChild = aggregate.hasPotentiallyAttachableChild || state.hasPotentiallyAttachableChild;
-	}
-
-	return aggregate.IsComplete();
-}
-
-void UnifiedWater::TryCompleteDeferredChildWorldspaceCull(RE::TES* tes)
-{
-	if (!pendingChildWsCull.load(std::memory_order_acquire) ||
-		!IsChildWorldSpace(currentPlayerWorldSpace.load(std::memory_order_acquire)) ||
-		!gWaterLOD || !*gWaterLOD)
-		return;
-
-	if (!tes)
-		tes = cachedTes.load(std::memory_order_acquire);
-	if (!tes || !tes->gridCells)
-		return;
-
-	if (CullAllWaterLODParents(*gWaterLOD, tes))
-		pendingChildWsCull.store(false, std::memory_order_release);
+	return pending;
 }
 
 void UnifiedWater::LoadSettings(json& o_json)
@@ -524,11 +469,7 @@ void UnifiedWater::DrawOverlay()
 	if (!waterCache || !waterCache->IsBuildRunning() && !waterCache->HasBuildFailed())
 		return;
 
-	const float scale = Util::GetUIScale();
-	float pos = ThemeManager::Constants::OVERLAY_WINDOW_POSITION * scale;
-	if (REL::Module::IsVR()) {
-		pos = OverlayRenderer::GetDefaultVRLeftAnchorX(OverlayRenderer::GetDefaultVRSettingsWindowSize(false).x);
-	}
+	const float pos = OverlayRenderer::GetDefaultVRLeftAnchorX(OverlayRenderer::GetDefaultVRSettingsWindowSize(false).x);
 	const float yPos = OverlayRenderer::GetTopStatusWindowBottom(pos, "UWCacheCreationInfo");
 
 	const auto snapshot = waterCache->GetBuildProgressSnapshot();
@@ -692,7 +633,8 @@ RE::BSEventNotifyControl UnifiedWater::MenuOpenCloseEventHandler::ProcessEvent(c
 	auto& singleton = globals::features::unifiedWater;
 
 	if (event->menuName == RE::LoadingMenu::MENU_NAME && !event->opening) {
-		// Some interiors keep exterior state alive until after the load screen closes
+		// The destination grid can settle after the exterior roots have already been shown.
+		singleton.pendingGridRefresh.store(true, std::memory_order_release);
 		singleton.UpdateWaterLODCull();
 	} else if (event->menuName == RE::MapMenu::MENU_NAME) {
 		// The world map renders exterior LOD even while the player is in an interior
@@ -877,30 +819,30 @@ void UnifiedWater::SetFlowmapTex() const
 
 void UnifiedWater::PostPostLoad()
 {
-	stl::detour_thunk<TES_SetWorldSpace>(REL::RelocationID(13170, 13315));
-	stl::detour_thunk<TES_DestroySkyCell>(REL::RelocationID(20029, 20463));
+	stl::detour_thunk<TES_SetWorldSpace>(REL::ID(13170));
+	stl::detour_thunk<TES_DestroySkyCell>(REL::ID(20029));
 
-	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::RelocationID(31388, 32179).address() + REL::Relocate(0x360, 0x3BC, 0x35B));
+	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::ID(31388).address() + 0x35B);
 	stl::write_vfunc<0x4, BSWaterShaderMaterial_ComputeCRC32>(RE::VTABLE_BSWaterShaderMaterial[0]);
 
-	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::RelocationID(30934, 31737));
+	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::ID(30934));
 
-	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::RelocationID(30936, 31739));
-	stl::detour_thunk<TESWaterSystem_AddWater>(REL::RelocationID(31388, 32179));
-	stl::detour_thunk<TESWaterSystem_AddLODWater>(REL::RelocationID(31404, 32209));
+	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::ID(30936));
+	stl::detour_thunk<TESWaterSystem_AddWater>(REL::ID(31388));
+	stl::detour_thunk<TESWaterSystem_AddLODWater>(REL::ID(31404));
 
-	stl::detour_thunk<BGSTerrainNode_UpdateWaterMeshSubVisibility>(REL::RelocationID(31059, 31846));
+	stl::detour_thunk<BGSTerrainNode_UpdateWaterMeshSubVisibility>(REL::ID(31059));
 
-	stl::detour_thunk<TESWaterSystem_UpdateDisplacementMeshPosition>(REL::RelocationID(31384, 32175));
+	stl::detour_thunk<TESWaterSystem_UpdateDisplacementMeshPosition>(REL::ID(31384));
 
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 
-	gWaterLOD = reinterpret_cast<RE::NiNode**>(REL::RelocationID(516171, 402322).address());
-	gFlowMapSize = reinterpret_cast<int32_t*>(REL::RelocationID(527644, 414596).address());
-	gFlowMapSourceTex = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(REL::RelocationID(527694, 414616).address());
-	gDisplacementCellTexCoordOffset = reinterpret_cast<float4*>(REL::RelocationID(528184, 415129).address());
-	gDisplacementMeshPos = reinterpret_cast<RE::NiPoint2*>(REL::RelocationID(516235, 402400).address());
-	gDisplacementMeshFlowCellOffset = reinterpret_cast<RE::NiPoint2*>(REL::RelocationID(528164, 415109).address());
+	gWaterLOD = reinterpret_cast<RE::NiNode**>(REL::ID(516171).address());
+	gFlowMapSize = reinterpret_cast<int32_t*>(REL::ID(527644).address());
+	gFlowMapSourceTex = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(REL::ID(527694).address());
+	gDisplacementCellTexCoordOffset = reinterpret_cast<float4*>(REL::ID(528184).address());
+	gDisplacementMeshPos = reinterpret_cast<RE::NiPoint2*>(REL::ID(516235).address());
+	gDisplacementMeshFlowCellOffset = reinterpret_cast<RE::NiPoint2*>(REL::ID(528164).address());
 
 	// Register before DataLoaded can be delayed by foreground shader compilation
 	// or first-run cache generation.
@@ -1174,18 +1116,50 @@ bool UnifiedWater::IsGeneratedWater(const RE::NiAVObject* water) const
 	return waterLOD.Contains(water);
 }
 
-void UnifiedWater::UpdateWaterLODCull()
+bool UnifiedWater::UpdateWaterLODCull()
 {
 	if (!IsWaterDataReady())
+		return false;
+
+	const bool inExterior = IsExteriorWorldspaceActive();
+	const bool cull = !inExterior && !mapMenuOpen.load(std::memory_order_acquire);
+	if (waterLOD.IsCulled() != cull) {
+		if (const auto waterSystem = globals::game::waterSystem) {
+			RE::BSSpinLockGuard guard(waterSystem->lock);
+			waterLOD.SetCulled(cull);
+			if (inExterior)
+				pendingGridRefresh.store(true, std::memory_order_release);
+		}
+	}
+	return inExterior;
+}
+
+void UnifiedWater::RefreshWaterGrid()
+{
+	const bool requested = pendingGridRefresh.load(std::memory_order_acquire);
+	if (!requested && unresolvedWaterCells.empty())
 		return;
 
-	const bool cull = !IsExteriorWorldspaceActive() && !mapMenuOpen.load(std::memory_order_acquire);
-	if (waterLOD.IsCulled() == cull)
+	const auto tes = cachedTes.load(std::memory_order_acquire);
+	const auto waterSystem = globals::game::waterSystem;
+	if (!HasWaterGrid(tes) || !waterSystem || !gWaterLOD)
 		return;
-	if (const auto waterSystem = globals::game::waterSystem) {
-		RE::BSSpinLockGuard guard(waterSystem->lock);
-		waterLOD.SetCulled(cull);
-	}
+
+	// Sparse grids can retain empty slots indefinitely. Revisit roots only when coverage changes.
+	if (!requested && std::ranges::all_of(unresolvedWaterCells, [tes](const auto& cell) {
+			return GetWaterCellCoverage(tes, cell.first, cell.second) == WaterCellCoverage::Pending;
+		}))
+		return;
+
+	RE::BSSpinLockGuard guard(waterSystem->lock);
+	const auto activeRoot = *gWaterLOD;
+	if (!activeRoot)
+		return;
+	pendingGridRefresh.exchange(false, std::memory_order_acq_rel);
+	unresolvedWaterCells.clear();
+	waterLOD.RefreshGrid(activeRoot, [&](RE::NiNode* parent) {
+		CullWaterParentByGridCells(parent, tes, &unresolvedWaterCells);
+	});
 }
 
 void UnifiedWater::TES_SetWorldSpace::thunk(RE::TES* tes, RE::TESWorldSpace* worldSpace, bool isExterior)
@@ -1198,36 +1172,25 @@ void UnifiedWater::TES_SetWorldSpace::thunk(RE::TES* tes, RE::TESWorldSpace* wor
 		uw.RetireReflectionCapture(false);
 	uw.currentPlayerWorldSpace.store(worldSpace, std::memory_order_release);
 	uw.cachedTes.store(tes, std::memory_order_release);
-	if (!enteringChild)
-		uw.pendingChildWsCull.store(false, std::memory_order_release);  // leaving child WS: discard any stale pending cull
+	uw.pendingGridRefresh.store(false, std::memory_order_release);
 
 	func(tes, worldSpace, isExterior);
 
 	uw.exteriorWorldspaceActive.store(worldSpace && isExterior, std::memory_order_release);
 
 	if (!uw.IsWaterDataReady()) {
-		uw.pendingChildWsCull.store(false, std::memory_order_release);
-		uw.UpdateWaterLODCull();
+		uw.pendingGridRefresh.store(false, std::memory_order_release);
 		return;
 	}
 
 	uw.waterCache->SetCurrentWorldSpace(worldSpace);
-	uw.UpdateWaterLODCull();
-
 	if (enteringChild) {
-		// BGSTerrainChunk_Attach calls Enable() on block attach.
-		// Child-worldspace transitions can keep old LOD blocks attached, so re-enable here.
+		// A child world can retain LOD without any new chunk attachments.
 		if (const auto waterSystem = globals::game::waterSystem)
 			waterSystem->Enable();
-
-		// Try an immediate cull with tes (globals::game::tes may still be null).
-		// Newly transitioned cells are often not attached yet, so deferred retries are still needed.
-		if (uw.gWaterLOD && *uw.gWaterLOD && tes && tes->gridCells)
-			CullAllWaterLODParents(*uw.gWaterLOD, tes);
-
-		// Keep deferred retries enabled until attached cells are observed and culled.
-		uw.pendingChildWsCull.store(true, std::memory_order_release);
 	}
+	uw.pendingGridRefresh.store(isExterior || enteringChild, std::memory_order_release);
+	uw.UpdateWaterLODCull();
 }
 
 void UnifiedWater::TES_DestroySkyCell::thunk(RE::TES* tes)
@@ -1237,7 +1200,7 @@ void UnifiedWater::TES_DestroySkyCell::thunk(RE::TES* tes)
 
 	auto& uw = globals::features::unifiedWater;
 	uw.currentPlayerWorldSpace.store(nullptr, std::memory_order_release);
-	uw.pendingChildWsCull.store(false, std::memory_order_release);
+	uw.pendingGridRefresh.store(false, std::memory_order_release);
 	uw.cachedTes.store(nullptr, std::memory_order_release);
 	uw.exteriorWorldspaceActive.store(false, std::memory_order_release);
 
@@ -1257,6 +1220,8 @@ void UnifiedWater::TESWaterSystem_AddLODWater::thunk(RE::TESWaterSystem* waterSy
 				RE::NiUpdateData updateData{};
 				replacement->Update(updateData);
 				root->AttachChild(replacement, true);
+				// Coalesce late reattachments into the next game-thread grid update.
+				uw.pendingGridRefresh.store(true, std::memory_order_release);
 				waterSystem->Enable();
 			}
 			return;
@@ -1272,13 +1237,11 @@ void UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(const RE::
 		return;
 	}
 
-	if (!node || !waterParent)
+	if (!node || !waterParent || node->GetLODLevel() != UnifiedWaterLOD::PerCellLevel)
 		return;
 
-	if (node->GetLODLevel() != 4)
-		return;
-
-	CullWaterParentByGridCells(waterParent);
+	if (CullWaterParentByGridCells(waterParent, globals::game::tes))
+		globals::features::unifiedWater.pendingGridRefresh.store(true, std::memory_order_release);
 }
 
 void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
@@ -1292,9 +1255,9 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 		return;
 	}
 
-	uw.TryCompleteDeferredChildWorldspaceCull(uw.cachedTes.load(std::memory_order_acquire));
 	const auto node = block->terrainNode;
 	const auto lodLevel = node->GetLODLevel();
+	const bool perCell = lodLevel == UnifiedWaterLOD::PerCellLevel;
 	const auto worldSpace = node->manager->worldSpace;
 	// The snapshot owns every instruction pointer until material initialization completes.
 	const auto instructionResult = uw.waterCache->GetInstructions(worldSpace, lodLevel, node->baseCellX, node->baseCellY);
@@ -1317,7 +1280,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 	for (const auto& instruction : *instructions) {
 		if (!instruction.form.ptr)
 			continue;
-		const auto targetShape = lodLevel > 4 || uw.settings.UseOptimisedMeshes ? uw.optimisedWaterMesh : uw.waterMesh;
+		const auto targetShape = lodLevel > UnifiedWaterLOD::PerCellLevel || uw.settings.UseOptimisedMeshes ? uw.optimisedWaterMesh : uw.waterMesh;
 		RE::NiPointer<RE::NiObject> tileClone{ targetShape->Clone() };
 		const auto shape = tileClone ? tileClone->AsTriShape() : nullptr;
 		if (!shape || shape == targetShape.get()) {
@@ -1380,7 +1343,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 		return;
 	{
 		RE::BSSpinLockGuard guard(waterSystem->lock);
-		uw.waterLOD.Register(water.get(), original.get(), block->landMesh.get());
+		uw.waterLOD.Register(water.get(), original.get(), block->landMesh.get(), perCell);
 		RE::BSVisit::TraverseScenegraphObjects(original.get(), [&](RE::NiAVObject* object) {
 			waterSystem->RemoveWater(object);
 			return RE::BSVisit::BSVisitControl::kContinue;
@@ -1401,18 +1364,9 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 	}
 	waterSystem->Enable();
 
-	// BGSTerrainNode_UpdateWaterMeshSubVisibility never fires in child worldspaces.
-	// Cull newly built tiles here; full deferred retries are handled by
-	// TryCompleteDeferredChildWorldspaceCull().
-	if (IsChildWorldSpace(uw.currentPlayerWorldSpace.load(std::memory_order_acquire))) {
-		const auto tes = uw.cachedTes.load(std::memory_order_acquire);
-		if (tes && tes->gridCells) {
-			for (const auto& [shape, instruction] : built) {
-				const bool cull = ShouldCullAtCell(tes, instruction->x, instruction->y);
-				shape->SetAppCulled(cull);
-			}
-		}
-	}
+	// Late chunks can miss the load-screen refresh and the native visibility callback.
+	if (perCell && CullWaterParentByGridCells(water.get(), uw.cachedTes.load(std::memory_order_acquire)))
+		uw.pendingGridRefresh.store(true, std::memory_order_release);
 }
 
 void UnifiedWater::BGSTerrainChunk_Detach::thunk(RE::BGSTerrainChunk* block)
@@ -1509,7 +1463,7 @@ void UnifiedWater::BSWaterShader_SetupGeometry::thunk(RE::BSShader* waterShader,
 	const auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
 	if (!reflections.SRV)
 		return;
-	const auto boundReflection = globals::game::isVR ? shadowState->GetVRRuntimeData().PSTexture[3] : shadowState->GetRuntimeData().PSTexture[3];
+	const auto boundReflection = shadowState->GetVRRuntimeData().PSTexture[3];
 	if (boundReflection != reflections.SRV)
 		return;
 
@@ -1524,14 +1478,9 @@ void UnifiedWater::TESWaterSystem_UpdateDisplacementMeshPosition::thunk(RE::TESW
 
 	auto& uw = globals::features::unifiedWater;
 
-	// Game-thread fallback for deferred child-worldspace cull completion.
-	// Needed when entering child worldspaces with already-attached LOD blocks,
-	// where BGSTerrainChunk_Attach/UpdateWaterMeshSubVisibility may not run.
-	uw.TryCompleteDeferredChildWorldspaceCull(uw.cachedTes.load(std::memory_order_acquire));
-	uw.UpdateWaterLODCull();
-
-	if (!uw.IsWaterDataReady() || !uw.IsExteriorWorldspaceActive())
+	if (!uw.UpdateWaterLODCull())
 		return;
+	uw.RefreshWaterGrid();
 
 	const float posX = uw.gDisplacementMeshPos->x / 4096.0f;
 	const float posY = uw.gDisplacementMeshPos->y / 4096.0f;

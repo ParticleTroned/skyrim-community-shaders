@@ -1,7 +1,7 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/SettingsSerialization.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.cpp" _fidelity)
 file(
     READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.h"
@@ -24,7 +24,7 @@ function(extract_between source start end output)
 endfunction()
 
 extract_between("${_upscaling}" "void from_json(const json& a_json, Settings& a_settings)" "\n}\n\n#define UPSCALING_SETTINGS_JSON_FIELDS" "temporal_settings_load_under_test.h")
-extract_between("${_fidelity}" "ffxReturnCode_t ConfigureFidelityFXProtected(" "ffxReturnCode_t DispatchFrameGenerationProtected(" "temporal_provider_calls_under_test.h")
+extract_between("${_fidelity}" "ffxReturnCode_t ConfigureFidelityFXProtected(" "ffxReturnCode_t DispatchRuntimeUpscalerProtected(" "temporal_provider_calls_under_test.h")
 extract_between("${_fidelity}" "FidelityFX::LifecycleResult FidelityFX::RecordRuntimeProviderResult(" "bool FidelityFX::IsRuntimeUpscalerInteropReady(" "temporal_provider_result_under_test.h")
 extract_between("${_fidelity_header}" "struct TemporalTuningSnapshot" "/** Queues validated settings;" "temporal_snapshot_under_test.h")
 

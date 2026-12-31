@@ -25,7 +25,7 @@ namespace SharedData
 		bool InMapMenu;                 // If the world/local map is open (note that the renderer is still deferred here)
 		bool HideSky;                   // HideSky flag in WorldSpace, e.g. Blackreach
 		float MipBias;                  // Offset to mip level for TAA sharpness
-		float WaterSystemHeight;        // TES::GetWaterHeight at eye-0 in camera-relative Z; -FLT_MAX when no water body found (VR only)
+		float WaterSystemHeight;        // TES::GetWaterHeight at eye-0 in camera-relative Z; -FLT_MAX when no water body found
 		float RefractionScale;          // Global scale for ImageSpace refraction heat warp (1.0 = base CSX)
 		float PBRMetalReflectionScale;  // Global scale for PBR metal reflections (1.0 = default)
 		float PBRMetalHighlightScale;   // Global scale for direct PBR metal highlights (1.0 = default)
@@ -113,51 +113,6 @@ namespace SharedData
 		uint ClusteredLightFlags;
 	};
 
-	struct WetnessEffectsSettings
-	{
-		row_major float4x4 OcclusionViewProj;
-
-		float Time;
-		float Raining;
-		float Wetness;
-		float PuddleWetness;
-
-		bool EnableWetnessEffects;
-		float MaxRainWetness;
-		float MaxPuddleWetness;
-		float MaxShoreWetness;
-
-		uint ShoreRange;
-		float PuddleRadius;
-		float PuddleMaxAngle;
-		float PuddleMinWetness;
-
-		float MinRainWetness;
-		float SkinWetness;
-		float WeatherTransitionSpeed;
-		bool EnableRaindropFx;
-
-		bool EnableSplashes;
-		bool EnableRipples;
-		uint EnableVanillaRipples;
-		float RaindropFxRange;
-
-		float RaindropGridSizeRcp;
-		float RaindropIntervalRcp;
-		float RaindropChance;
-		float SplashesLifetime;
-
-		float SplashesStrength;
-		float SplashesMinRadius;
-		float SplashesMaxRadius;
-		float RippleStrength;
-
-		float RippleRadius;
-		float RippleBreadth;
-		float RippleLifetimeRcp;
-		float pad0;
-	};
-
 	struct WetternessSettings
 	{
 		row_major float4x4 OcclusionViewProj;
@@ -167,7 +122,7 @@ namespace SharedData
 		float Wetness;
 		float PuddleWetness;
 
-		uint EnableWetnessEffects;
+		uint EnableWetterness;
 		float MaxRainWetness;
 		float MaxPuddleWetness;
 		float MaxShoreWetness;
@@ -637,7 +592,6 @@ namespace SharedData
 		CubemapCreatorSettings cubemapCreatorSettings;
 		TerraOccSettings terraOccSettings;
 		LightLimitFixSettings lightLimitFixSettings;
-		WetnessEffectsSettings wetnessEffectsSettings;
 		WetternessSettings wetternessSettings;
 		SkylightingSettings skylightingSettings;
 		CloudShadowsSettings cloudShadowsSettings;
@@ -731,11 +685,9 @@ namespace SharedData
 		[flatten] if (cellInt.x < 5 && cellInt.x >= 0 && cellInt.y < 5 && cellInt.y >= 0)
 			waterData = WaterData[waterTile];
 
-#	if defined(VR)
 		// Correct .w from eye-0 camera-relative Z to the current eye's camera-relative Z.
 		// No-op when eyeIndex == 0 (both terms are identical).
 		waterData.w += FrameBuffer::CameraPosAdjust[0].z - FrameBuffer::CameraPosAdjust[eyeIndex].z;
-#	endif
 
 		return waterData;
 	}

@@ -90,7 +90,7 @@ namespace VRFpsStabilizer
 
 	void Initialize()
 	{
-		const bool moduleLoaded = REL::Module::IsVR() && GetModuleHandleW(L"VRFpsStabilizer.dll") != nullptr;
+		const bool moduleLoaded = GetModuleHandleW(L"VRFpsStabilizer.dll") != nullptr;
 		VRFpsStabilizerPluginApi::IVRFpsStabilizerInterface001* api = nullptr;
 		unsigned int build = 0;
 		std::string failure;
@@ -188,10 +188,6 @@ namespace VRFpsStabilizer
 	Availability InspectAvailability()
 	{
 		Availability result;
-		if (!REL::Module::IsVR()) {
-			result.message = "VR FPS Stabilizer requires Skyrim VR.";
-			return result;
-		}
 		result.pluginLoaded = IsLoaded();
 		std::error_code error;
 		const auto path = ConfigPath();
@@ -212,10 +208,6 @@ namespace VRFpsStabilizer
 	bool Save(ConfigFile file, IniDocument& document, std::string& error)
 	{
 		error.clear();
-		if (!REL::Module::IsVR()) {
-			error = "VR FPS Stabilizer settings require Skyrim VR.";
-			return false;
-		}
 		if (!IsLoaded()) {
 			error = kNotLoadedMessage;
 			return false;

@@ -1,21 +1,20 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-Runs an optional repeated real-DLL loader diagnostic in a surrogate host.
+Checks the real DLL through SKSEVR query and process exit.
 .DESCRIPTION
 Builds a versioned x64 host, verifies the DLL against its build manifest,
-and records bounded fresh-process loads in ignored local evidence.
-This does not call SKSEPlugin_Load or validate rendering or shutdown.
+and records bounded fresh-process queries in ignored local evidence.
+This does not call SKSEPlugin_Load or validate in-game rendering.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Dll,
-    [Parameter(Mandatory)][string] $GameRoot,
-    [ValidateSet('SE', 'AE', 'VR')][string] $Runtime = 'VR',
+    [string] $GameRoot,
+    [ValidateSet('VR')][string] $Runtime = 'VR',
     [string] $RuntimeVersion,
     [string] $Manifest,
     [ValidateRange(1, 1000)][int] $Runs = 30,
-    [ValidateRange(16, 256)][int] $PadMB = 80,
     [ValidateRange(1, 60)][int] $TimeoutSeconds = 60
 )
 
@@ -29,11 +28,11 @@ $recordRoot = Join-Path $repositoryRoot ('.local-docs/dll-load-smoke/' + $runId)
 New-Item -ItemType Directory -Path $recordRoot | Out-Null
 $stages = [Collections.Generic.List[object]]::new()
 $summary = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     runId = $runId
     startedUtc = [DateTimeOffset]::UtcNow.ToString('o')
     finishedUtc = $null
-    scope = 'surrogate-dll-loader-only'
+    scope = 'surrogate-sksevr-query-and-exit'
     verdict = 'incomplete'
     failure = $null
     runtime = $Runtime
@@ -43,13 +42,11 @@ $summary = [ordered]@{
     completedLoads = 0
     successfulLoads = 0
     failedLoads = 0
-    padMB = $PadMB
     timeoutSeconds = $TimeoutSeconds
     input = $null
     stages = $stages
 }
 $dllLock = $null
-$libraryLock = $null
 
 function Save-Summary {
     $temporary = Join-Path $recordRoot 'summary.partial.json'
@@ -164,39 +161,25 @@ try {
     $dllFile = Get-Item -LiteralPath $Dll
     if ($dllFile.PSIsContainer -or $dllFile.Extension -ne '.dll') { throw 'Dll must identify an existing DLL file.' }
     $Dll = $dllFile.FullName
-    $gameDirectory = Get-Item -LiteralPath $GameRoot
-    if (-not $gameDirectory.PSIsContainer) { throw 'GameRoot must be a directory.' }
-    $GameRoot = $gameDirectory.FullName
-    $summary.gameRoot = $GameRoot
-    $gameExecutable = Join-Path $GameRoot $(if ($Runtime -eq 'VR') { 'SkyrimVR.exe' } else { 'SkyrimSE.exe' })
     $observedVersion = $null
-    if (Test-Path -LiteralPath $gameExecutable -PathType Leaf) {
-        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($gameExecutable)
-        $observedVersion = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+    if ($GameRoot) {
+        $gameDirectory = Get-Item -LiteralPath $GameRoot
+        if (-not $gameDirectory.PSIsContainer) { throw 'GameRoot must be a directory.' }
+        $summary.gameRoot = $gameDirectory.FullName
+        $gameExecutable = Join-Path $gameDirectory.FullName 'SkyrimVR.exe'
+        if (Test-Path -LiteralPath $gameExecutable -PathType Leaf) {
+            # CommonLib uses the ProductVersion string, not the fixed file version.
+            $observedVersion = [version] [Diagnostics.FileVersionInfo]::GetVersionInfo($gameExecutable).ProductVersion
+        }
     }
-    if (-not $RuntimeVersion) {
-        if (-not $observedVersion) { throw 'RuntimeVersion is required when GameRoot contains no game executable.' }
-        $RuntimeVersion = $observedVersion.ToString(4)
-    }
+    $summary.runtimeVersionSource = if ($observedVersion) { 'game-executable' } elseif ($RuntimeVersion) { 'explicit' } else { 'host' }
+    if (-not $RuntimeVersion) { $RuntimeVersion = '1.4.15.0' }
     if ($RuntimeVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'RuntimeVersion must contain four numeric components.' }
     $version = [version] $RuntimeVersion
-    if ($version.Major -ne 1 -or $version.Build -gt 65535 -or $version.Revision -gt 65535 -or
-        ($Runtime -eq 'VR' -and $version -ne [version] '1.4.15.0') -or
-        ($Runtime -eq 'SE' -and $version.Minor -ne 5) -or
-        ($Runtime -eq 'AE' -and ($version.Minor -lt 6 -or $version.Minor -gt 65535))) {
-        throw 'RuntimeVersion does not match the selected SE, AE or VR family.'
-    }
+    if ($version -ne [version] '1.4.15.0') { throw 'Skyrim VR 1.4.15.0 is required.' }
     if ($observedVersion -and $version -ne $observedVersion) { throw 'RuntimeVersion differs from the game executable.' }
     $RuntimeVersion = $version.ToString(4)
     $summary.runtimeVersion = $RuntimeVersion
-    $summary.runtimeVersionSource = $(if ($observedVersion) { 'game-executable' } else { 'explicit' })
-    $libraryName = switch ($Runtime) {
-        'VR' { 'version-' + $RuntimeVersion.Replace('.', '-') + '.csv' }
-        'SE' { 'version-' + $RuntimeVersion.Replace('.', '-') + '.bin' }
-        'AE' { 'versionlib-' + $RuntimeVersion.Replace('.', '-') + '.bin' }
-    }
-    $libraryPath = Join-Path $GameRoot ('Data/SKSE/Plugins/' + $libraryName)
-    $libraryLock = [IO.File]::Open($libraryPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     $dllLock = [IO.File]::Open($Dll, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     if (-not $Manifest) { $Manifest = Join-Path $dllFile.DirectoryName 'CSX.BuildManifest.json' }
     $Manifest = (Get-Item -LiteralPath $Manifest).FullName
@@ -205,7 +188,6 @@ try {
     $summary.input = [ordered]@{
         dll = Get-FileIdentity $Dll
         manifest = Get-FileIdentity $manifestCopy
-        addressLibrary = Get-FileIdentity $libraryPath
         buildId = $null
         source = $null
         manifestVerified = $false
@@ -213,6 +195,7 @@ try {
     $summary.toolSources = @(
         Get-FileIdentity $PSCommandPath
         Get-FileIdentity (Join-Path $PSScriptRoot 'host.cpp')
+        Get-FileIdentity (Join-Path $PSScriptRoot 'host.rc')
         Get-FileIdentity (Join-Path $repositoryRoot 'tools/tool-environment.ps1')
         Get-FileIdentity (Join-Path $repositoryRoot 'tools/build_provenance.py')
     )
@@ -233,39 +216,18 @@ try {
     $resourceCompiler = (Get-Command rc.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $summary.compiler = Get-FileIdentity $compiler
     $summary.resourceCompiler = Get-FileIdentity $resourceCompiler
-    $versionCommas = $RuntimeVersion.Replace('.', ',')
-    $resourcePath = Join-Path $recordRoot 'host.rc'
-@"
-1 VERSIONINFO
-FILEVERSION $versionCommas
-PRODUCTVERSION $versionCommas
-BEGIN
-  BLOCK "StringFileInfo"
-  BEGIN
-    BLOCK "040904b0"
-    BEGIN
-      VALUE "FileVersion", "$RuntimeVersion"
-      VALUE "ProductVersion", "$RuntimeVersion"
-    END
-  END
-  BLOCK "VarFileInfo"
-  BEGIN
-    VALUE "Translation", 0x409, 1200
-  END
-END
-"@ | Set-Content -LiteralPath $resourcePath -Encoding ascii
+    $resourcePath = Join-Path $PSScriptRoot 'host.rc'
     $resourceBuild = Invoke-DiagnosticProcess 'build-resource' $resourceCompiler @('/nologo', '/fo', 'host.res', $resourcePath)
     if (-not $resourceBuild.passed) { throw 'Host resource compilation failed.' }
-    $padBytes = $PadMB * 1MB
     $hostBuild = Invoke-DiagnosticProcess 'build-host' $compiler @(
-        '/nologo', '/std:c++20', '/EHsc', '/W4', '/WX', '/O2', '/MD', "/DPAD_BYTES=$padBytes", '/Fe:host.exe',
+        '/nologo', '/std:c++20', '/EHsc', '/W4', '/WX', '/O2', '/MD', '/Fe:host.exe',
         (Join-Path $PSScriptRoot 'host.cpp'), 'host.res', '/link', '/MACHINE:X64', '/SUBSYSTEM:CONSOLE'
     )
     if (-not $hostBuild.passed) { throw 'Host compilation or linking failed.' }
     $hostPath = Join-Path $recordRoot 'host.exe'
     $summary.host = Get-FileIdentity $hostPath
     for ($ordinal = 1; $ordinal -le $Runs; ++$ordinal) {
-        $result = Invoke-DiagnosticProcess ('load-{0:D4}' -f $ordinal) $hostPath @($Dll, $GameRoot) -RequireLoadMarker
+        $result = Invoke-DiagnosticProcess ('load-{0:D4}' -f $ordinal) $hostPath @($Dll) -RequireLoadMarker
         ++$summary.completedLoads
         if ($result.passed) { ++$summary.successfulLoads } else { ++$summary.failedLoads }
         Save-Summary
@@ -277,7 +239,6 @@ END
     $summary.verdict = 'failed'
 } finally {
     if ($dllLock) { $dllLock.Dispose() }
-    if ($libraryLock) { $libraryLock.Dispose() }
     $summary.finishedUtc = [DateTimeOffset]::UtcNow.ToString('o')
     Save-Summary
 }

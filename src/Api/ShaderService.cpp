@@ -163,7 +163,7 @@ namespace
 				.core = feature->IsCore() ? 1u : 0u,
 				.visibleInMenu = feature->IsInMenu() ? 1u : 0u,
 				.hiddenFromUser = feature->IsHiddenFromUserView() ? 1u : 0u,
-				.supportsVR = feature->SupportsVR() ? 1u : 0u,
+				.supportsVR = 1u,
 				.contributesShaderDefines = strings.shaderDefine.empty() ? 0u : 1u,
 			};
 			return Status::kSuccess;
@@ -243,10 +243,16 @@ namespace
 				strings.message = "custom shader request applied";
 				break;
 			case CSX::ShaderAPI::MutationAction::kSetDiskCache:
-				persistenceRelevant = true;
 				changed = cache->IsDiskCache() != mutation.boolValue;
 				cache->SetDiskCache(mutation.boolValue);
-				strings.message = "disk cache setting applied";
+				if (cache->IsDiskCache() != mutation.boolValue) {
+					changed = false;
+					status = Status::kBlocked;
+					strings.message = "disk cache metadata could not be initialized";
+				} else {
+					persistenceRelevant = true;
+					strings.message = "disk cache setting applied";
+				}
 				break;
 			case CSX::ShaderAPI::MutationAction::kSetAsyncCompilation:
 				persistenceRelevant = true;
@@ -272,16 +278,28 @@ namespace
 				strings.message = "in-memory shader cache cleared";
 				break;
 			case CSX::ShaderAPI::MutationAction::kClearDiskCache:
-				cache->DeleteDiskCache();
-				changed = true;
-				strings.message = "active and rollback disk caches cleared";
-				break;
 			case CSX::ShaderAPI::MutationAction::kClearAllCaches:
-				cache->Clear();
-				cache->DeleteDiskCache();
-				changed = true;
-				strings.message = "memory, active disk, rollback, and temporary shader caches cleared";
-				break;
+				{
+					using Util::ShaderCachePack::ResetDisposition;
+					const bool clearMemory = mutation.action == CSX::ShaderAPI::MutationAction::kClearAllCaches;
+					if (clearMemory)
+						cache->Clear();
+					const auto result = cache->DeleteDiskCache();
+					changed = clearMemory || result != ResetDisposition::FailedBeforeCommit;
+					if (result == ResetDisposition::Complete) {
+						strings.message = clearMemory ? "memory, active disk, rollback, and temporary shader caches cleared" : "active and rollback disk caches cleared";
+					} else {
+						status = Status::kBlocked;
+						strings.message = clearMemory ? "memory cache cleared, " : "";
+						if (result == ResetDisposition::FailedBeforeCommit)
+							strings.message += "active disk cache clear failed";
+						else if (result == ResetDisposition::PartiallyCommitted)
+							strings.message += "only one of the two shader packs reset";
+						else
+							strings.message += "active disk cache reset with incomplete cleanup or degraded storage";
+					}
+					break;
+				}
 			case CSX::ShaderAPI::MutationAction::kRestorePreviousDiskCache:
 				persistenceRelevant = true;
 				forcePersistence = true;
@@ -290,9 +308,9 @@ namespace
 				strings.message = changed ? "previous disk cache restored; restart required" : "previous disk cache restore failed";
 				break;
 			case CSX::ShaderAPI::MutationAction::kAcceptCacheRebuild:
-				cache->AcceptCacheRebuild();
-				changed = true;
-				strings.message = "cache rebuild accepted";
+				changed = cache->AcceptCacheRebuild();
+				status = changed ? Status::kSuccess : Status::kBlocked;
+				strings.message = changed ? "cache rebuild accepted" : "shader cache rebuild unavailable or failed";
 				break;
 			case CSX::ShaderAPI::MutationAction::kStopCompilation:
 				changed = cache->IsCompiling();
@@ -368,7 +386,9 @@ namespace
 				.available = cache && globals::state,
 				.compiling = cache && cache->IsCompiling(),
 				.previousCacheAvailable = rollback.previousDiskCacheAvailable,
-				.diskCacheHeld = rollback.diskCacheHeld,
+				// The rebuild policy only accepts a hold awaiting a feature decision.
+				.diskCacheHeld = a_mutation.action == CSX::ShaderAPI::MutationAction::kAcceptCacheRebuild &&
+				                 cache && cache->GetRollbackState().CanAcceptRebuild(),
 				.cacheInstallationRepairRequired = cache && Util::ShaderCachePack::RequiresInstallationRepair(cache->GetDiskCacheInstallationIssue()),
 				.featureFound = a_mutation.featureName.empty() ? false : FindFeature(a_mutation.featureName) != nullptr,
 				.persistentMutationBlocked = globals::state && globals::state->IsPersistentMutationBlocked(),

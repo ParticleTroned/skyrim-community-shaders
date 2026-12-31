@@ -4,6 +4,7 @@
 #	include "Common/FrameBuffer.hlsli"
 #	include "Common/Math.hlsli"
 #	include "Common/SharedData.hlsli"
+#	include "Upscaling/StereoDepth.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
 
@@ -15,13 +16,11 @@ struct PS_OUTPUT
 SamplerState LinearSampler : register(s0);
 
 Texture2D<float> UnderwaterMask : register(t0);
-#	if defined(VR)
 Texture2D<float> SceneDepth : register(t1);
-#		if !defined(NO_HMD_STENCIL_MASK)
-#			include "Upscaling/VRStencil.hlsli"
+#	if !defined(NO_HMD_STENCIL_MASK)
+#		include "Upscaling/VRStencil.hlsli"
 // Both D24S8 and D32S8 stencil views expose their value in green.
 Texture2D<uint2> StencilTex : register(t2);
-#		endif
 #	endif
 
 cbuffer JitterCB : register(b0)
@@ -31,82 +30,23 @@ cbuffer JitterCB : register(b0)
 	float pad0;
 };
 
-#	if defined(VR)
 bool IsUnderwaterGeometryDepth(float depth)
 {
-#		ifdef REVERSE_Z
+#	ifdef REVERSE_Z
 	return DepthOrder::IsSceneDepth(depth);
-#		else
+#	else
 	static const float kSkyDepthThreshold = 1e-6;
 	return abs(depth - FrameBuffer::FarPlaneDepth()) > kSkyDepthThreshold;
-#		endif
+#	endif
 }
 
-#		if defined(RAW_SCENE_DEPTH)
-float SampleRawDepthClamped(int2 coord, int2 maxCoord)
-{
-	int2 c = clamp(coord, int2(0, 0), maxCoord);
-	return SceneDepth.Load(int3(c, 0));
-}
-
-float SampleRawMinDepth2x2(float2 uv)
-{
-	float4 depthQuad = SceneDepth.GatherRed(LinearSampler, uv);
-	return FrameBuffer::NearestDepth(depthQuad);
-}
-
-float SampleRawMinDepth3x3(float2 uv)
-{
-	uint width;
-	uint height;
-	SceneDepth.GetDimensions(width, height);
-	int2 maxCoord = int2(width, height) - 1;
-	int2 centerCoord = int2(uv * float2(width, height));
-
-	float row0 = FrameBuffer::NearerDepth(
-		SampleRawDepthClamped(centerCoord + int2(-1, -1), maxCoord),
-		FrameBuffer::NearerDepth(
-			SampleRawDepthClamped(centerCoord + int2(0, -1), maxCoord),
-			SampleRawDepthClamped(centerCoord + int2(1, -1), maxCoord)));
-
-	float row1 = FrameBuffer::NearerDepth(
-		SampleRawDepthClamped(centerCoord + int2(-1, 0), maxCoord),
-		FrameBuffer::NearerDepth(
-			SampleRawDepthClamped(centerCoord + int2(0, 0), maxCoord),
-			SampleRawDepthClamped(centerCoord + int2(1, 0), maxCoord)));
-
-	float row2 = FrameBuffer::NearerDepth(
-		SampleRawDepthClamped(centerCoord + int2(-1, 1), maxCoord),
-		FrameBuffer::NearerDepth(
-			SampleRawDepthClamped(centerCoord + int2(0, 1), maxCoord),
-			SampleRawDepthClamped(centerCoord + int2(1, 1), maxCoord)));
-
-	return FrameBuffer::NearerDepth(row0, FrameBuffer::NearerDepth(row1, row2));
-}
-
-float SampleRawNearestDepth(float2 uv)
-{
-	float depth;
-	// The kernel is uniform across the draw; branch before issuing its texture reads.
-	[branch] if (useWideKernel > 0.5f)
-	{
-		depth = SampleRawMinDepth3x3(uv);
-	}
-	else
-	{
-		depth = SampleRawMinDepth2x2(uv);
-	}
-	return depth;
-}
-#		endif
-
-#		if !defined(NO_HMD_STENCIL_MASK)
-bool IsHiddenStencil(uint2 coord)
+#	if !defined(NO_HMD_STENCIL_MASK)
+bool IsHiddenStencil(int2 coord, uint eyeIndex)
 {
 	uint width;
 	uint height;
 	StencilTex.GetDimensions(width, height);
-	int2 maxCoord = int2(width, height) - 1;
+	int4 bounds = UpscaleDepth::EyeBounds(int2(width, height), 1.0, eyeIndex);
 
 	bool hidden = false;
 	[unroll] for (int y = -1; y <= 1; ++y)
@@ -114,7 +54,7 @@ bool IsHiddenStencil(uint2 coord)
 		[unroll] for (int x = -1; x <= 1; ++x)
 		{
 			int2 sampleCoord = int2(coord) + int2(x, y);
-			if (any(sampleCoord < int2(0, 0)) || any(sampleCoord > maxCoord))
+			if (any(sampleCoord < bounds.xy) || any(sampleCoord > bounds.zw))
 				continue;
 			if (StencilTex.Load(int3(sampleCoord, 0)).g == VRStencil::HiddenArea)
 				hidden = true;
@@ -123,7 +63,6 @@ bool IsHiddenStencil(uint2 coord)
 
 	return hidden;
 }
-#		endif
 #	endif
 
 PS_OUTPUT main(PS_INPUT input)
@@ -143,7 +82,6 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = clamp(uv, 0.0, FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
 
-#	if defined(VR)
 	// In VR the vanilla waterline draw (DrawIndexedInstanced, 2 instances) emits
 	// identical left-eye clip positions for both instances.  The internal-res mask
 	// therefore only represents the left eye: the right-eye half of the buffer
@@ -158,22 +96,26 @@ PS_OUTPUT main(PS_INPUT input)
 	// If raw submit cannot resolve water height, do not reuse the copied vanilla mask:
 	// it is the artifact source.
 
-	uint eyeIndex = (input.TexCoord.x >= 0.5) ? 1 : 0;
+	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(input.TexCoord);
 	uint depthWidth;
 	uint depthHeight;
 	SceneDepth.GetDimensions(depthWidth, depthHeight);
-#		if defined(RAW_SCENE_DEPTH) || defined(DYNAMIC_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH) || defined(DYNAMIC_SCENE_DEPTH)
 	float2 depthUV = uv;
-#		else
+	float2 depthScale = FrameBuffer::DynamicResolutionParams1.xy;
+#	else
 	float2 depthUV = input.TexCoord;
-#		endif
-	uint2 depthCoord = min(uint2(depthUV * float2(depthWidth, depthHeight)), uint2(depthWidth, depthHeight) - 1);
-#		if !defined(NO_HMD_STENCIL_MASK)
-	if (IsHiddenStencil(depthCoord)) {
+	float2 depthScale = 1.0;
+#	endif
+	int2 depthSize = int2(depthWidth, depthHeight);
+	int4 bounds = UpscaleDepth::EyeBounds(depthSize, depthScale, eyeIndex);
+	int2 depthCoord = clamp(int2(depthUV * depthSize), bounds.xy, bounds.zw);
+#	if !defined(NO_HMD_STENCIL_MASK)
+	if (IsHiddenStencil(depthCoord, eyeIndex)) {
 		psout.UnderwaterMask = 0.0;
 		return psout;
 	}
-#		endif
+#	endif
 
 	// The grid is centered on eye 0; the current eye can occupy an adjacent tile.
 	// Pass eyeIndex to select that tile and convert its height into this eye's frame.
@@ -197,11 +139,11 @@ PS_OUTPUT main(PS_INPUT input)
 
 		// Sample either the current full-resolution upscaled depth or the
 		// pre-upscale dynamic scene depth with dynamic-resolution UVs.
-#		if defined(RAW_SCENE_DEPTH)
-		float depth = SampleRawNearestDepth(depthUV);
-#		else
+#	if defined(RAW_SCENE_DEPTH)
+		float depth = UpscaleDepth::Nearest(SceneDepth, LinearSampler, depthUV, depthSize, bounds, useWideKernel);
+#	else
 		float depth = SceneDepth.Load(int3(depthCoord, 0)).x;
-#		endif
+#	endif
 
 		if (IsUnderwaterGeometryDepth(depth)) {
 			// Geometry pixel: reconstruct world position from depth.
@@ -230,14 +172,15 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 		return psout;
 	}
-#		if defined(RAW_SCENE_DEPTH)
+#	if defined(RAW_SCENE_DEPTH)
 	psout.UnderwaterMask = 0.0;
 	return psout;
-#		endif
 #	endif
 
 	// Upscale using linear sampling with jitter-corrected coordinates.
-	psout.UnderwaterMask = UnderwaterMask.SampleLevel(LinearSampler, uv, 0);
+	int2 maskSize = int2(SharedData::BufferDim.xy);
+	int4 maskBounds = UpscaleDepth::EyeBounds(maskSize, FrameBuffer::DynamicResolutionParams1.xy, eyeIndex);
+	psout.UnderwaterMask = UnderwaterMask.SampleLevel(LinearSampler, UpscaleDepth::ClampUV(uv, maskSize, maskBounds), 0);
 
 	return psout;
 }

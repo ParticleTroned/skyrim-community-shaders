@@ -1,6 +1,6 @@
 {
     "schemaVersion": 1,
-    "globalAbi": "engine-cache-v4-compatible-records",
+    "globalAbi": "engine-cache-v5-feature-data",
     "policy": {
         "releaseVersionsAreProvenance": true,
         "sourceClosureIsEntryValidity": true,

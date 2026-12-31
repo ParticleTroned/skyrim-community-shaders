@@ -37,8 +37,6 @@ class FeatureIssueScannerTests(unittest.TestCase):
 namespace REL {
 struct Version { unsigned major = 0, minor = 0, patch = 0; };
 struct Module {
-    static inline bool vr = false;
-    static bool IsVR() { return vr; }
 };
 }
 #include "FeatureVersions.h"
@@ -70,7 +68,6 @@ struct CSimpleIniA {
 struct Feature {
     std::string name;
     bool loaded = true;
-    bool supportsVR = true;
     std::string version = "1-0-0";
     std::string failedLoadedMessage;
     std::string conflictMessage;
@@ -79,22 +76,19 @@ struct Feature {
     std::string GetFeatureModLink() const { return {}; }
     bool IsCore() const { return false; }
     void DisableForConflict(std::string_view);
-    bool SupportsVR() const { return supportsVR; }
     bool hidden = false;
     bool IsHiddenFromUserView() const { return hidden; }
     static bool IsFeatureKnown(const std::string&, REL::Version* = nullptr);
     static const std::vector<Feature*>& GetFeatureList();
     static Feature* FindRegisteredFeatureByShortName(const std::string&);
 };
-Feature foliage{ "FoliageLighting", true, true, "1-0-0", {}, {} };
-Feature flatOnly{ "LinearLighting", true, false, "1-0-0", {}, {} };
+Feature foliage{ "FoliageLighting", true, "1-0-0", {}, {} };
 const std::vector<Feature*>& Feature::GetFeatureList() {
     static const std::vector<Feature*> vr{ &foliage };
-    static const std::vector<Feature*> flat{ &foliage, &flatOnly };
-    return REL::Module::IsVR() ? vr : flat;
+    return vr;
 }
 Feature* Feature::FindRegisteredFeatureByShortName(const std::string& name) {
-    for (auto* candidate : { &foliage, &flatOnly })
+    for (auto* candidate : GetFeatureList())
         if (candidate->name == name)
             return candidate;
     return nullptr;
@@ -105,7 +99,7 @@ FEATURE_FILE_INFO;
 FEATURE_ISSUE_INFO;
 std::vector<FeatureIssueInfo> issues;
 auto& s_featureIssues = issues;
-std::map<std::string, FeatureIssueInfo> s_obsoleteFeatureData{ { "WaterBlending", {} } };
+OBSOLETE_REGISTRY;
 struct Lookup {
     Feature* FindFeature(const std::string& name) { return Feature::FindRegisteredFeatureByShortName(name); }
 } s_featureLookupCache;
@@ -134,9 +128,8 @@ int main(int argc, char** argv) {
     using namespace FeatureIssues;
     using Type = FeatureIssueInfo::IssueType;
     Check(argc == 2, "Missing test directory");
-    for (const auto* runtime : { "SE", "AE", "VR" }) {
-        REL::Module::vr = std::string(runtime) == "VR";
-        Util::PathHelpers::featuresPath = std::filesystem::path(argv[1]) / runtime;
+    {
+        Util::PathHelpers::featuresPath = std::filesystem::path(argv[1]) / "VR";
         issues.clear();
         ScanForOrphanedFeatureINIs(false);
         Check(issues.empty(), "Absent feature directory must be accepted");
@@ -148,8 +141,7 @@ int main(int argc, char** argv) {
         for (const auto* alias : { "CSUtility.ini", "OSUtility.ini", "CS Utility.ini", "OS Utility.ini" })
             WriteINI(alias);
         Check(!Feature::IsFeatureKnown("CSUtilityExtra"), "Legacy aliases must match exactly");
-        if (!REL::Module::vr)
-            WriteINI("VR.ini");
+        WriteINI("VR.ini");
         std::filesystem::create_directory(Util::PathHelpers::featuresPath / "Ignored.ini");
         std::ofstream(Util::PathHelpers::featuresPath / "Ignored.txt") << "ignored";
         Check(Feature::IsFeatureKnown("PerformanceTuning"), "Missing real version registration");
@@ -167,6 +159,16 @@ int main(int argc, char** argv) {
         Check(issues.size() == 1 && issues[0].shortName == "NotAFeature" &&
             issues[0].issueType == Type::UNKNOWN, "Unknown INI warning was lost");
         std::filesystem::remove(Util::PathHelpers::featuresPath / "NotAFeature.ini");
+        issues.clear();
+        WriteINI("WetnessEffects.ini");
+        WriteINI("Wetterness.ini");
+        ScanForOrphanedFeatureINIs(false);
+        Check(!Feature::IsFeatureKnown("WetnessEffects") && Feature::IsFeatureKnown("Wetterness"),
+            "Wetterness must be the only registered wetness feature");
+        Check(issues.size() == 1 && issues[0].shortName == "WetnessEffects" && issues[0].IsObsolete() &&
+            issues[0].replacementFeature == "Wetterness" && !issues[0].ModifiedShaderDirectory(),
+            "A stale wetness INI must point to Wetterness without flagging core shaders");
+        std::filesystem::remove(Util::PathHelpers::featuresPath / "WetnessEffects.ini");
         issues.clear();
         WriteINI("WaterBlending.ini");
         ScanForOrphanedFeatureINIs(false);
@@ -228,7 +230,7 @@ int main(int argc, char** argv) {
         foliage.loaded = true;
         foliage.conflictMessage.clear();
     }
-    std::cout << "SE, AE and VR metadata, unknown, obsolete and failed-feature scans passed\n";
+    std::cout << "VR metadata, unknown, obsolete and failed-feature scans passed\n";
 }
 '''
         for marker, value in (
@@ -240,6 +242,7 @@ int main(int argc, char** argv) {
             ("DISABLE_FOR_CONFLICT", block(feature, "void Feature::DisableForConflict(")),
             ("LEGACY_UTILITY_ALIAS", block(legacy_utility, "bool LegacyUtilityCompatibility::IsAlias(")),
             ("KNOWN_FEATURE", block(feature, "bool Feature::IsFeatureKnown(")),
+            ("OBSOLETE_REGISTRY", block(source, "std::map<std::string, FeatureIssueInfo> s_obsoleteFeatureData")),
             ("OBSOLETE_FEATURE", block(source, "bool IsObsoleteFeature(")),
             ("ORPHAN_SCANNER", block(source, "void ScanForOrphanedFeatureINIs(")),
         ):

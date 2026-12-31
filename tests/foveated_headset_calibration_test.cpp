@@ -5,10 +5,6 @@
 #include <iostream>
 #include <limits>
 
-namespace globals::game
-{
-	bool isVR = true;
-}
 namespace vr
 {
 	enum EVREye
@@ -231,9 +227,6 @@ namespace
 		Require(!GetFoveatedHeadsetGeometry(), "An unavailable VR system must fail closed");
 		RE::BSOpenVR::singleton = nullptr;
 		Require(!GetFoveatedHeadsetGeometry(), "An unavailable VR singleton must fail closed");
-		globals::game::isVR = false;
-		Require(!GetFoveatedHeadsetGeometry(), "Flat runtimes must not access headset interfaces");
-		globals::game::isVR = true;
 	}
 
 	double Distance(const Geometry& geometry, unsigned eye, Point uv, float padding = 0)
@@ -263,8 +256,8 @@ namespace
 			.innerLimits = { .953f, .047f },
 			.centerScale = .66f,
 			.feather = .05f };
-		reference.outer.centers[0] = .5f + FoveatedCommon::ResolveMaskOffsetX(.105f, .66f, 1.1f, false, true);
-		reference.outer.centers[2] = .5f + FoveatedCommon::ResolveMaskOffsetX(-.168f, .66f, 1.1f, true, true);
+		reference.outer.centers[0] = .5f + FoveatedCommon::ResolveMaskOffsetX(.105f, .66f, 1.1f, false);
+		reference.outer.centers[2] = .5f + FoveatedCommon::ResolveMaskOffsetX(-.168f, .66f, 1.1f, true);
 		return reference;
 	}
 

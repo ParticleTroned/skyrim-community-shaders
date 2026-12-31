@@ -18,37 +18,64 @@ def definition(source: str, signature: str) -> str:
     return block(source[match.start():], signature)
 
 
+def renderdoc_check(source):
+    header = (ROOT / "src/Features/Upscaling/Detail/RenderDoc.h").read_text(encoding="utf-8")
+    declaration = next(line for line in header.splitlines() if "bool IsRenderDocUpscalingBlocked(" in line)
+    return declaration + "\n" + definition(source, "bool IsRenderDocUpscalingBlocked(")
+
+
 def build_fixture(source: str) -> str:
-    declarations = definition(source, "class ScopedVRLoadingSerialReadOwner") + ";\n"
+    def host(unit):
+        return (ROOT / "src/Features/Upscaling" / unit).read_text(encoding="utf-8")
+
+    declarations = ""
     renderdoc = (ROOT / "src/Features/RenderDoc.h").read_text(encoding="utf-8")
     compatibility = ("namespace globals::features { struct RenderDoc {\n"
                      "bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;\n" +
                      definition(renderdoc, "bool ShouldBlockUpscaling()") + "\n" +
                      definition(renderdoc, "bool IsUpscalingCompatible()") +
                      "\n} renderDoc; }\n" +
-                     definition(source, "bool IsRenderDocUpscalingBlocked("))
-    queries = "\n".join(definition(source, signature) for signature in (
-        "bool Upscaling::IsVRFpsStabilizerSyncActive()",
-        "bool HasCompletedVRWorldFrameAfterLatestLoad(",
-        "bool IsExplicitSettingsVRRenderScaleTransitionOrigin(",
-        "bool IsVRRenderScaleRelatchSensitiveContextActive(",
-        "bool ShouldDeferExplicitVRRenderScaleRelatch(",
-        "VRVendorRelatchPolicy::StabilizerSyncOwner GetVRFpsStabilizerSyncOwnerLocked(",
-        "std::optional<VRVendorRelatchPolicy::StabilizerSyncOwner> GetReadyVRFpsStabilizerSyncOwner(",
-        "std::optional<VRVendorRelatchPolicy::StabilizerSyncOutcome> GetVRFpsStabilizerSyncOutcomeLocked(",
-        "bool HasTerminalVRFpsStabilizerFallbackForCurrentLoad(",
-        "bool HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(",
-        "bool UsesVRRenderScaleStartupActivationProtection(",
-        "bool CanActivateVRRenderScaleRuntime(",
-        "bool Upscaling::IsPerfModeActive()",
-        "bool CanStartVRRenderScaleRuntime(",
-        "bool ShouldBlockVRRenderScaleBootLatchForPendingWork(",
-        "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize("))
-    preparation = definition(source, "struct VREngineTargetRecreateCheckpointContext") + ";\n"
-    preparation += definition(source, "void CaptureVREngineTargetGenerationPreparation(")
-    recovery = definition(source, "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
-    recovery += definition(source, "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
-    recovery += definition(source, "bool Upscaling::TryRetainFSRForCompletedSaveLoad(")
+                     renderdoc_check(source))
+    queries = "\n".join(definition(host(unit), signature) for unit, signature in (
+        ("VRStabilizer.cpp", "bool Upscaling::IsVRFpsStabilizerSyncActive()"),
+        ("VRMenuPresentation.cpp", "bool IsLoadingMenuPhysicallyOpen("),
+        ("VRMenuPresentation.cpp", "bool IsLoadingTransitionTailActive("),
+        ("VRMenuPresentation.cpp", "bool HasStableVRStartupDestination("),
+        ("VRMenuPresentation.cpp", "bool IsVRLoadingPresentationTailActive("),
+        ("VRMenuPresentation.cpp", "bool IsFrameTailActive("),
+        ("VRMenuPresentation.cpp", "bool HasPendingVRLoadingMenuTail("),
+        ("VRMenuPresentation.cpp", "bool IsVRMenuPresentationTailActive("),
+        ("VRMenuPresentation.cpp", "bool HasCompletedVRWorldFrameAfterLatestLoad("),
+        ("VRMenuPresentation.cpp", "bool IsExplicitSettingsVRRenderScaleTransitionOrigin("),
+        ("VRMenuPresentation.cpp", "bool IsVRRenderScaleRelatchSensitiveContextActive("),
+        ("VRMenuPresentation.cpp", "bool ShouldDeferExplicitVRRenderScaleRelatch("),
+        ("VRMenuPresentation.cpp", "VRVendorRelatchPolicy::StabilizerSyncOwner GetVRFpsStabilizerSyncOwnerLocked("),
+        ("VRMenuPresentation.cpp", "std::optional<VRVendorRelatchPolicy::StabilizerSyncOwner> GetReadyVRFpsStabilizerSyncOwner("),
+        ("VRMenuPresentation.cpp", "std::optional<VRVendorRelatchPolicy::StabilizerSyncOutcome> GetVRFpsStabilizerSyncOutcomeLocked("),
+        ("VRMenuPresentation.cpp", "bool HasTerminalVRFpsStabilizerFallbackForCurrentLoad("),
+        ("VRMenuPresentation.cpp", "bool HasUnresolvedVRFpsStabilizerSyncForCurrentLoad("),
+        ("VRCompositor.cpp", "bool Upscaling::IsVRPostLoadCompositorHoldOwnedByLoadingSerial("),
+        ("VRMenuPresentation.cpp", "bool Upscaling::IsVRStartupRenderScaleRequest("),
+        ("VRMenuPresentation.cpp", "uint64_t Upscaling::GetVRStartupActivationBudgetMs("),
+        ("VRMenuPresentation.cpp", "bool Upscaling::IsVRStartupWorldReady("),
+        ("VRMenuPresentation.cpp", "bool Upscaling::IsVRStartupActivationSafe("),
+        ("VRMenuPresentation.cpp", "bool Upscaling::CanContinueVRStartupSubmitMasks("),
+        ("VRMenuPresentation.cpp", "void Upscaling::ObserveVRStartupDestination("),
+        ("VRMenuPresentation.cpp", "bool Upscaling::CanActivateVRRenderScaleDuringStartupGrace("),
+        ("VRRenderScaleTransitions.cpp", "bool IsBufferedVRFpsStabilizerDoorHandoff("),
+        ("VRRenderScaleTransitions.cpp", "bool Upscaling::CanCorrectVRStabilizerTarget("),
+        ("VRMenuPresentation.cpp", "bool UsesVRRenderScaleStartupActivationProtection("),
+        ("VRMenuPresentation.cpp", "bool CanActivateVRRenderScaleRuntime("),
+        ("VRRenderScalePolicy.cpp", "bool Upscaling::IsPerfModeActive()"),
+        ("VRMenuPresentation.cpp", "bool CanStartVRRenderScaleRuntime("),
+        ("VRMenuPresentation.cpp", "bool ShouldBlockVRRenderScaleBootLatchForPendingWork("),
+        ("VRRenderScalePolicy.cpp", "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(")))
+    preparation = definition(host("Detail/VRTargets.h"), "struct VREngineTargetRecreateCheckpointContext") + ";\n"
+    preparation += definition(host("VRRenderScaleResources.cpp"), "bool Upscaling::OwnsVRRecreationCheckpoint(")
+    preparation += definition(host("VRRenderScaleResources.cpp"), "void Upscaling::CaptureVREngineTargetGenerationPreparation(")
+    recovery = definition(host("VRRenderScaleRecovery.cpp"), "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
+    recovery += definition(host("VRRenderScaleRecovery.cpp"), "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
+    recovery += definition(host("VRVendorLifecycle.cpp"), "bool Upscaling::TryRetainFSRForCompletedSaveLoad(")
     callback = definition(source, "struct BSOpenVR_GetRenderTargetSize") + ";\n"
     return (PRELUDE + declarations + compatibility + FIXTURE + queries + preparation + callback +
             RECOVERY_DEPENDENCIES + recovery + CHECKS)
@@ -68,8 +95,8 @@ PRELUDE = r'''
 #include <stdexcept>
 #include <string_view>
 #include <utility>
-#include "Features/Upscaling/VRVendorRelatchPolicy.h"
-std::mutex g_vrLoadingTransitionSerialMutex;
+#include "Features/Upscaling/VRLoadingState.cpp"
+using UpscalingDetail::VRLoadingState;
 bool injectedRenderDoc = false;
 bool IsRenderDocDllLoaded(bool) { return injectedRenderDoc; }
 '''
@@ -78,37 +105,57 @@ FIXTURE = r'''
 using namespace std::chrono_literals;
 struct State {
     uint32_t frameCount = 200, lastCompletedWorldRenderFrame = 199, lastWorldRenderFrame = 199;
-    bool pendingPostLoadRuntimeReset = false, safeMode = false;
+    bool pendingPostLoadRuntimeReset = false, safeMode = false, isLoadingMenuOpen = false;
     static constexpr uint32_t kSaveLoadSafeModeGraceFrames = 30;
-    std::atomic_uint32_t saveLoadSafeModeEndFrame{0};
+    std::atomic_uint32_t saveLoadSafeModeEndFrame{0}, worldLoadTransitionEndFrame{0};
     bool IsEngineSaveLoadActivityActive() const { return false; }
-    bool IsEngineSaveLoadKnownIdle() const { return true; }
+    bool engineIdle = true, worldLoad = false;
+    bool IsEngineSaveLoadKnownIdle() const { return engineIdle; }
+    bool IsWorldLoadTransitionActive() const { return worldLoad; }
     bool IsSaveLoadSafeModeActive() const { return safeMode; }
     void ExtendSaveLoadSafeMode(uint32_t frame, uint32_t grace) { saveLoadSafeModeEndFrame = frame + grace; }
 } fixtureState;
 namespace globals {
 State* state = &fixtureState;
-namespace game { bool isVR = true; void* ui = nullptr; }
+namespace game {
+    struct UI { bool IsMenuOpen(int) const { return fixtureState.isLoadingMenuOpen; } };
+    UI* ui = nullptr;
+}
 }
 namespace logger {
 template<class... T> void debug(const char*, T...) {}
 template<class... T> void info(const char*, T...) {}
 }
 namespace VRFpsStabilizer { bool loaded = true; bool IsLoaded() { return loaded; } }
-namespace RE { struct BSOpenVR {}; }
+namespace RE { struct BSOpenVR {}; struct LoadingMenu { static constexpr int MENU_NAME = 1; }; }
 namespace REL {
 template<class F> struct Relocation {
     F* target = nullptr;
     template<class... Args> auto operator()(Args... args) { return target(args...); }
 };
 }
-std::mutex g_vrLoadingMenuGateReconciliationMutex;
-std::atomic_uint64_t g_vrLoadingTransitionSerial{1};
-std::atomic_bool g_vrLoadingTransitionSerialOpen{false};
-std::atomic_uint32_t g_vrLoadingTransitionCloseFrame{100};
-std::atomic_uint32_t g_vrLoadingTransitionSourceCellFormID{1};
-std::atomic_uint32_t g_vrLoadingTransitionDestinationCellFormID{1};
-std::atomic_uint32_t g_vrLoadingTransitionDestinationObservationWorldFrame{150};
+std::optional<VRLoadingState> fixtureLoading(std::in_place);
+VRLoadingState& GetVRLoadingState() { return *fixtureLoading; }
+void RebuildLoading(uint32_t closeFrame = 100) {
+    fixtureLoading.emplace();
+    const auto owner = GetVRLoadingState().LockSerial();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+    (void)GetVRLoadingState().CloseLoad(owner, closeFrame, 1000, true);
+}
+void OpenFixtureLoading() {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+}
+void AdvanceFixtureLoading() {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    const auto close = GetVRLoadingState().CloseFrame();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+    (void)GetVRLoadingState().CloseLoad(owner, close, 1000, true);
+}
+void StampFixtureLoadingClose(uint32_t frame) {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    (void)GetVRLoadingState().CloseLoad(owner, frame, 1000, true);
+}
 uint64_t g_vrLoadingMenuEdgeGeneration = 1;
 constexpr uint32_t kVRFpsStabilizerIdentitySyncFallbackFrames = 30;
 thread_local bool g_vrNativeRenderTargetRecreateOverrideActive = false;
@@ -117,6 +164,7 @@ bool throwDuringProviderCheck = false;
 bool enableSyncDuringSnapshot = false;
 bool raceMenuOpen = false, raceMenuTail = false, otherMenu = false, doorHandoff = false;
 std::function<void()> duringProviderCheck;
+std::function<void()> duringHistoryReset;
 uint32_t playerCell = 1;
 struct VRStabilizerSyncCompletion {
     VRVendorRelatchPolicy::StabilizerSyncOwner owner;
@@ -124,7 +172,12 @@ struct VRStabilizerSyncCompletion {
 };
 std::optional<VRStabilizerSyncCompletion> g_vrStabilizerSyncCompletion;
 bool IsLoadingMenuContextActive() { return physicalMenuOpen; }
-bool IsLoadingMenuPhysicallyOpen() { return physicalMenuOpen; }
+std::atomic_uint64_t g_vrStableStartupLoadingSerial{0};
+std::atomic_uint32_t g_vrLoadingTransitionTailEndFrame{0}, g_vrMenuPresentationTailEndFrame{0};
+std::atomic_uint32_t g_vrLoadingMenuPresentationTailEndFrame{0};
+constexpr uint32_t kVRCellTransitionPresentationTailFrames = 4;
+bool IsCellTransitionTailActive(const State*, uint32_t) { return false; }
+bool IsSaveLoadTransitionContextActive(const State* state) { return state && state->worldLoad; }
 bool IsMainOrLoadingMenuContextActive() { return physicalMenuOpen; }
 bool IsVRLoadingPresentationContextActive(const State*) { return physicalMenuOpen; }
 bool IsMainMenuContextActive() { return false; }
@@ -132,14 +185,18 @@ bool IsNonLoadingVRMenuPresentationContextActive() { return otherMenu; }
 bool IsVRMenuPresentationContextActive() { return otherMenu; }
 bool IsRaceSexMenuContextActive(void*) { return raceMenuOpen; }
 bool IsVRRaceSexMenuEventContextActive(const State*) { return raceMenuTail; }
-bool IsSaveLoadMutationContextActive(const State*) { return fixtureState.pendingPostLoadRuntimeReset; }
+uint64_t tickMs = 0;
+uint64_t GetTickCount64() { return tickMs; }
+bool IsSaveLoadMutationContextActive(const State* state) {
+    return state->pendingPostLoadRuntimeReset || state->safeMode || state->worldLoad;
+}
 bool HasCompletedVRWorldFrameAfterLatestLoad(const State*);
 uint32_t GetVRPlayerCellFormID() {
     if (replaceOwnerDuringSample) {
-        const std::scoped_lock lock(g_vrLoadingTransitionSerialMutex);
+        const auto lock = GetVRLoadingState().LockSerial();
         ++g_vrLoadingMenuEdgeGeneration;
-        g_vrLoadingTransitionSerial = 2;
-        g_vrLoadingTransitionCloseFrame = 180;
+        (void)GetVRLoadingState().BeginLoad(lock, 1, VRLoadingState::OpenEvidence::MenuEvent);
+        (void)GetVRLoadingState().CloseLoad(lock, 180, 1000, true);
     }
     return playerCell;
 }
@@ -149,13 +206,24 @@ bool SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride) {
     dynamicResolutionDisabled = true;
     return true;
 }
+struct VREngineTargetGenerationSnapshot;
 struct Upscaling {
+    VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration();
+    void NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&);
+    static void CaptureVREngineTargetGenerationPreparation(void*);
     enum class UpscaleMethod { kNONE, kDLSS, kFSR };
     enum class VRRenderScaleMemoryTrimReason { None, PostLoad };
     enum class VRRenderScaleTransitionState { Active, Stabilizing };
     enum class VRUpscalingTransitionOrigin { CSMenu, VRAPI, PostLoadSync, RecoveryRelatch };
     enum class VRPostLoadCompositorHoldState { Idle, Armed, Holding };
-    enum class VRPostLoadCompositorHoldRoute { None, InGameLoad };
+    enum class VRPostLoadCompositorHoldRoute { None, MainMenuLoad, InGameLoad };
+    struct VRRenderScaleDesiredProfile {
+        VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
+        uint64_t transitionEpoch = 4, stabilizerDoorHandoffSerial = 0;
+        bool directMenuEdit = false, stabilizerDoorHandoff = false;
+        bool HasPendingSettings() const { return true; }
+    };
+    bool CanCorrectVRStabilizerTarget(const VRRenderScaleDesiredProfile&, VRUpscalingTransitionOrigin) const;
     struct VRRenderScaleCommonTargetOffer {};
     struct VRRenderScaleProfileSnapshot {
         uint64_t transitionEpoch = 4;
@@ -185,7 +253,7 @@ struct Upscaling {
         VRRenderScaleTransitionState state = VRRenderScaleTransitionState::Active;
     } vrRenderScaleTransitionController;
     std::recursive_mutex perfModeRenderTargetRecreateQueueMutex;
-    std::mutex vrRenderScaleTransitionControllerMutex;
+    mutable std::mutex vrRenderScaleTransitionControllerMutex;
     std::atomic_uint32_t vrRenderScaleMemoryReliefEndFrame{0}, vrRenderScaleMemoryReliefCleanEyeMask{0};
     std::atomic_bool vrRenderScaleMemoryReliefLogged{false};
     unsigned providerChecks = 0, cleanupCalls = 0;
@@ -229,7 +297,12 @@ struct Upscaling {
     void ServiceVRRenderScaleMemoryTrim(const char*) {}
     void SampleVRRenderScaleMemory(bool, const char*) {}
     bool HasPendingVRIntermediateTextureCleanup() const { return false; }
-    struct Boot { bool valid = true; uint32_t renderEyeWidth = 500, renderEyeHeight = 600, qualityMode = 3, generation = 1; };
+    struct Boot {
+        bool valid = true;
+        uint32_t renderEyeWidth = 500, renderEyeHeight = 600, qualityMode = 3, generation = 1;
+        bool submitStageVendorAllowed = true;
+        UpscaleMethod method = UpscaleMethod::kDLSS;
+    };
     struct Settings { bool fsr4RuntimeEnable = false; } settings;
     struct PerfMode {
         Boot boot;
@@ -251,6 +324,10 @@ struct Upscaling {
     mutable std::mutex vrFpsStabilizerSessionConfigMutex;
     void InitializeVRFpsStabilizerSessionConfig() const {}
     bool IsVRFpsStabilizerSyncActive() const;
+    bool HasVRNativeRestoreGuardEpoch() const { return vrNativeRestorePresentationGuardEpoch.load() != 0; }
+    bool IsVRRelatchQueued() const { return pendingPerfModeRenderTargetRecreate.load(); }
+    bool IsPerfModeRenderTargetRecreateInProgress() const { return perfModeRenderTargetRecreateInProgress.load(); }
+    bool OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const;
     bool IsPerfModeActive() const;
     UpscaleMethod configuredMethod = UpscaleMethod::kDLSS;
     std::atomic_uint32_t submitStageVendorResumeFrame{0};
@@ -258,12 +335,31 @@ struct Upscaling {
     std::atomic<VRPostLoadCompositorHoldRoute> vrPostLoadCompositorHoldRoute{VRPostLoadCompositorHoldRoute::InGameLoad};
     std::atomic_uint64_t vrPostLoadCompositorHoldLoadingSerial{1};
     std::atomic_bool vrPostLoadCompositorHoldLoadingMenuClosed{true};
+    std::atomic_uint64_t vrPostLoadCompositorHoldStartTickMs{0}, vrStartupRenderScaleActivationEpoch{0};
+    uint64_t targetEpoch = 4;
+    bool IsVRRenderScaleTransitionEpochCurrent(uint64_t epoch) const { return targetEpoch == epoch; }
+    bool IsVRInitialLoadPresentationProtectionActive() const { return !protectionReset; }
+    bool IsVRPostLoadCompositorHoldActive() const { return vrPostLoadCompositorHoldState != VRPostLoadCompositorHoldState::Idle; }
+    uint32_t vrIntermediateTextureGeneration = 1;
+    bool IsVRPostLoadCompositorHoldOwnedByLoadingSerial(uint64_t) const noexcept;
+    static uint64_t GetVRPostLoadCompositorHoldHardDeadlineMilliseconds(VRPostLoadCompositorHoldRoute) { return 6500; }
+    bool IsVRStartupRenderScaleRequest(uint64_t) const noexcept;
+    uint64_t GetVRStartupActivationBudgetMs(uint64_t) const noexcept;
+    struct ReleasedStartupMask { uint64_t transitionEpoch, loadingSerial; uint32_t generation; } vrReleasedStartupMask{};
+    mutable std::mutex vrPostLoadCompositorHoldMutex;
+    VRRenderScaleTransitionState ReadVRRenderScaleState() const { return vrRenderScaleTransitionController.state; }
+    bool IsVRStartupWorldReady(uint64_t, uint64_t) const;
+    bool CanContinueVRStartupSubmitMasks() const;
+    VRVendorRelatchPolicy::StartupDestination vrStartupDestination;
+    void ObserveVRStartupDestination();
+    bool IsVRStartupActivationSafe(uint64_t) const;
+    bool CanActivateVRRenderScaleDuringStartupGrace(uint64_t = 0) const;
     bool TryRetainFSRForCompletedSaveLoad(UpscaleMethod, uint64_t);
     bool IsRenderScaleModeRequested() const { return true; }
     bool GetVRRenderScaleModeRequested() const { return true; }
     uint32_t GetEffectiveUpscalingQualityMode() const { return 3; }
     bool CanDispatchExistingVRVendorEvaluation(UpscaleMethod) const { return true; }
-    void RequestHistoryReset() {}
+    void RequestHistoryReset() { if (duringHistoryReset) duringHistoryReset(); }
     std::atomic_uint32_t pendingVRFpsStabilizerSyncFrame{0};
     std::atomic_bool pendingPerfModeRenderTargetRecreate{false};
     std::atomic_bool postLoadRuntimeResetPending{false};
@@ -284,18 +380,15 @@ struct Upscaling {
 bool DeferVRPerfModeBootLatchForPendingDLSS(const Upscaling&) { return false; }
 bool IsCurrentVRFpsStabilizerDoorHandoff(const Upscaling&, uint64_t) { return doorHandoff; }
 bool IsVRRenderScaleAppliedVendorContractExact(const auto&, const auto&, Upscaling::UpscaleMethod) { return true; }
-std::atomic_uint64_t g_vrRetainedPostLoadPresentationSerial{0};
-std::atomic_uint32_t g_vrRetainedPostLoadPresentationCloseFrame{0};
-struct {} g_vrDeferredPostLoadFSRReset;
 namespace globals::features { Upscaling upscaling; }
 struct VREngineTargetGenerationSnapshot {};
 struct VREngineTargetGenerationDelta {};
 struct VRRenderScaleCommonTargetReclaimResult {};
-VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration(Upscaling&) {
+VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration() {
     if (throwDuringPreparation) throw std::runtime_error("snapshot failed");
     return {};
 }
-void NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&, Upscaling&) {}
+void Upscaling::NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&) {}
 VREngineTargetGenerationDelta PrepareVREngineTargetGenerationDelta(const VREngineTargetGenerationSnapshot&) { return {}; }
 constexpr uint32_t kVRRenderScaleMemoryReliefFrames = 60;
 bool HasPendingVRVendorRuntimeReset(const Upscaling&, Upscaling::UpscaleMethod) { return false; }
@@ -321,21 +414,22 @@ void Reset() {
     raceMenuOpen = raceMenuTail = otherMenu = doorHandoff = false;
     injectedRenderDoc = false;
     globals::features::renderDoc = {};
-    globals::game::isVR = VRFpsStabilizer::loaded = true;
+    VRFpsStabilizer::loaded = true;
     duringProviderCheck = {};
+    duringHistoryReset = {};
     playerCell = 1;
     fixtureState.frameCount = 200;
     fixtureState.lastCompletedWorldRenderFrame = fixtureState.lastWorldRenderFrame = 199;
     fixtureState.pendingPostLoadRuntimeReset = fixtureState.safeMode = false;
-    fixtureState.saveLoadSafeModeEndFrame = 0;
+    fixtureState.saveLoadSafeModeEndFrame = fixtureState.worldLoadTransitionEndFrame = 0;
+    g_vrStableStartupLoadingSerial = 0;
+    g_vrLoadingTransitionTailEndFrame = g_vrLoadingMenuPresentationTailEndFrame = g_vrMenuPresentationTailEndFrame = 0;
+    fixtureState.isLoadingMenuOpen = false;
+    fixtureState.engineIdle = true;
+    fixtureState.worldLoad = false;
     globals::state = &fixtureState;
-    g_vrLoadingTransitionSerial = 1;
-    g_vrLoadingTransitionCloseFrame = 100;
-    g_vrLoadingTransitionSerialOpen = false;
+    RebuildLoading();
     g_vrLoadingMenuEdgeGeneration = 1;
-    g_vrLoadingTransitionSourceCellFormID = 1;
-    g_vrLoadingTransitionDestinationCellFormID = 1;
-    g_vrLoadingTransitionDestinationObservationWorldFrame = 150;
     g_vrStabilizerSyncCompletion = VRStabilizerSyncCompletion{
         {{1,100},1}, VRVendorRelatchPolicy::StabilizerSyncOutcome::Resolved};
     auto& u = globals::features::upscaling;
@@ -346,8 +440,15 @@ void Reset() {
     u.pendingPerfModeRenderTargetRecreate = u.postLoadRuntimeResetPending = false;
     u.submitStageVendorResumeFrame = 0;
     u.vrPostLoadCompositorHoldLoadingSerial = 1;
-    g_vrRetainedPostLoadPresentationSerial = 0;
-    g_vrRetainedPostLoadPresentationCloseFrame = 0;
+    u.vrPostLoadCompositorHoldLoadingMenuClosed = true;
+    u.vrPostLoadCompositorHoldRoute = Upscaling::VRPostLoadCompositorHoldRoute::InGameLoad;
+    u.vrStartupRenderScaleActivationEpoch = u.vrPostLoadCompositorHoldStartTickMs = 0;
+    u.vrReleasedStartupMask = {};
+    u.vrPostLoadCompositorHoldState = Upscaling::VRPostLoadCompositorHoldState::Holding;
+    u.vrIntermediateTextureGeneration = 1;
+    u.perfMode.boot = {};
+    u.targetEpoch = 4;
+    u.vrStartupDestination = {};
     u.pendingVRFpsStabilizerSyncFrame = 0;
     u.vrRenderScaleTransitionController = {};
     u.providerChecks = u.cleanupCalls = 0;
@@ -360,11 +461,11 @@ void Reset() {
     dynamicResolutionDisabled = false;
 }
 void RequireReleased() {
-    auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+    auto query = GetVRLoadingState().LockForQuery();
     Require(query.owns_lock(), "A stale recreation owner bypassed normal locking");
     query.unlock();
-    std::unique_lock gate(g_vrLoadingMenuGateReconciliationMutex, std::try_to_lock);
-    Require(gate.owns_lock(), "Recreation retained the loading gate");
+    const auto boundary = GetVRLoadingState().LockBoundary();
+    Require(boundary.owns_lock(), "Recreation retained the loading gate");
 }
 void NativeRenderSizeCallback(bool reduced = true) {
     BSOpenVR_GetRenderTargetSize::func.target = [](RE::BSOpenVR*, uint32_t* width, uint32_t* height) {
@@ -385,13 +486,13 @@ void CheckRecreationCallbacks() {
         VREngineTargetGenerationDelta delta;
         VREngineTargetRecreateCheckpointContext context{
             .upscaling=&u, .snapshot=&snapshot, .delta=&delta, .transitionEpoch=4, .recoveryEpoch=3};
-        CaptureVREngineTargetGenerationPreparation(&context);
-        Require(context.captured && context.loadingSerialLock.owns_lock() && context.loadingGateLock.owns_lock(),
+        Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
+        Require(context.captured && context.loadingBoundary && context.loadingBoundary->owns_lock(),
             "Recreation did not retain load ownership");
         NativeRenderSizeCallback();
         Require(!HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(u), "Resolved sync was lost during setup");
         Require(!HasTerminalVRFpsStabilizerFallbackForCurrentLoad(), "Resolved sync became terminal");
-        Require(context.loadingSerialLock.owns_lock(), "Readiness query released the recreation lock");
+        Require(context.loadingBoundary && context.loadingBoundary->owns_lock(), "Readiness query released the recreation lock");
         context.ReleaseLoadingBoundaryOwnership();
         context.ReleaseLoadingBoundaryOwnership();
         RequireReleased();
@@ -403,7 +504,7 @@ void CheckReadinessOwnership() {
     VREngineTargetGenerationSnapshot snapshot;
     VREngineTargetGenerationDelta delta;
     VREngineTargetRecreateCheckpointContext context{.upscaling=&u, .snapshot=&snapshot, .delta=&delta};
-    CaptureVREngineTargetGenerationPreparation(&context);
+    Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
     g_vrStabilizerSyncCompletion.reset();
     Require(HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(u), "Borrowed ownership skipped unresolved sync");
     u.pendingVRFpsStabilizerSyncFrame = 100;
@@ -413,20 +514,31 @@ void CheckReadinessOwnership() {
         {{1,100},1}, VRVendorRelatchPolicy::StabilizerSyncOutcome::Refused};
     Require(HasTerminalVRFpsStabilizerFallbackForCurrentLoad(), "Refused sync lost its fallback");
     playerCell = 2;
+    for (auto invalid : {UINT32_MAX, 201u}) {
+        fixtureState.lastCompletedWorldRenderFrame = invalid;
+        Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState) &&
+            !GetVRLoadingState().ReadDestination().destinationCell && !GetVRLoadingState().ReadDestination().observationWorldFrame,
+            "Missing or future world frame poisoned destination readiness");
+    }
+    fixtureState.lastCompletedWorldRenderFrame = 199;
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "First destination sample became ready");
-    Require(g_vrLoadingTransitionDestinationCellFormID == 2 &&
-        g_vrLoadingTransitionDestinationObservationWorldFrame == 199, "Destination observation was not published");
+    Require(GetVRLoadingState().ReadDestination().destinationCell == 2 &&
+        GetVRLoadingState().ReadDestination().observationWorldFrame == 199, "Destination observation was not published");
     fixtureState.lastCompletedWorldRenderFrame = 200;
     Require(GetReadyVRFpsStabilizerSyncOwner(&fixtureState).has_value(), "Fresh destination frame was not admitted");
+    playerCell = 0;
+    Require(GetReadyVRFpsStabilizerSyncOwner(&fixtureState).has_value(), "Lost bounded identity fallback");
+    playerCell = 2;
+    Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "Returning cell inherited stale observation");
     context.ReleaseLoadingBoundaryOwnership();
     RequireReleased();
 
     Reset();
     replaceOwnerDuringSample = true;
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "A superseded load was accepted");
-    Require(g_vrLoadingTransitionDestinationCellFormID == 1, "Stale sampling replaced destination ownership");
+    Require(GetVRLoadingState().ReadDestination().destinationCell == 0, "Stale sampling replaced destination ownership");
     Reset();
-    g_vrLoadingTransitionSerialOpen = true;
+    OpenFixtureLoading();
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "An open load was accepted");
     Require(!HasTerminalVRFpsStabilizerFallbackForCurrentLoad(), "An open load inherited old fallback");
     Reset();
@@ -453,7 +565,7 @@ void CheckExceptionCleanup() {
             context.recoveryEpoch = failure == 3 ? 9 : 0;
             physicalMenuOpen = failure == 0;
             throwDuringPreparation = failure == 1;
-            CaptureVREngineTargetGenerationPreparation(&context);
+            Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
             NativeRenderSizeCallback();
             throw std::runtime_error("native creator failed");
         } catch (const std::runtime_error& error) {
@@ -468,27 +580,24 @@ void CheckExceptionCleanup() {
 void CheckBorrowedOwnerBounds() {
     Reset();
     {
-        std::mutex unrelated;
-        std::unique_lock owner(unrelated);
-        ScopedVRLoadingSerialReadOwner scope(owner);
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
-        Require(query.owns_lock(), "An unrelated mutex bypassed serial locking");
+        VRLoadingState unrelated;
+        const auto owner = unrelated.LockSerial();
+        auto query = GetVRLoadingState().LockForQuery();
+        Require(query.owns_lock(), "An unrelated owner bypassed serial locking");
     }
     {
-        std::unique_lock owner(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-        ScopedVRLoadingSerialReadOwner scope(owner);
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+        auto owner = GetVRLoadingState().DeferSerialLock();
+        auto query = GetVRLoadingState().LockForQuery();
         Require(query.owns_lock(), "An unowned lock bypassed serial locking");
     }
     {
-        std::unique_lock owner(g_vrLoadingTransitionSerialMutex);
-        ScopedVRLoadingSerialReadOwner outer(owner);
+        const auto owner = GetVRLoadingState().LockSerial();
         {
-            ScopedVRLoadingSerialReadOwner inner(owner);
-            auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+            const auto inner = GetVRLoadingState().LockForQuery();
+            const auto query = GetVRLoadingState().LockForQuery();
             Require(!query.owns_lock(), "A nested query reacquired the recreation lock");
         }
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+        const auto query = GetVRLoadingState().LockForQuery();
         Require(!query.owns_lock() && owner.owns_lock(), "Nested cleanup lost the enclosing owner");
     }
     RequireReleased();
@@ -499,7 +608,7 @@ void CheckThreadIsolation() {
     VREngineTargetGenerationSnapshot snapshot;
     VREngineTargetGenerationDelta delta;
     VREngineTargetRecreateCheckpointContext context{.upscaling=&u, .snapshot=&snapshot, .delta=&delta};
-    CaptureVREngineTargetGenerationPreparation(&context);
+    Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
     std::promise<void> started;
     auto startedFuture = started.get_future();
     auto other = std::async(std::launch::async, [&] {
@@ -544,7 +653,7 @@ void CheckPostLoadRecovery() {
         Reset();
         auto& u = globals::features::upscaling;
         if (stale == 1) physicalMenuOpen = true;
-        if (stale == 2) g_vrLoadingTransitionSerialOpen = true;
+        if (stale == 2) OpenFixtureLoading();
         if (stale == 3) u.vrRenderScaleTransitionController.postLoadRecovery.recoveryEpoch = 9;
         if (stale == 4) u.vrRenderScaleTransitionController.postLoadRecovery.loadingSerial = 2;
         u.PrepareVRRenderScalePostLoadRecovery(stale == 0 ? 0 : 3);
@@ -583,7 +692,7 @@ void CheckPresentationResume() {
         Reset();
         auto& u = globals::features::upscaling;
         fixtureState.lastCompletedWorldRenderFrame = fixtureState.lastWorldRenderFrame = 200;
-        if (gate == 0) g_vrLoadingTransitionSerialOpen = true;
+        if (gate == 0) OpenFixtureLoading();
         if (gate == 1) u.vrRenderScaleUnresolvedPhysicalMutationEpoch = 4;
         if (gate == 2) u.vrRenderScalePostMutationSerializationEpoch = 5;
         if (gate == 3) fixtureState.lastCompletedWorldRenderFrame = 199;
@@ -650,7 +759,7 @@ void CheckRenderDocRecovery() {
             VREngineTargetGenerationDelta delta;
             VREngineTargetRecreateCheckpointContext context{
                 .upscaling=&u, .snapshot=&snapshot, .delta=&delta, .transitionEpoch=4, .recoveryEpoch=3};
-            CaptureVREngineTargetGenerationPreparation(&context);
+            Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
             NativeRenderSizeCallback(allowed);
             context.ReleaseLoadingBoundaryOwnership();
         } else if (route == 1) {
@@ -663,27 +772,197 @@ void CheckRenderDocRecovery() {
         }
         RequireRecoveryReleased();
     }
-    for (unsigned blocker = 0; blocker != 4; ++blocker) {
+    for (unsigned blocker = 1; blocker != 4; ++blocker) {
         Reset();
         auto& u = globals::features::upscaling;
-        if (blocker == 0) globals::game::isVR = false;
         if (blocker == 1) VRFpsStabilizer::loaded = false;
         if (blocker == 2) u.vrFpsStabilizerSessionConfig.fileReadable = false;
         if (blocker == 3) u.vrFpsStabilizerSessionConfig.hasProfiles = false;
         Require(!u.IsVRFpsStabilizerSyncActive(), "Unavailable Stabilizer became active");
     }
 }
+void CheckStartupGraceAdmission() {
+    using Origin = Upscaling::VRUpscalingTransitionOrigin;
+    auto& u = globals::features::upscaling;
+    auto& s = fixtureState;
+    const auto start = [&] {
+        Reset();
+        s.worldLoad = s.safeMode = true;
+        s.saveLoadSafeModeEndFrame = s.worldLoadTransitionEndFrame = 220;
+        u.vrStartupRenderScaleActivationEpoch = 4;
+        u.vrPostLoadCompositorHoldRoute = Upscaling::VRPostLoadCompositorHoldRoute::MainMenuLoad;
+        u.vrPostLoadCompositorHoldStartTickMs = 100;
+        tickMs = 5100;
+    };
+    start();
+    Require(u.GetVRStartupActivationBudgetMs(4) == 1500 && !u.GetVRStartupActivationBudgetMs(5),
+            "Startup clock crossed request ownership");
+    Require(!ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::CSMenu, &s, 4) &&
+            s.safeMode && s.worldLoad && s.saveLoadSafeModeEndFrame == 220,
+            "Stable startup failed or changed the persistence guard");
+    Require(ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::VRAPI, &s, 4) &&
+            ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::CSMenu, &s, 5) &&
+            ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::CSMenu, &s, 0),
+            "Unrelated request borrowed startup admission");
+    s.lastWorldRenderFrame = s.lastCompletedWorldRenderFrame = s.frameCount;
+    tickMs = 6599;
+    Require(u.CanActivateVRRenderScaleDuringStartupGrace() && u.GetVRStartupActivationBudgetMs(4) == 1,
+            "Fresh current frame could not complete within the remaining budget");
+    tickMs = 6600;
+    Require(!u.GetVRStartupActivationBudgetMs(4) && !u.CanActivateVRRenderScaleDuringStartupGrace(),
+            "Hard deadline allowed further early activation");
+
+    const auto reject = [&](auto invalidate, const char* reason) {
+        start();
+        invalidate();
+        Require(ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::CSMenu, &s, 4), reason);
+    };
+    reject([&] { s.engineIdle = false; }, "Busy or unknown engine accepted");
+    reject([&] { s.worldLoad = false; }, "Ordinary save accepted");
+    reject([&] { s.pendingPostLoadRuntimeReset = true; }, "State reset pending");
+    reject([&] { s.saveLoadSafeModeEndFrame = 0; }, "Incomplete load accepted");
+    reject([&] { ++s.saveLoadSafeModeEndFrame; }, "Overlapping save accepted");
+    reject([&] { s.lastCompletedWorldRenderFrame = 198; }, "Stale destination accepted");
+    reject([&] { s.lastCompletedWorldRenderFrame = UINT32_MAX; }, "Missing destination accepted");
+    reject([&] { s.lastCompletedWorldRenderFrame = 201; }, "Future destination accepted");
+    reject([] { StampFixtureLoadingClose(199); }, "Pre-close frame accepted");
+    reject([] { RebuildLoading(0); }, "Missing close accepted");
+    reject([] { OpenFixtureLoading(); }, "Reopened load accepted");
+    reject([] { AdvanceFixtureLoading(); }, "Different load accepted");
+    reject([] { physicalMenuOpen = true; }, "Loading menu accepted");
+    reject([] { raceMenuTail = true; }, "Race menu tail accepted");
+    reject([] { otherMenu = true; }, "Other menu accepted");
+    reject([&] { u.pendingVRFpsStabilizerSyncFrame = 100; }, "Unresolved Stabilizer accepted");
+    reject([] { g_vrStabilizerSyncCompletion.reset(); }, "Missing destination decision accepted");
+    reject([] { ++g_vrLoadingMenuEdgeGeneration; }, "Stale Stabilizer decision accepted");
+    reject([&] { s.isLoadingMenuOpen = true; }, "Open physical menu accepted");
+    reject([&] { u.vrPostLoadCompositorHoldLoadingMenuClosed = false; }, "Open hold accepted");
+    reject([&] { u.vrPostLoadCompositorHoldStartTickMs = 0; }, "Missing clock accepted");
+    reject([&] { u.vrStartupRenderScaleActivationEpoch = 0; }, "Unarmed startup accepted");
+    reject([&] { u.targetEpoch = 5; }, "Superseded startup accepted");
+}
+void CheckReleasedStartupMasks() {
+    auto& u = globals::features::upscaling;
+    auto& s = fixtureState;
+    const auto release = [&] {
+        Reset();
+        s.worldLoad = s.safeMode = true;
+        s.lastWorldRenderFrame = s.lastCompletedWorldRenderFrame = s.frameCount;
+        s.saveLoadSafeModeEndFrame = s.worldLoadTransitionEndFrame = 220;
+        u.protectionReset = true;
+        u.vrPostLoadCompositorHoldState = Upscaling::VRPostLoadCompositorHoldState::Idle;
+        u.vrReleasedStartupMask = {4, 1, 1};
+    };
+    release();
+    Require(u.CanContinueVRStartupSubmitMasks() && !u.CanActivateVRRenderScaleDuringStartupGrace() &&
+            s.worldLoad && s.safeMode && s.saveLoadSafeModeEndFrame == 220,
+            "Released stereo must keep its masks without reopening activation or persistence");
+    const auto reject = [&](auto invalidate, const char* reason) {
+        release();
+        invalidate();
+        Require(!u.CanContinueVRStartupSubmitMasks(), reason);
+    };
+    reject([&] { u.vrReleasedStartupMask = {}; }, "Missing stereo release");
+    reject([&] { u.protectionReset = false; }, "New compositor hold");
+    reject([&] { u.vrPostLoadCompositorHoldState = Upscaling::VRPostLoadCompositorHoldState::Armed; }, "Rearmed hold");
+    reject([&] { ++u.vrIntermediateTextureGeneration; }, "Replaced intermediate textures");
+    reject([&] { u.submitStageVendorResumeFrame = s.frameCount + 1; }, "Physical handoff");
+    reject([&] { ++u.targetEpoch; }, "Superseding profile");
+    reject([&] { ++u.perfMode.boot.generation; }, "Superseding generation");
+    reject([&] { u.perfMode.boot.submitStageVendorAllowed = false; }, "Vendor cooldown");
+    reject([&] { u.vrRenderScaleTransitionController.state = Upscaling::VRRenderScaleTransitionState::Stabilizing; },
+           "Unproven stereo generation");
+    reject([&] { u.pendingPerfModeRenderTargetRecreate = true; }, "Pending relatch");
+    reject([&] { u.postLoadRuntimeResetPending = true; }, "Pending reset");
+    reject([&] { ++s.frameCount; }, "Previous world frame");
+    reject([&] { s.engineIdle = false; }, "Engine activity");
+    reject([&] { ++s.saveLoadSafeModeEndFrame; }, "Overlapping save");
+    reject([&] { s.worldLoad = false; }, "Ordinary save");
+    reject([] { AdvanceFixtureLoading(); }, "New load");
+    reject([] { OpenFixtureLoading(); }, "Reopened loading menu");
+    reject([] { otherMenu = true; }, "Menu presentation");
+    reject([] { g_vrStabilizerSyncCompletion.reset(); }, "Unresolved Stabilizer");
+}
+void CheckStartupDestination() {
+    using Origin = Upscaling::VRUpscalingTransitionOrigin;
+    Reset();
+    auto& u = globals::features::upscaling;
+    auto& s = fixtureState;
+    s.worldLoad = s.safeMode = true;
+    s.saveLoadSafeModeEndFrame = s.worldLoadTransitionEndFrame = 220;
+    g_vrLoadingTransitionTailEndFrame = g_vrLoadingMenuPresentationTailEndFrame = 130;
+    u.vrStartupRenderScaleActivationEpoch = 4;
+    u.vrPostLoadCompositorHoldRoute = Upscaling::VRPostLoadCompositorHoldRoute::MainMenuLoad;
+    u.vrPostLoadCompositorHoldStartTickMs = 100;
+    tickMs = 200;
+    Upscaling::VRRenderScaleDesiredProfile profile;
+    Require(!u.CanCorrectVRStabilizerTarget(profile, Origin::PostLoadSync), "Unclaimed correction");
+    u.pendingVRFpsStabilizerSyncFrame = 100;
+    Require(u.CanCorrectVRStabilizerTarget(profile, Origin::PostLoadSync), "Saved profile blocked Stabilizer");
+    profile.directMenuEdit = true;
+    Require(!u.CanCorrectVRStabilizerTarget(profile, Origin::PostLoadSync), "Explicit edit lost priority");
+    profile.directMenuEdit = false;
+    profile.origin = Origin::VRAPI;
+    Require(!u.CanCorrectVRStabilizerTarget(profile, Origin::PostLoadSync), "Ordinary API lost priority");
+    profile.stabilizerDoorHandoff = true;
+    profile.stabilizerDoorHandoffSerial = 1;
+    Require(u.CanCorrectVRStabilizerTarget(profile, Origin::PostLoadSync), "Buffered handoff blocked");
+    const auto observe = [&](uint32_t frame) {
+        s.frameCount = frame + 1;
+        s.lastWorldRenderFrame = s.lastCompletedWorldRenderFrame = frame;
+        u.ObserveVRStartupDestination();
+        return u.CanActivateVRRenderScaleDuringStartupGrace();
+    };
+    doorHandoff = true;
+    Require(!observe(101) && !observe(102) &&
+            ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::PostLoadSync, &s, 4) &&
+            ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::VRAPI, &s, 4), "Activation before profile sync");
+    u.pendingVRFpsStabilizerSyncFrame = 0;
+    playerCell = 0;
+    Require(!observe(103) && !observe(104), "Unknown cell ended presentation early");
+    playerCell = 2;
+    Require(!observe(105) && !observe(105), "Repeated callback counted twice");
+    playerCell = 3;
+    Require(!observe(106) && !observe(108), "Changed cell or missing frame accepted");
+    s.engineIdle = false;
+    Require(!observe(109), "Busy engine advanced proof");
+    s.engineIdle = true;
+    Require(!observe(110), "Interrupted proof was retained");
+    {
+        const auto lock = GetVRLoadingState().LockSerial();
+        Require(observe(111) && lock.owns_lock(), "Stable destination failed under borrowed lock");
+    }
+    Require(!ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::PostLoadSync, &s, 4) &&
+            !ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::VRAPI, &s, 4), "Resolved startup remained blocked");
+    Require(!IsVRLoadingPresentationTailActive(&s) && !IsVRMenuPresentationTailActive(&s) &&
+            IsLoadingTransitionTailActive(&s), "Loading tail release changed the raw protection window");
+    Require(observe(111), "Repeated callback revoked a confirmed destination");
+    playerCell = 4;
+    Require(!observe(112) && observe(113), "A different cell reused earlier proof or failed to recover");
+    u.vrStartupRenderScaleActivationEpoch = u.targetEpoch = 5;
+    Require(!observe(114) && !observe(114), "New profile or duplicate observation reused old cell proof");
+    VRFpsStabilizer::loaded = false;
+    g_vrStabilizerSyncCompletion.reset();
+    Require(observe(115), "Absent Stabilizer delayed startup");
+    s.engineIdle = false;
+    Require(!observe(116), "Busy engine retained earlier proof");
+    s.engineIdle = true;
+    Require(!observe(117) && observe(118), "World failed to recover safely during the loading tail");
+    g_vrMenuPresentationTailEndFrame = 125;
+    Require(!observe(119) && IsVRMenuPresentationTailActive(&s), "Unrelated menu tail lost protection");
+    AdvanceFixtureLoading();
+    Require(IsVRLoadingPresentationTailActive(&s) && !observe(120), "New loading serial inherited proof");
+}
 void CheckNewGameAndRaceMenuAdmission() {
     Reset();
     auto& u = globals::features::upscaling;
-    g_vrLoadingTransitionSerial = g_vrLoadingMenuEdgeGeneration = 0;
-    g_vrLoadingTransitionCloseFrame = g_vrLoadingTransitionSourceCellFormID = 0;
+    fixtureLoading.emplace();
+    g_vrLoadingMenuEdgeGeneration = 0;
     g_vrStabilizerSyncCompletion.reset();
     fixtureState.lastCompletedWorldRenderFrame = UINT32_MAX;
     u.latched = false;
     {
-        std::unique_lock serial(g_vrLoadingTransitionSerialMutex);
-        const ScopedVRLoadingSerialReadOwner owner(serial);
+        const auto serial = GetVRLoadingState().LockSerial();
         Require(UsesVRRenderScaleStartupActivationProtection(u, &fixtureState, true) &&
                 !CanActivateVRRenderScaleRuntime(u), "New game activated before a completed world frame");
         fixtureState.lastCompletedWorldRenderFrame = 199;
@@ -720,9 +999,21 @@ void CheckFSRRetentionConfigReload() {
         u.vrRenderScalePostMutationSerializationEpoch = 0;
         // A config reload can publish after inactive-sync admission without owning the serial mutex.
         enableSyncDuringSnapshot = reload;
+        u.postLoadRuntimeResetPending = true;
+        uint32_t historyResets = 0;
+        duringHistoryReset = [&] {
+            ++historyResets;
+            Require(!GetVRLoadingState().RetainsPresentation({1, 100}),
+                "Retained presentation was published before history reset");
+            Require(u.postLoadRuntimeResetPending,
+                "Pending recovery was cleared before history reset");
+        };
         Require(u.TryRetainFSRForCompletedSaveLoad(Upscaling::UpscaleMethod::kFSR, 3) &&
-                g_vrRetainedPostLoadPresentationSerial == 1 && g_vrRetainedPostLoadPresentationCloseFrame == 100,
+                GetVRLoadingState().RetainsPresentation({1, 100}),
             "FSR retention failed when Stabilizer was enabled after admission");
+        Require(historyResets == 1 && !u.postLoadRuntimeResetPending,
+            "Retained presentation did not commit its host reset work");
+        duringHistoryReset = {};
         Require(u.providerChecks == 1, "FSR retention skipped resource validation");
         RequireRecoveryReleased();
     }
@@ -739,6 +1030,9 @@ int main() {
         CheckRecoveryThreadIsolation(false);
         CheckRecoveryThreadIsolation(true);
         CheckRenderDocRecovery();
+        CheckStartupGraceAdmission();
+        CheckReleasedStartupMasks();
+        CheckStartupDestination();
         CheckNewGameAndRaceMenuAdmission();
         CheckFSRRetentionConfigReload();
         std::cout << "Recreation and recovery reentry, readiness ownership, exception cleanup, owner bounds and thread isolation passed\n";
@@ -757,8 +1051,6 @@ class VRStabilizerReentryTests(unittest.TestCase):
         driver = r'''
 #include <cstdint>
 #include <iostream>
-bool isVR = true;
-namespace REL { struct Module { static bool IsVR() { return isVR; } }; }
 namespace globals::features { struct RenderDoc {
     bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;
     BLOCK_POLICY
@@ -777,21 +1069,18 @@ struct Upscaling {
         unsigned renderEyeWidth = 100, renderEyeHeight = 100;
         UpscaleMethod method = UpscaleMethod::kDLSS; unsigned qualityMode = 1; };
     struct { Boot boot; const Boot& GetBootSnapshot() const { return boot; } } perfMode;
-    struct { bool IsFrameGenerationRuntimeReady() const { return true; } } fidelityFX;
     bool IsSubmitStageDeviceLost() const { return false; }
     bool IsRenderScaleMethodEligible(UpscaleMethod method) const { return method == UpscaleMethod::kDLSS; }
     bool IsRenderScaleQualityMode(unsigned quality) const { return quality != 0; }
     UpscaleMethod GetUpscaleMethod() const;
     bool IsVRRenderScaleModeLatched() const;
     bool SupportsPerformanceCostMeasurement() const;
-    bool HasFrameGenModule() const;
 };
 METHODS
 int main() {
     Upscaling upscaling;
-    for (unsigned flags = 0; flags != 16; ++flags) for (unsigned runtime = 0; runtime != 2; ++runtime) {
+    for (unsigned flags = 0; flags != 16; ++flags) {
         auto& capture = globals::features::renderDoc;
-        isVR = runtime != 0;
         capture.enableRenderDocCapture = (flags & 1) != 0;
         capture.renderDocModule = (flags & 2) != 0;
         injected = (flags & 4) != 0;
@@ -802,27 +1091,26 @@ int main() {
             upscaling.settings.upscaleMethod = static_cast<int>(method);
             const auto expected = allowed ? method : Upscaling::UpscaleMethod::kNONE;
             if (upscaling.GetUpscaleMethod() != expected) {
-                std::cerr << "Upscaler changed: flags=" << flags << " runtime=" << runtime << '\n';
+                std::cerr << "Upscaler changed: flags=" << flags << '\n';
                 return 1;
             }
         }
-        if (upscaling.IsVRRenderScaleModeLatched() != (allowed && isVR) ||
-            upscaling.SupportsPerformanceCostMeasurement() == loaded ||
-            upscaling.HasFrameGenModule() == loaded) {
-            std::cerr << "Latch or availability changed: flags=" << flags << " runtime=" << runtime << '\n';
+        if (upscaling.IsVRRenderScaleModeLatched() != allowed ||
+            upscaling.SupportsPerformanceCostMeasurement() == loaded) {
+            std::cerr << "Latch or availability changed: flags=" << flags << '\n';
             return 1;
         }
     }
 }
 '''
-        methods = "\n".join(definition(source, signature) for signature in (
+        policy = (ROOT / "src/Features/Upscaling/VRRenderScalePolicy.cpp").read_text(encoding="utf-8")
+        methods = "\n".join(definition(policy if signature in policy else source, signature) for signature in (
             "Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod()",
             "bool Upscaling::IsVRRenderScaleModeLatched()",
-            "bool Upscaling::SupportsPerformanceCostMeasurement()",
-            "bool Upscaling::HasFrameGenModule()"))
+            "bool Upscaling::SupportsPerformanceCostMeasurement()"))
         driver = (driver.replace("BLOCK_POLICY", definition(renderdoc, "bool ShouldBlockUpscaling()"))
                   .replace("COMPATIBILITY", definition(renderdoc, "bool IsUpscalingCompatible()"))
-                  .replace("BLOCK_CHECK", definition(source, "bool IsRenderDocUpscalingBlocked("))
+                  .replace("BLOCK_CHECK", renderdoc_check(source))
                   .replace("METHODS", methods))
         result = compile_fixture(driver)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

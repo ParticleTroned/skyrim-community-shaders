@@ -114,7 +114,7 @@ void CheckPeripheralResidual(ID3D11Device* device, ID3D11DeviceContext* context,
 	const Size source{ plan.source.width, plan.source.height }, model{ plan.model.width, plan.model.height };
 	std::optional<Shader> blend;
 	if (!masks.empty())
-		blend.emplace(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", AdapterCompiler::vr, "features/Upscaling/Shaders");
+		blend.emplace(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "features/Upscaling/Shaders");
 	for (unsigned condition : { 0u, 1u, 2u, 3u, 4u, 5u, 6u }) {
 		auto reference = prepared;
 		const bool uniformGain = condition == 4 || condition == 6;

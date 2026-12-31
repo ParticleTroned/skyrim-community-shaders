@@ -363,7 +363,7 @@ namespace
 	struct Constants
 	{
 		ConstantBuffer shared, feature, frame;
-		Constants(ID3D11Device* device, const Shader& shader, bool vr, bool linear) :
+		Constants(ID3D11Device* device, const Shader& shader, bool linear) :
 			shared(device, shader.reflection.Get(), "SharedData::SharedData"),
 			feature(device, shader.reflection.Get(), "SharedData::FeatureData"),
 			frame(device, shader.reflection.Get(), "FrameBuffer::PerFrame")
@@ -377,10 +377,7 @@ namespace
 				D3D11_SHADER_VARIABLE_DESC variable{};
 				if (FAILED(frame.reflection->GetVariableByName(matrix)->GetDesc(&variable)))
 					continue;
-				if (vr)
-					frame.SetVariable(matrix, std::array{ identity, identity });
-				else
-					frame.SetVariable(matrix, identity);
+				frame.SetVariable(matrix, std::array{ identity, identity });
 			}
 			frame.SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 1, 1, 1, 1 });
 			frame.SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, 1 });
@@ -393,11 +390,10 @@ namespace
 		}
 	};
 
-	void CheckSeparableRegions(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reverse)
+	void CheckSeparableRegions(ID3D11Device* device, ID3D11DeviceContext* context, bool reverse)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "FRAMEBUFFER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		Shader vertical(device, L"features/Subsurface Scattering/Shaders/SubsurfaceScattering/SeparableSSSCS.hlsl", defines);
@@ -427,6 +423,9 @@ namespace
 			Clear(context, temporary, { 1000, 2000, 3000, 1 });
 			const auto regions = cropped ? padded : SSS::Regions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
 			const SSS::Dispatch dispatch(regions);
+			const auto receiverRows = cropped ? SSS::SelectReceiverRows(regions, core) : regions;
+			const auto receiverGroupsY = SSS::Dispatch(receiverRows).y;
+			Require(!cropped || receiverGroupsY < dispatch.y, "Separable receiver fixture did not remove a dispatch group");
 			for (const Shader* shader : { &horizontal, &vertical }) {
 				ConstantBuffer shared(device, shader->reflection.Get(), "SharedData::SharedData");
 				ConstantBuffer feature(device, shader->reflection.Get(), "SharedData::FeatureData");
@@ -440,6 +439,8 @@ namespace
 				sss.SetVariable("SSSBufferDim", std::array{ width, height });
 				sss.SetVariable("SSSDispatchRects", regions);
 				sss.SetVariable("SSSDispatchSplit", dispatch.split);
+				sss.SetVariable("SSSReceiverY0", std::array{ receiverRows[0].top, receiverRows[0].bottom });
+				sss.SetVariable("SSSReceiverY1", std::array{ receiverRows[1].top, receiverRows[1].bottom });
 				std::array<Pixel, 42> kernels{};
 				for (unsigned i = 0; i < kernels.size(); ++i)
 					kernels[i] = { 1.0f / 21, 1.0f / 21, 1.0f / 21, i % 21 == 0 ? 0.0f : i % 2 ? -3.0f :
@@ -453,7 +454,7 @@ namespace
 				auto* output = shader == &horizontal ? temporary.uav.Get() : main.uav.Get();
 				context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 				context->CSSetShader(shader->shader.Get(), nullptr, 0);
-				context->Dispatch(dispatch.x, dispatch.y, 1);
+				context->Dispatch(dispatch.x, shader == &horizontal ? dispatch.y : receiverGroupsY, 1);
 				context->ClearState();
 			}
 			const auto actual = main.Read(device, context);
@@ -464,7 +465,7 @@ namespace
 				const auto* after = reinterpret_cast<const Pixel*>(actual.data());
 				for (size_t i = 0; i < expected.size() / sizeof(Pixel); ++i) {
 					if (std::memcmp(&before[i], &after[i], sizeof(Pixel)) != 0) {
-						std::cerr << "Separable mismatch vr=" << vr << " reverse=" << reverse << " pixel=" << i % width << "," << i / width << " expected=";
+						std::cerr << "Separable mismatch reverse=" << reverse << " pixel=" << i % width << "," << i / width << " expected=";
 						for (auto value : before[i]) std::cerr << value << ",";
 						std::cerr << " actual=";
 						for (auto value : after[i]) std::cerr << value << ",";
@@ -477,11 +478,10 @@ namespace
 		}
 	}
 
-	void CheckComposition(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reverse, bool linear, bool gi, DXGI_FORMAT format)
+	void CheckComposition(ID3D11Device* device, ID3D11DeviceContext* context, bool reverse, bool linear, bool gi, DXGI_FORMAT format)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "FRAMEBUFFER", "1" }, { "TERRAIN_BLENDING", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		auto burleyDefines = defines;
@@ -490,7 +490,7 @@ namespace
 			defines.push_back({ "SSGI", "1" });
 		Shader burley(device, L"features/Subsurface Scattering/Shaders/SubsurfaceScattering/SeparableSSSCS.hlsl", burleyDefines);
 		Shader composite(device, L"package/Shaders/DeferredCompositeCS.hlsl", defines);
-		Constants burleyConstants(device, burley, vr, linear), compositeConstants(device, composite, vr, linear);
+		Constants burleyConstants(device, burley, linear), compositeConstants(device, composite, linear);
 		for (const char* sex : { "Male", "Female" })
 			for (const char* setting : { "Intensity", "Brightness", "Saturation", "BaseSaturation" })
 				burleyConstants.shared.SetVariable((std::string("SharedData::SSSHuman") + sex + setting).c_str(), 1.0f);
@@ -656,15 +656,13 @@ int main()
 		CheckLifetime(device.Get(), context.Get());
 		CheckViews(device.Get(), context.Get());
 		CheckPartialCopy(device.Get(), context.Get());
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true })
-				CheckSeparableRegions(device.Get(), context.Get(), vr, reverse);
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true })
-				for (bool linear : { false, true })
-					for (bool gi : { false, true })
-						for (auto format : { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT })
-							CheckComposition(device.Get(), context.Get(), vr, reverse, linear, gi, format);
+		for (bool reverse : { false, true })
+			CheckSeparableRegions(device.Get(), context.Get(), reverse);
+		for (bool reverse : { false, true })
+			for (bool linear : { false, true })
+				for (bool gi : { false, true })
+					for (auto format : { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT })
+						CheckComposition(device.Get(), context.Get(), reverse, linear, gi, format);
 		for (UINT64 i = 0; i < messages->GetNumStoredMessagesAllowedByRetrievalFilter(); ++i) {
 			SIZE_T size = 0;
 			Check(messages->GetMessage(i, nullptr, &size));

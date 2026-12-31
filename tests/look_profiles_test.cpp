@@ -197,6 +197,128 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 #include "preset_restore_test.h"
 #include "visuals_export_test.h"
 
+void CheckVRProfileImport(const std::filesystem::path& root)
+{
+	const Json schema{ { "ScreenSpaceGI", { { "AOPower", 1.0 } } } };
+	const Json appearance{ { "AOPower", 1.25 } };
+	const Json saved{ { "AOPower", 1.25 }, { "EnableVanillaSSAO", false } };
+	const Json preferences{
+		{ "Performance Overlay", { { "ShowPreFGFrameTimeGraph", true } } },
+		{ "Menu", { { "SelectedThemePreset", "" }, { "Theme", { { "ShowFooter", true } } } } }
+	};
+	auto previous = preferences;
+	previous["Menu"]["Theme"]["BackgroundBlurEnabled"] = false;
+	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = true;
+	const auto descriptor = root / "VRModlist" / ModlistSettings::FileName;
+	Save(descriptor, { { "format", "CSX.ModlistSettings" }, { "version", 1 }, { "interface", previous } });
+	Require(ModlistSettings::Read(descriptor, preferences).at("interface") == preferences &&
+				ModlistSettings::HasOnlyPreferences(previous),
+		"Existing VR modlists retain supported preferences and automatic tuning eligibility");
+	Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", previous }, { "sceneOverrides", { { "ScreenSpaceGI", saved } } } } } });
+	Save(root / "VRSettings" / "Baseline" / "ScreenSpaceGI.json", saved);
+	Save(root / "VRSettings" / "InteriorOnly" / "ScreenSpaceGI.json", saved);
+	const auto pack = ReadLookPack(root, "VRSettings", schema, preferences);
+	Require(pack.IsCompatible() && pack.interfaceSettings == preferences && pack.sceneOverrides.at("ScreenSpaceGI") == appearance &&
+				pack.baseline.at("ScreenSpaceGI") == appearance && pack.interior.at("ScreenSpaceGI") == appearance,
+		"Earlier VR exports keep appearance, scene and interface settings");
+	Require(ResolveInterface(Json::object(), previous, Json::object(), preferences) == preferences,
+		"Saved interface edits retain supported preferences");
+	Require(AvailableEdits(Json{ { "manualEdits", { { "ScreenSpaceGI", saved } } } }, schema).at("ScreenSpaceGI") == appearance,
+		"Saved VR profile edits retain the active settings");
+	const auto active = Json{ { "feature", "ScreenSpaceGI" }, { "setting", "AOPower" }, { "value", 1.25 }, { "paused", false } };
+	const auto retired = Json{ { "feature", "ScreenSpaceGI" }, { "setting", "EnableVanillaSSAO" }, { "value", false }, { "paused", false } };
+	Require(SupportedInteriorEdits(Json::array({ active, retired })) == Json::array({ active }),
+		"Retired entries do not invalidate active interior edits");
+	std::string error;
+	auto exported = pack;
+	exported.id = "UpdatedVR";
+	Require(WriteLookPack(root, exported, schema, error, preferences), error);
+	Require(ReadProfileDocument(root / "UpdatedVR" / "UpdatedVR.json").at("csx").at("interface") == preferences &&
+				ReadProfileDocument(root / "UpdatedVR" / "Baseline" / "ScreenSpaceGI.json") == appearance &&
+				!ReadProfileDocument(root / "UpdatedVR" / "InteriorOnly" / "ScreenSpaceGI.json").contains("EnableVanillaSSAO"),
+		"Re-export writes only supported VR controls");
+	previous["Menu"]["Theme"]["BackgroundBlurEnabled"] = true;
+	Require(ResolveInterface(Json::object(), Json::object(), previous, preferences) == preferences,
+		"Root settings retain supported theme fields after migration");
+	const Json preset{ { "Menu", { { "SelectedThemePreset", "Default" } } } };
+	auto legacyPreset = preset;
+	legacyPreset["Menu"]["Theme"]["BackgroundBlurEnabled"] = true;
+	Require(ModlistSettings::PortableInterface(ModlistSettings::ReadInterface(legacyPreset, preferences)) == preset,
+		"A retired flag alone must not replace the selected preset with a custom theme");
+	for (const auto& invalid : { Json{ { "BackgroundBlurEnabled", 1 } }, Json{ { "UnknownThemeKey", false } } }) {
+		auto malformed = preferences;
+		malformed["Menu"]["Theme"] = invalid;
+		Require(!ModlistSettings::ValidateInterface(malformed, preferences, error) &&
+					error.ends_with("/Menu/Theme/" + invalid.begin().key()),
+			"Theme errors identify the unsupported field");
+		Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", malformed } } } });
+		Require(!ReadLookPack(root, "VRSettings", schema, preferences).IsCompatible(),
+			"Malformed or unknown theme fields are still rejected");
+	}
+	for (const auto& section : { Json::object(), Json::array(), Json(true), Json{ { "UnownedKey", 42 } } }) {
+		const Json invalid{ { "Menu", section } };
+		Require(!ModlistSettings::ValidateInterface(invalid, invalid, error),
+			"Only nonempty, owned interface sections are valid even if the schema contains the field");
+	}
+	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = 1;
+	Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", previous } } } });
+	Require(!ReadLookPack(root, "VRSettings", schema, preferences).IsCompatible(),
+		"Malformed interface preferences are still rejected");
+}
+
+void CheckBootSettingsRecovery()
+{
+	const Json settings{ { "Menu", { { "ToggleKey", 35 } } }, { "Presets", { { "csxLookSchema", 1 } } } };
+	std::string error;
+	for (const auto& invalid : { Json(nullptr), Json(false), Json(1), Json("invalid"), Json::array({ "Upscaling" }) }) {
+		auto layer = settings;
+		layer["Disable at Boot"] = invalid;
+		Require(SettingsMigrations::PrepareUserSettingsLayer(layer, error) && layer.at("Disable at Boot") == Json::object(),
+			"Malformed boot switches should become an empty user overlay");
+		Json inherited{ { "Disable at Boot", { { "Upscaling", true } } } };
+		Overlay(inherited, layer);
+		Require(inherited.at("Disable at Boot").at("Upscaling") == true && inherited.at("Menu") == settings.at("Menu"),
+			"Managed profiles retain inherited boot switches and user shortcuts");
+	}
+	auto missing = settings;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(missing, error) && missing == settings,
+		"Absent boot settings should stay absent");
+}
+
+void CheckWetternessMigration()
+{
+	Feature wet;
+	wet.name = wet.shortName = "Wetterness";
+	const auto previousFeatures = Feature::additional;
+	Feature::additional = { &wet };
+	const Json retired{ { "EnableWetnessEffects", true }, { "WetnessFadeRange", 15000.0 } };
+	Json source{ { "Wetness Effects", retired }, { "Disable at Boot", { { "WetnessEffects", true } } } };
+	std::string error;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(source, error) && !source.contains("Wetterness") &&
+				ReadVisualSwitches(source, Json::object()).empty(),
+		"Retired settings must not control Wetterness");
+	source["Wetterness"] = { { "EnableWetnessEffects", false }, { "WetnessFadeRange", 5500.0 }, { "MaxRainWetness", .75 } };
+	auto converted = source;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(converted, error) &&
+				ReadVisualSwitches(converted, Json::object()) == Json{ { "Wetterness", false } } &&
+				SelectDomain("Wetterness", converted["Wetterness"], SettingsDomain::Appearance) == Json{ { "MaxRainWetness", .75 } },
+		"Visuals import keeps the old Wetterness switch separate from appearance and quality");
+	PerformanceProfiles::UserProfile profile;
+	profile.settings = source;
+	Require(profile.Load(profile.Save()) && profile.settings == converted &&
+				SelectDomain("Wetterness", profile.settings["Wetterness"], SettingsDomain::Performance) ==
+					Json{ { "EnableWetterness", 0u }, { "WetternessFadeRange", 5500.0 } },
+		"MyPerformance imports older Wetterness quality choices without changing retired sections");
+	source["Wetterness"].update({ { "EnableWetterness", 1u }, { "WetternessFadeRange", 9000.0 } });
+	Require(SettingsMigrations::PrepareUserSettingsLayer(source, error) &&
+				source["Wetterness"] == Json{ { "EnableWetterness", 1u }, { "WetternessFadeRange", 9000.0 }, { "MaxRainWetness", .75 } },
+		"Canonical Wetterness settings win over aliases within the same layer");
+	Json malformed{ { "EnableWetnessEffects", "false" }, { "WetnessFadeRange", 1e100 }, { "MaxRainWetness", .75 } };
+	SettingsMigrations::MigrateWetternessSettings(malformed);
+	Require(malformed == Json{ { "MaxRainWetness", .75 } }, "Malformed aliases must not replace inherited settings");
+	Feature::additional = previousFeatures;
+}
+
 void CheckWaterMigration(const std::filesystem::path& root)
 {
 	const Json schemas{ { "UnifiedWater", { { "ShallowWaterStrength", 1.0 }, { "WaterTintStrength", 0.0 } } } };
@@ -298,7 +420,10 @@ try {
 	} cleanup{ root };
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
+	CheckBootSettingsRecovery();
+	CheckWetternessMigration();
 	CheckWaterMigration(root);
+	CheckVRProfileImport(root);
 	CheckPartialBaselines(root);
 	{
 		Upscaling::Settings settings;
@@ -319,6 +444,13 @@ try {
 			Require(settings.sharpnessDLSS == 1.0f && settings.motionSharpnessThreshold == 64.0f,
 				"invalid sharpening settings must not partially apply");
 		}
+	}
+	for (const auto* field : { "RaindropGridSize", "RaindropInterval", "RippleLifetime" }) {
+		const std::string path = std::string("/Wetterness/") + field;
+		std::string error;
+		Require(!ValidatePatch(0.0, 1.0, error, path) && !ValidatePatch(-1.0, 1.0, error, path) &&
+					ValidatePatch(0.5, 1.0, error, path),
+			"Wetterness timing and grid divisors must be positive");
 	}
 	Require(Classify("Wetterness", "/WetternessFadeRange") == SettingsDomain::Performance,
 		"Wetterness's serialized fade distance belongs to performance settings");

@@ -44,18 +44,12 @@ namespace Presets
 			owned = current;
 	}
 
-	/** Identifies optional backend entries before inspecting their unsupported scene payload. */
-	inline bool IsNeuralInteriorEdit(const Json& entry)
-	{
-		return entry.is_object() && entry.contains("feature") && entry.at("feature") == "NeuralRendering";
-	}
-
-	/** NR backend settings cannot participate in interior transitions, even with its runtime installed. */
+	/** Only settings supported by the scene runtime may participate in interior transitions. */
 	inline Json SupportedInteriorEdits(Json entries)
 	{
 		if (!entries.is_array() || entries.size() > 4096)
 			throw std::runtime_error("Invalid personal interior edits");
-		std::erase_if(entries.get_ref<Json::array_t&>(), IsNeuralInteriorEdit);
+		std::erase_if(entries.get_ref<Json::array_t&>(), SkipInteriorEdit);
 		return entries;
 	}
 
@@ -67,7 +61,7 @@ namespace Presets
 		Json result = Json::array();
 		std::set<std::pair<std::string, std::string>> keys;
 		for (const auto& entry : entries) {
-			if (IsNeuralInteriorEdit(entry))
+			if (SkipInteriorEdit(entry))
 				continue;
 			const auto feature = entry.at("feature").get<std::string>();
 			const auto key = entry.at("setting").get<std::string>();
@@ -93,7 +87,7 @@ namespace Presets
 		std::map<std::pair<std::string, std::string>, size_t> indices;
 		std::map<std::pair<std::string, std::string>, const Json*> previous;
 		for (const auto& entry : current)
-			if (!IsNeuralInteriorEdit(entry))
+			if (!SkipInteriorEdit(entry))
 				previous.emplace(std::pair{ entry.at("feature").get<std::string>(), entry.at("setting").get<std::string>() }, &entry.at("value"));
 		for (size_t i = 0; i < result.size(); ++i)
 			indices.emplace(std::pair{ result[i].at("feature").get<std::string>(), result[i].at("setting").get<std::string>() }, i);

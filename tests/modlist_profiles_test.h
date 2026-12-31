@@ -142,6 +142,9 @@ void TestModlistProfiles(const std::filesystem::path& root)
 
 	std::filesystem::create_directories(Util::PathHelpers::testRoot);
 	std::filesystem::copy(package, Util::PathHelpers::testRoot, std::filesystem::copy_options::recursive);
+	auto previousVR = descriptor;
+	previousVR["interface"]["Menu"]["Theme"]["BackgroundBlurEnabled"] = false;
+	Save(Util::PathHelpers::testRoot / ModlistSettings::FileName, previousVR);
 	feature->settings["ProbeGridQuality"] = 9;
 	feature->settings["MinDiffuseVisibility"] = .2;
 	feature->settings["EnableSkylighting"] = false;

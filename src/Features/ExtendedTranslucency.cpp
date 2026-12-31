@@ -16,8 +16,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	AlphaStrength,
 	SkinnedOnly);
 
-const RE::BSFixedString ExtendedTranslucency::NiExtraDataName_AnisotropicAlphaMaterial = "AnisotropicAlphaMaterial";
-
 void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass)
 {
 	auto SetFeatureDescriptor = [](int material) {
@@ -43,7 +41,9 @@ void ExtendedTranslucency::BSLightingShader_SetupGeometry(RE::BSRenderPass* pass
 		return;
 	}
 
-	const auto* data = pass->geometry->GetExtraData(NiExtraDataName_AnisotropicAlphaMaterial);
+	// Interning the key requires the running game's string pool.
+	static const RE::BSFixedString materialKey{ "AnisotropicAlphaMaterial" };
+	const auto* data = pass->geometry->GetExtraData(materialKey);
 	if (!data) {
 		// If there is no extra data for explicit settings, use the default material model from global user settings
 		// And respect the SkinnedOnly setting

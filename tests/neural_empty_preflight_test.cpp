@@ -4,10 +4,6 @@
 #include <mutex>
 #include <stdexcept>
 
-namespace globals::game
-{
-	bool isVR = true;
-}
 using namespace NeuralRendering;
 
 struct Fixture
@@ -73,9 +69,9 @@ int main()
 	args.outputHeight = 40;
 	args.viewportCrop = { { 100, 80 }, { 3, 5, 53, 45 }, { 100, 80 }, { 3, 5, 53, 45 } };
 	producer->capturedEnabledCategoryMask_ = GetEnabledCharacterCategoryMask(args.settings);
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
-		producer->capturedEyeCount_ = vr ? 2 : 1;
+	{
+
+		producer->capturedEyeCount_ = 2;
 		for (unsigned eye = 0; eye < producer->capturedEyeCount_; ++eye) {
 			args.eyeIndex = eye;
 			producer->plan = {};

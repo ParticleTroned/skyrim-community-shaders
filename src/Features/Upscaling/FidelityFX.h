@@ -33,12 +33,6 @@
 #include <FidelityFX/api/include/ffx_api_loader.h>
 
 // The runtime and DX11 host SDKs give different layouts the same type name.
-#pragma push_macro("FfxFrameGenerationConfig")
-#undef FfxFrameGenerationConfig
-#define FfxFrameGenerationConfig FfxRuntimeFrameGenerationConfig
-#include <FidelityFX/framegeneration/include/dx12/ffx_api_framegeneration_dx12.hpp>
-#include <FidelityFX/framegeneration/include/ffx_framegeneration.hpp>
-#pragma pop_macro("FfxFrameGenerationConfig")
 
 #include <FidelityFX/upscalers/include/ffx_upscale.hpp>
 
@@ -193,34 +187,14 @@ public:
 
 	HMODULE module = nullptr;
 
-	ffx::Context swapChainContext{};
-	ffx::Context frameGenContext{};
-	bool swapChainContextValid = false;
-	bool frameGenContextValid = false;
 	FfxFsr3Context fsrContext[2];
 
-	bool featureFSR3FG = false;
 	bool featureRuntimeUpscaler = false;
-
-	// Track if FidelityFX is currently being used for frame generation
-	bool isFrameGenActive = false;
 
 	// Cached DLL version info for FidelityFX plugin directory
 	static std::vector<std::pair<std::string, std::string>> dllVersions;
 
 	void LoadFFX();
-	bool IsFrameGenerationRuntimeReady() const noexcept;
-	bool IsFrameGenerationQuarantined() const noexcept;
-	bool IsFrameGenerationDisableConfirmed() const noexcept;
-	bool CreateFrameGenerationContext(ffx::Context& a_context, ffxCreateContextDescHeader* a_desc) noexcept;
-	bool SetupFrameGeneration();
-	bool ResetFrameGenerationRenderContext() noexcept;
-	bool ResetFrameGenerationContexts() noexcept;
-	/** Drains queued FSR presents before releasing externally published driver contexts. */
-	bool WaitForFrameGenerationPresents() noexcept;
-	bool Present(bool a_useFrameGeneration) noexcept;
-	ffxReturnCode_t DispatchFrameGenerationCallback(ffxDispatchDescFrameGeneration* a_parameters) noexcept;
-
 	LifecycleResult CreateFSRResources();
 
 	LifecycleResult DestroyFSRResources(bool a_waitForIdle = true, uint64_t a_drainEpoch = 0);
@@ -343,13 +317,6 @@ public:
 
 private:
 	const std::string& GetRuntimeUpscalerFramePathLabel(RuntimeUpscalerFramePath a_path) const;
-	bool ConfirmFrameGenerationDisabled(uint64_t a_frameID) noexcept;
-	void QuarantineFrameGenerationForSession(const char* a_reason, bool a_disableConfirmed = false) noexcept;
-	std::atomic_bool frameGenerationSessionQuarantined{ false };
-	std::atomic_bool frameGenerationDisableConfirmed{ true };
-	bool frameGenContextIndeterminate = false;
-	bool swapChainContextIndeterminate = false;
-
 	LifecycleResult RecordFSRDeviceStatus() noexcept;
 	LifecycleResult RecordRuntimeUpscalerDeviceStatus() noexcept;
 	LifecycleResult ResolveFSRLifecycleFailure(const char* a_operation);
@@ -443,7 +410,6 @@ private:
 	std::array<std::array<RuntimeSharedGuideImport, FSRSharedGuidePolicy::kGuideCount>, 2> runtimeSharedGuideImports{};
 	std::atomic_bool runtimeSharedGuideInputsEnabled{ true };
 
-	HMODULE frameGenerationModule = nullptr;
 	HMODULE runtimeUpscalerModule = nullptr;
 
 	// Flag to prevent spamming the log with FSR3 dispatch crash messages

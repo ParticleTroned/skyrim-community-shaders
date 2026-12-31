@@ -5,12 +5,14 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <optional>
+#include <string_view>
 
 namespace ImGui
 {
 	bool disabled = false;
 	bool checked = false;
 	std::optional<bool> edit;
+	std::optional<bool> cleanupEdit;
 	void TextUnformatted(const char*) {}
 }
 
@@ -25,12 +27,15 @@ namespace Util
 	bool HoverTooltipWrapper() { return false; }
 	namespace Widgets
 	{
-		bool Checkbox(const char*, bool* value)
+		bool Checkbox(std::string_view label, bool* value)
 		{
-			ImGui::checked = *value;
-			if (ImGui::disabled || !ImGui::edit || *ImGui::edit == *value)
+			const bool cleanup = label == "Release Replaced Startup Buffers";
+			if (!cleanup)
+				ImGui::checked = *value;
+			const auto edit = cleanup ? ImGui::cleanupEdit : ImGui::edit;
+			if (ImGui::disabled || !edit || *edit == *value)
 				return false;
-			*value = *ImGui::edit;
+			*value = *edit;
 			return true;
 		}
 	}
@@ -38,6 +43,10 @@ namespace Util
 
 struct Upscaling
 {
+	struct
+	{
+		bool releaseStartupTargets = true;
+	} settings;
 	enum class UpscaleMethod
 	{
 		kNONE,
@@ -109,6 +118,14 @@ void Require(bool condition, const char* message)
 int main()
 {
 	using Method = Upscaling::UpscaleMethod;
+	{
+		Upscaling upscaling;
+		ImGui::cleanupEdit = false;
+		DrawVRRenderScaleModeSetting(upscaling, { Method::kNONE });
+		Require(!upscaling.settings.releaseStartupTargets && !upscaling.requests && upscaling.linked,
+			"Startup cleanup is independent of live Render Scale transitions");
+		ImGui::cleanupEdit.reset();
+	}
 	for (auto method : { Method::kNONE, Method::kTAA, Method::kFSR, Method::kDLSS }) {
 		for (unsigned quality = 0; quality <= 6; ++quality) {
 			for (bool preference : { false, true }) {

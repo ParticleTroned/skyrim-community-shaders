@@ -160,8 +160,6 @@ struct UnifiedWater : OverlayFeature
 
 	virtual void RestoreDefaultSettings() override;
 
-	virtual bool SupportsVR() override { return true; }
-
 	virtual void PostPostLoad() override;
 
 private:
@@ -179,8 +177,10 @@ private:
 	RE::NiPoint2* gDisplacementMeshFlowCellOffset = nullptr;
 
 	std::atomic<RE::TESWorldSpace*> currentPlayerWorldSpace{ nullptr };
-	std::atomic<bool> pendingChildWsCull{ false };
-	// Game-thread TES snapshot used by deferred child-worldspace cull fallbacks.
+	std::atomic_bool pendingGridRefresh{ false };
+	// Only the game-thread displacement update reads or writes these coordinates.
+	UnifiedWaterLOD::PendingCells unresolvedWaterCells;
+	// Game-thread TES snapshot for visibility updates across loading screens.
 	std::atomic<RE::TES*> cachedTes{ nullptr };
 	std::atomic_bool exteriorWorldspaceActive{ false };
 	std::atomic_bool mapMenuOpen{ false };
@@ -194,13 +194,13 @@ private:
 	bool InitializeWaterMaterial(RE::TESWaterSystem& waterSystem, RE::BSTriShape* shape, RE::TESWaterForm* form, float height);
 	void RetireReflectionCapture(bool clearSources);
 
-	void TryCompleteDeferredChildWorldspaceCull(RE::TES* tes = nullptr);
-
 	void SetFlowmapTex() const;
 	// Readiness covers safely constructed hook resources. WaterCache publishes
 	// generated instruction snapshots independently when asynchronous work ends.
 	bool IsWaterDataReady() const;
 	bool IsExteriorWorldspaceActive() const;
-	void UpdateWaterLODCull();
+	/// Updates global root visibility and reports whether exterior water is active.
+	bool UpdateWaterLODCull();
+	void RefreshWaterGrid();
 	static bool LoadOrderChanged(uint64_t& a_hash);
 };

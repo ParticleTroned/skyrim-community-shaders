@@ -38,11 +38,11 @@ namespace NeuralRendering
 		return (mode == RenderingMode::FullResolution && fovOnly) || (fsr && mode == RenderingMode::Foveated);
 	}
 
-	/** Applies derived shared coverage to each placement; pre-DLSS masking is VR-only. */
-	[[nodiscard]] constexpr bool RequiresFoveatedMask(RenderingMode mode, bool fovOnly, bool isVR, bool renderscaleFov) noexcept
+	/** Apply shared FOV coverage to each placement. */
+	[[nodiscard]] constexpr bool RequiresFoveatedMask(RenderingMode mode, bool fovOnly, bool renderscaleFov) noexcept
 	{
 		return UsesAutomaticFoveatedMask(mode) ||
-		       (mode == RenderingMode::ReducedResolution ? isVR && renderscaleFov : fovOnly);
+		       (mode == RenderingMode::ReducedResolution ? renderscaleFov : fovOnly);
 	}
 
 	[[nodiscard]] constexpr RenderingMode ClampRenderingMode(std::uint32_t a_value) noexcept
@@ -66,10 +66,10 @@ namespace NeuralRendering
 
 	/** Coverage belongs to VR FOV; full-eye masks require no masked dispatch. */
 	template <class Settings>
-	void NormalizeRenderingCoverage(Settings& settings, bool isVR) noexcept
+	void NormalizeRenderingCoverage(Settings& settings) noexcept
 	{
 		settings.neuralRenderingMode = static_cast<std::uint32_t>(ConfiguredRenderingMode(settings.neuralRenderingMode));
-		const bool masked = isVR && settings.foveatedVendorDispatch && FoveatedCommon::IsActiveCoverage(settings.foveatedCenterArea);
+		const bool masked = settings.foveatedVendorDispatch && FoveatedCommon::IsActiveCoverage(settings.foveatedCenterArea);
 		settings.neuralRenderingFovOnly = masked;
 		settings.neuralRenderingRenderscaleFov = masked;
 	}
@@ -96,23 +96,15 @@ namespace NeuralRendering
 		return std::nullopt;
 	}
 
-	/** Full and reduced-resolution NR support mono and stereo character selection. */
-	[[nodiscard]] constexpr bool IsRenderingConfigurationSupported(bool isVR, RenderingMode mode) noexcept
+	[[nodiscard]] constexpr bool RequiresVRRenderScale(RenderingMode mode) noexcept
 	{
-		return isVR || mode == RenderingMode::FullResolution || mode == RenderingMode::ReducedResolution;
-	}
-
-	/** The VR pre-DLSS route requires scaled scene targets; flat owns its own inputs. */
-	[[nodiscard]] constexpr bool RequiresVRRenderScale(bool isVR, RenderingMode mode) noexcept
-	{
-		return isVR && mode == RenderingMode::ReducedResolution;
+		return mode == RenderingMode::ReducedResolution;
 	}
 
 	/** Route choices remain escapable when a saved FOV prerequisite is unavailable. */
-	[[nodiscard]] constexpr bool IsRenderingModeSelectable(bool isVR, RenderingMode mode, bool fovAvailable) noexcept
+	[[nodiscard]] constexpr bool IsRenderingModeSelectable(RenderingMode mode, bool fovAvailable) noexcept
 	{
-		return IsRenderingConfigurationSupported(isVR, mode) &&
-		       (!UsesAutomaticFoveatedMask(mode) || fovAvailable);
+		return (!UsesAutomaticFoveatedMask(mode) || fovAvailable);
 	}
 
 	struct PipelineImplementation
@@ -194,16 +186,10 @@ namespace NeuralRendering
 		return requested && mode != RenderingMode::ReducedResolution;
 	}
 
-	/** Mono transactions require one complete eye; VR requires the coherent pair. */
-	[[nodiscard]] constexpr std::uint32_t RequiredEyeMask(bool stereo) noexcept
+	/** A complete VR image requires both eyes. */
+	[[nodiscard]] constexpr std::uint32_t RequiredEyeMask() noexcept
 	{
-		return stereo ? 0b11u : 0b01u;
-	}
-
-	[[nodiscard]] constexpr bool IsCompleteNeuralImageResult(std::uint32_t successful, std::uint32_t bypassed, bool stereo) noexcept
-	{
-		const auto required = RequiredEyeMask(stereo);
-		return successful != 0 && (successful & bypassed) == 0 && (successful | bypassed) == required;
+		return 0b11u;
 	}
 
 	/** Stable settings and diagnostics identifier for an insertion point. */
@@ -580,12 +566,9 @@ namespace NeuralRendering
 		std::uint32_t a_successfulEyeMask,
 		std::uint32_t a_bypassedEyeMask) noexcept
 	{
-		constexpr std::uint32_t stereoEyeMask = 0b11u;
-		if ((a_successfulEyeMask | a_bypassedEyeMask) & ~stereoEyeMask)
-			return false;
 		return a_successfulEyeMask != 0u &&
 		       (a_successfulEyeMask & a_bypassedEyeMask) == 0u &&
-		       (a_successfulEyeMask | a_bypassedEyeMask) == stereoEyeMask;
+		       (a_successfulEyeMask | a_bypassedEyeMask) == RequiredEyeMask();
 	}
 
 	static_assert(IsSequentialFrame(10u, 11u));

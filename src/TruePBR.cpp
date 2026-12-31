@@ -233,9 +233,7 @@ namespace
 
 	std::size_t GetBSLightingShaderPropertyAllocationSize() noexcept
 	{
-		return REL::Module::IsVR() ?
-		           kVRBSLightingShaderPropertySize :
-		           sizeof(RE::BSLightingShaderProperty);
+		return kVRBSLightingShaderPropertySize;
 	}
 
 	bool DrawEnabledCheckbox(TruePBR::Settings& a_settings)
@@ -2082,18 +2080,18 @@ struct BSLightingShaderProperty_OnLoadTextureSet
 void TruePBR::PostPostLoad()
 {
 	logger::info("Hooking BGSTextureSet");
-	stl::detour_thunk<BGSTextureSet_ToShaderTextureSet>(REL::RelocationID(20905, 21361));
+	stl::detour_thunk<BGSTextureSet_ToShaderTextureSet>(REL::ID(20905));
 
 	logger::info("Hooking BSLightingShaderProperty");
 	stl::write_vfunc<0x18, BSLightingShaderProperty_LoadBinary>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x1E, BSLightingShaderProperty_PostLinkObject>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2C, BSLightingShaderProperty_GetRenderPasses_LocalMap>(RE::VTABLE_BSLightingShaderProperty[0]);
-	stl::detour_thunk<BSLightingShaderProperty_OnLoadTextureSet>(REL::RelocationID(99865, 106510));
+	stl::detour_thunk<BSLightingShaderProperty_OnLoadTextureSet>(REL::ID(99865));
 
 	logger::info("Hooking BSLightingShader");
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
-	stl::detour_thunk_ignore_func<BSLightingShader_GetPixelTechnique>(REL::RelocationID(101633, 108700));
+	stl::detour_thunk_ignore_func<BSLightingShader_GetPixelTechnique>(REL::ID(101633));
 
 	logger::info("Hooking TESLandTexture");
 	stl::write_vfunc<0x32, TESForm_GetFormEditorID>(RE::VTABLE_TESLandTexture[0]);
@@ -2108,7 +2106,7 @@ void TruePBR::PostPostLoad()
 	stl::write_vfunc<0x33, TESForm_SetFormEditorID>(RE::VTABLE_TESWeather[0]);
 
 	logger::info("Hooking BSTempEffectSimpleDecal");
-	stl::detour_thunk<BSTempEffectSimpleDecal_SetupGeometry>(REL::RelocationID(29253, 30108));
+	stl::detour_thunk<BSTempEffectSimpleDecal_SetupGeometry>(REL::ID(29253));
 
 	logger::info("Hooking BSTempEffectGeometryDecal");
 	stl::write_vfunc<0x25, BSTempEffectGeometryDecal_Initialize>(RE::VTABLE_BSTempEffectGeometryDecal[0]);

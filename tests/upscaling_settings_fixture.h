@@ -16,14 +16,6 @@
 
 using uint = unsigned;
 using json = nlohmann::json;
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = true;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace logger
 {
 	inline unsigned warnings = 0;

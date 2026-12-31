@@ -9,7 +9,7 @@ settings.
 
 Use Windows with Python 3.12 or newer, the pinned environment from
 `tools/shader-cache-requirements.txt`, FXC, PowerShell 7 and optionally
-7-Zip. The production core must already have its original universal
+7-Zip. The production core must already have its original VR
 Release DLL and valid `CSX.BuildManifest.json`, with DevBench, Tracy,
 NVPerf and GPU crash logging disabled. This worker does not build the DLL.
 
@@ -50,7 +50,7 @@ values describe the required fields; replace every path and identity:
     "pluginVersion": "CSX <version>-VR",
     "fxc": "<SDK>/fxc.exe",
     "jobs": 8,
-    "runtimes": ["SE", "VR"],
+    "runtimes": ["VR"],
     "depthModes": ["off", "on"],
     "cacheProfile": "shipped",
     "python": "<pinned environment>/Scripts/python.exe",
@@ -64,30 +64,10 @@ and separate from source/core inputs. Junctions and symbolic links are
 rejected. `jobs` accepts integers from 1 through 64. Tune concurrency for
 the machine's memory and battery budget.
 
-The example selects every shipped runtime and both Reverse Z modes.
-For a VR-only build, set `runtimes` to `["VR"]`.
-`["SE"]` selects SE/AE alone. `depthModes` accepts `["off"]`, `["on"]`,
-or both; both modes share one managed cache per runtime, with automatic
-selection of matching records in the game.
-
-Runtime and profile names are validated against the frozen canonical
-builder. `cacheProfile` can select another supported profile, such as
-`patka` with VR. Unsupported combinations fail
-before compilation. No worker edits are needed to change these selections.
-An SE/AE-only AIO also requires a frozen FOMOD assembler with
-`--no-include-vr` support; older assemblers still support VR-only and
-combined installers. Unsupported installer selections fail before compiling.
-For compatibility, configurations omitting the new fields retain the
-original defaults: both runtimes, Reverse Z off, and the shipped profile.
-
-To extend an installer without recompiling an existing runtime cache, add
-`additionalCaches` to its `package` settings, for example
-`"additionalCaches": {"VR": "<preserved-cache>/VR"}` when compiling
-`runtimes: ["SE"]`. Each additional runtime must be absent from the compile
-selection, and its input directory must remain outside writable worker
-directories. The worker validates its ABI and depth modes before compiling,
-fingerprints its exact bytes across restart and publication, and includes it
-in the final installer. Preserve these inputs unchanged until completion.
+The default selection uses Skyrim VR, Reverse Z off and the shipped profile.
+Use `depthModes` to choose `["off"]`, `["on"]` or both. The game selects matching
+records from one managed cache. Profile names are checked against the builder
+before compilation. The `patka` profile is also available for testing.
 
 For portable collected requests, add `captureManifest` with the absolute
 path to the frozen `config/shader-cache-captures/VR.json` inventory. Select
@@ -99,15 +79,6 @@ before and after parsing. A different inventory requires a new task root.
 Unsupported frozen builders, invalid records and an unselected captured
 runtime fail before compilation. Compiler checkpoints cover captured
 requests as well as the normal inventory.
-
-For a combined SE/AE and VR build, select both runtimes and use
-`"captureManifests": {"SE": "<source>/config/shader-cache-captures/SE.json",
-"VR": "<source>/config/shader-cache-captures/VR.json"}` instead of
-`captureManifest`. Each key must match its inventory's runtime. Both
-inventories are validated and fingerprinted before compilation starts;
-each runtime receives only its own collected requests. The two forms are
-mutually exclusive. The worker completes both caches before assembling
-the three-choice AIO installer.
 
 For collected terrain tessellation stages, optionally add `terrainPrewarm`
 as a list of absolute paths to exported `TerrainTessellationPrewarm.json`
@@ -122,9 +93,8 @@ The worker retains exact input checkpoints for these standalone stages.
 See the [terrain inventory contract](prebuilt-shader-cache.md#collected-terrain-tessellation-variants)
 for accepted flags, bounds and depth projection.
 
-For the three-choice release FOMOD (no cache, SE/AE, VR), select
-`runtimes: ["SE", "VR"]` and `depthModes: ["off", "on"]`.
-Both runtime cache choices then contain Reverse Z off and on variants;
+For an AIO with optional prebuilt shaders, choose
+`depthModes: ["off", "on"]`. The cache contains both depth conventions, so
 no extra installer page or cache choice is needed. Preparing configuration
 or validating manifests does not start the worker. Wait until collection
 is complete before running or registering it.
@@ -140,8 +110,8 @@ For a complete AIO, add `package` with `version` (`csx<version>`),
 (`CSX_AIO-<version>-Production-ShaderCache-FOMOD.7z`). A descriptive archive
 suffix can identify the selected variants; names must start with the
 matching `CSX_AIO-<version>-` prefix, end in `.7z`, and contain no paths.
-Executable fields are absolute paths. Omit `package` to stop after the
-selected runtime caches. The installer includes only those runtimes.
+Executable fields are absolute paths. Omit `package` to stop after building
+the VR cache.
 
 Run the copied Python worker with `--config <config.json>`, or run its
 copied `Register-ReleaseWorker.ps1 -Config <config.json>` to register and

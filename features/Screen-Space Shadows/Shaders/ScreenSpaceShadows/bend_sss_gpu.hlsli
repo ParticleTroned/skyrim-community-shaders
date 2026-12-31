@@ -24,6 +24,7 @@
 //--------------------------------------------------------------
 
 #include "Common/FoveatedMask.hlsli"
+#include "Common/FoveatedReceiverSupport.hlsli"
 #include "ScreenSpaceShadows/ShadowRayOwnership.hlsli"
 
 // The main shadow generation function is WriteScreenSpaceShadow(), it will read a depth texture, and write to a shadow texture
@@ -136,8 +137,8 @@ struct DispatchParameters
 								// If 'PointBorderSampler' is an Unnormalized sampler, then this value can be hard-coded to 1.
 								// The 'USE_HALF_PIXEL_OFFSET' macro might need to be defined if sampling at exact pixel coordinates isn't precise (e.g., if odd patterns appear in the shadow).
 
-	// TERRAIN_BLENDING ON  -> bound to TerrainBlending::blendedDepthTexture (R32_FLOAT) — must NOT be unorm.
-	// TERRAIN_BLENDING OFF -> bound to game's kPOST_ZPREPASS_COPY (R24_UNORM_X8_TYPELESS) — unorm.
+	// TERRAIN_BLENDING ON  -> bound to TerrainBlending::blendedDepthTexture (R32_FLOAT) â€” must NOT be unorm.
+	// TERRAIN_BLENDING OFF -> bound to game's kPOST_ZPREPASS_COPY (R24_UNORM_X8_TYPELESS) â€” unorm.
 #if defined(TERRAIN_BLENDING) || defined(REVERSE_Z)
 	Texture2D<float> DepthTexture;  // Depth Buffer Texture (rasterized non-linear depth, R32_FLOAT)
 #else
@@ -157,9 +158,33 @@ struct DispatchParameters
 //	(int)	inGroupThreadId:	Compute shader group thread id register (SV_GroupThreadID)
 void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroupID, int inGroupThreadID);
 
-// Gets the start pixel coordinates for the pixels in the wavefront
-// Also returns the delta to get to the next pixel after WAVE_COUNT pixels along the ray
-static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
+/** @brief Conservatively retains groups with any possible receiver inside the fitted eye mask. */
+static bool FoveatedGroupHasReceivers(DispatchParameters inParameters, int2 ray, SSS_COORD2 lightFraction,
+	bool majorAxisX, SSS_COORD majorDistance)
+{
+	if (!isfinite(majorDistance) || majorDistance <= (WAVE_SIZE - 1))
+		return true;
+
+	int2 minimum, maximum;
+	BendShadow::OwnedTexelBounds(ray, lightFraction, majorAxisX, majorDistance, WAVE_SIZE - 1, minimum, maximum);
+	int2 lightOrigin = (int2)floor(inParameters.LightCoordinate.xy);
+	int2 eyeSize = (int2)round(1.0 / inParameters.InvDepthTextureSize);
+	// Retain a texel around the ownership endpoints before clipping to this eye.
+	const int2 roundingPadding = int2(1, 1);
+	minimum = max(minimum + lightOrigin - roundingPadding, int2(0, 0));
+	maximum = min(maximum + lightOrigin + roundingPadding, eyeSize - 1);
+	if (any(minimum > maximum))
+		return false;
+
+	float2 minimumUV = saturate((float2(minimum) + 0.5) * inParameters.InvDepthTextureSize);
+	float2 maximumUV = saturate((float2(maximum) + 0.5) * inParameters.InvDepthTextureSize);
+	return !FoveatedOutsideProtectedSupport(minimumUV, maximumUV, inParameters.FoveatedCenterScale,
+		inParameters.FoveatedCenterFeather, inParameters.FoveatedCenterHorizontalScale,
+		inParameters.FoveatedCenterOffset, float2(0, 0));
+}
+
+// Gets wavefront sampling and ownership coordinates; false rejects the complete group.
+static bool ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
 {
 	int2 xy = inGroupID.yz * WAVE_SIZE + inParameters.WaveOffset.xy;
 
@@ -189,30 +214,49 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	SSS_COORD ma_light_frac = x_axis_major ? light_xy_fraction.x : light_xy_fraction.y;
 	ma_light_frac = major_axis > 0 ? -ma_light_frac : ma_light_frac;
 
-	// back in to screen direction
-	SSS_COORD2 start_xy = xy_f + light_xy;
+	// The barrier requires a uniform result independent of per-lane texel ownership.
+	bool hasReceivers = true;
+	[branch] if (inParameters.FoveatedEnabled)
+		hasReceivers = FoveatedGroupHasReceivers(inParameters, xy, light_xy_fraction,
+			x_axis_major, major_axis_start + ma_light_frac);
 
-	// For the very inner most ring, we need to interpolate to a pixel centered UV, so the UV->pixel rounding doesn't skip output pixels
-	SSS_COORD2 end_xy = lerp(inParameters.LightCoordinate.xy, start_xy, (major_axis_end + ma_light_frac) / (major_axis_start + ma_light_frac));
+	[branch] if (!hasReceivers)
+	{
+		outDeltaXY = 0;
+		outPixelXY = 0;
+		outPixelDistance = 0;
+		outMajorAxisX = false;
+		outOwnedTexel = 0;
+		outOwnsTexel = false;
+	}
+	else
+	{
+		// back in to screen direction
+		SSS_COORD2 start_xy = xy_f + light_xy;
 
-	// The major axis should be a round number
-	SSS_COORD2 xy_delta = (start_xy - end_xy);
+		// For the very inner most ring, we need to interpolate to a pixel centered UV, so the UV->pixel rounding doesn't skip output pixels
+		SSS_COORD2 end_xy = lerp(inParameters.LightCoordinate.xy, start_xy, (major_axis_end + ma_light_frac) / (major_axis_start + ma_light_frac));
 
-	// Inverse the read order when reverse direction is true
-	SSS_COORD thread_step = (SSS_COORD)(inGroupThreadID ^ (reverse_direction ? 0 : (WAVE_SIZE - 1)));
+		// The major axis should be a round number
+		SSS_COORD2 xy_delta = (start_xy - end_xy);
 
-	SSS_COORD2 pixel_xy = lerp(start_xy, end_xy, thread_step / (SSS_COORD)WAVE_SIZE);
-	SSS_COORD pixel_distance = major_axis_start - thread_step + ma_light_frac;
+		// Inverse the read order when reverse direction is true
+		SSS_COORD thread_step = (SSS_COORD)(inGroupThreadID ^ (reverse_direction ? 0 : (WAVE_SIZE - 1)));
 
-	int2 owned_offset;
-	outOwnsTexel = BendShadow::FindOwnedTexel(xy, light_xy_fraction, x_axis_major, thread_step,
-		pixel_distance, major_axis_start + ma_light_frac, owned_offset);
-	outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + owned_offset;
+		SSS_COORD2 pixel_xy = lerp(start_xy, end_xy, thread_step / (SSS_COORD)WAVE_SIZE);
+		SSS_COORD pixel_distance = major_axis_start - thread_step + ma_light_frac;
 
-	outPixelXY = pixel_xy;
-	outPixelDistance = pixel_distance;
-	outDeltaXY = xy_delta;
-	outMajorAxisX = x_axis_major;
+		int2 owned_offset;
+		outOwnsTexel = BendShadow::FindOwnedTexel(xy, light_xy_fraction, x_axis_major, thread_step,
+			pixel_distance, major_axis_start + ma_light_frac, owned_offset);
+		outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + owned_offset;
+
+		outPixelXY = pixel_xy;
+		outPixelDistance = pixel_distance;
+		outDeltaXY = xy_delta;
+		outMajorAxisX = x_axis_major;
+	}
+	return hasReceivers;
 }
 
 /** @brief Samples an eye-local texel without exposing another eye or inactive depth. */
@@ -225,22 +269,29 @@ static half SampleShadowDepth(DispatchParameters inParameters, SSS_COORD2 texelX
 	if (!all(coord >= 0) || !all(coord < inParameters.DynamicRes))
 		return inParameters.FarDepthValue;
 
-#if defined(VR)
 	coord.x *= 0.5;
-#	if defined(RIGHT)
+#if defined(RIGHT)
 	coord.x += 0.5 * inParameters.DynamicRes.x;
-#	endif
 #endif
 	half depth = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
-#if defined(VR)
 	// Hidden-area mesh depth must not become a shadow caster with either depth convention.
 	depth = depth == inParameters.NearDepthValue ? inParameters.FarDepthValue : depth;
-#endif
 	return depth;
 }
 
 // Number of bilinear sample reads performed per-thread
 #define READ_COUNT (SAMPLE_COUNT / WAVE_SIZE + 2)
+
+// Invalid uploaded counts retain the complete source window for every receiver.
+static uint GetShadowReadCount(uint dynamicSampleCount, uint dynamicReadCount, uint compiledSampleCount)
+{
+	const uint staticReadCount = compiledSampleCount / WAVE_SIZE + 2u;
+	// The minimum compiled window cannot benefit from dynamic bounds.
+	if (staticReadCount == 2u)
+		return staticReadCount;
+	const uint requiredReadCount = min(dynamicSampleCount, compiledSampleCount) / WAVE_SIZE + 2u;
+	return dynamicReadCount >= requiredReadCount && dynamicReadCount <= staticReadCount ? dynamicReadCount : staticReadCount;
+}
 
 // Common shared data
 groupshared half DepthData[READ_COUNT * WAVE_SIZE];
@@ -259,7 +310,8 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 
 	int2 owned_texel;
 	bool owns_texel;
-	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel);
+	if (!ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel))
+		return;
 
 	// Read in the depth values
 	half first_sample_depth = inParameters.FarDepthValue;
@@ -276,9 +328,12 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	float foveatedShadowWeight = 1.0;
 
 	static const half kDepthThicknessFloor = 1e-4h;
+	const uint readCount = GetShadowReadCount(inParameters.DynamicSampleCount, inParameters.DynamicReadCount, SAMPLE_COUNT);
 
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
+		if (i >= 2 && (uint)i >= readCount)
+			break;
 		// We sample depth twice per pixel per sample, and interpolate with an edge detect filter
 		// Interpolation should only occur on the minor axis of the ray - major axis coordinates should be at pixel centers
 		SSS_COORD2 read_xy = floor(pixel_xy);
@@ -327,6 +382,8 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	// Write the shadow depths to LDS
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
+		if (i >= 2 && (uint)i >= readCount)
+			break;
 		// Perspective correct the shadowing depth, in this space, all light rays are parallel
 		half stored_depth = (shadowing_depth[i] - inParameters.LightCoordinate.z) / sample_distance[i];
 
@@ -353,11 +410,10 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		return;
 
 	int2 write_xy = owned_texel;
-#if defined(VR) && defined(RIGHT)
+#if defined(RIGHT)
 	write_xy.x += eyeSize.x;
 #endif
 
-#if defined(VR)
 	if (inParameters.FoveatedEnabled) {
 		float2 eyeWriteXY = owned_texel;
 		const float2 eyeUV = saturate((eyeWriteXY + 0.5) * inParameters.InvDepthTextureSize);
@@ -370,7 +426,6 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		if (foveatedShadowWeight <= 0.0)
 			return;
 	}
-#endif
 
 	half start_depth = first_sample_depth;
 	// Reuse only the identical texel; rounding can assign a neighboring receiver.

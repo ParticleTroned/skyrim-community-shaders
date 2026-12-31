@@ -61,12 +61,8 @@ using ButtonCombo = InputCombo;
  * // Get the VR singleton instance
  * VR* vr = VR::GetSingleton();
  *
- * // Check if VR is supported
- * if (vr->SupportsVR()) {
- *     // Configure VR settings
- *     vr->settings.EnableDepthBufferCulling = true;
- *     vr->settings.VRMenuScale = 1.75f;
- * }
+ * vr->settings.EnableDepthBufferCulling = true;
+ * vr->settings.VRMenuScale = 1.75f;
  * ```
  */
 struct VR : OverlayFeature
@@ -181,7 +177,6 @@ public:
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
-	virtual bool SupportsVR() override { return true; }
 	virtual bool IsCore() const override { return true; }
 
 	virtual void PostPostLoad() override;
@@ -221,6 +216,8 @@ public:
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override;
 	virtual bool IsPerformanceCostMeasurementEnabled() const override;
+	/** Preserve requested optimizations while their runtime prerequisites are unavailable. */
+	bool IsPerformanceToggleEnabled() const override;
 	virtual bool UsesTotalPerformanceCostMeasurement() const override { return true; }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Preserves the selected culling quality when toggling runtime optimizations. */

@@ -5,7 +5,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_combat_pause_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_combat_pause.cmake"
-    DEPENDS src/Features/Upscaling.cpp tests/extract_neural_combat_pause.cmake
+    DEPENDS src/Features/Upscaling/NeuralRendering/HostRouting.cpp tests/extract_neural_combat_pause.cmake
         tests/extract_source_region.cmake
     VERBATIM)
 target_sources(neural_combat_pause_test PRIVATE "${_neural_combat_pause_dir}/neural_combat_pause_under_test.h")
@@ -68,8 +68,6 @@ target_compile_definitions(nr_model_resolution_shader_bridge_test PRIVATE DEVBEN
 add_test(NAME NRReconstructionBridgeGate COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/nr_reconstruction_bridge_gate_test.py" --compiler "${CMAKE_CXX_COMPILER}")
 set_tests_properties(NRReconstructionBridgeGate PROPERTIES LABELS "ControllerTests" TIMEOUT 30)
-# WARP also compiles every permutation; the bridge adds diagnostic shader cases.
-set_tests_properties(${_nr_model_tests} PROPERTIES TIMEOUT 300)
 set(_neural_failure_dir "${CMAKE_CURRENT_BINARY_DIR}/neural_failure_diagnostics")
 set(_neural_failure_headers
     "${_neural_failure_dir}/neural_failure_diagnostics_under_test.h"
@@ -102,6 +100,7 @@ target_compile_definitions(neural_failure_diagnostics_on_test PRIVATE DEVBENCH_B
 add_controller_test(neural_stall_recovery_policy_test NeuralStallRecoveryPolicy tests/neural_stall_recovery_policy_test.cpp)
 add_controller_test(neural_memory_recovery_test NeuralMemoryRecovery tests/neural_memory_recovery_test.cpp)
 add_controller_test(neural_native_memory_test NeuralNativeMemory tests/neural_native_memory_test.cpp)
+include(tests/neural_device_capabilities.cmake)
 add_test(NAME NeuralNativeStartupContract COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/neural_native_startup_contract_test.py")
 set_tests_properties(NeuralNativeStartupContract PROPERTIES LABELS "ControllerTests" TIMEOUT 30)
@@ -168,26 +167,52 @@ add_custom_command(
 add_controller_test(neural_renderer_ownership_test NeuralRendererOwnership tests/neural_renderer_ownership_test.cpp)
 target_sources(neural_renderer_ownership_test PRIVATE "${_neural_renderer_ownership_dir}/neural_renderer_ownership_under_test.h")
 target_include_directories(neural_renderer_ownership_test PRIVATE "${_neural_renderer_ownership_dir}")
-target_include_directories(neural_renderer_ownership_test SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/extern/CommonLibSSE-NG/include")
+target_include_directories(neural_renderer_ownership_test SYSTEM PRIVATE
+    "$<TARGET_PROPERTY:CommonLibSSE::CommonLibSSE,INTERFACE_INCLUDE_DIRECTORIES>")
 target_compile_definitions(neural_renderer_ownership_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(neural_renderer_ownership_test PRIVATE nlohmann_json::nlohmann_json spdlog::spdlog)
 set_tests_properties(NeuralRendererOwnership PROPERTIES TIMEOUT 10)
 
-set(_neural_resource_key_test_dir "${CMAKE_CURRENT_BINARY_DIR}/neural_resource_key_test")
+set(_neural_resource_key_test_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/neural_resource_key_test"
+)
 add_custom_command(
-    OUTPUT "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
+    OUTPUT
+        "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
         "${_neural_resource_key_test_dir}/neural_resource_key_types.h"
-    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "${_neural_resource_key_test_dir}/upscaling_history_fields.h"
+    COMMAND
+        "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_resource_key_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_resource_key.cmake"
-    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling.h tests/extract_neural_resource_key.cmake
+    DEPENDS
+        src/Features/Upscaling.h
+        src/Features/Upscaling.cpp
+        src/Features/Upscaling/Detail/Foveation.h
+        src/Features/Upscaling/Detail/ResourceKey.h
+        src/Features/Upscaling/FoveationHost.cpp
+        src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp
+        src/Features/Upscaling/PeripheryTAA.cpp
+        src/Features/Upscaling/ResourceChecks.cpp
+        src/Features/Upscaling/VRRenderScalePolicy.cpp
+        src/Features/Upscaling/VRRenderScaleTypes.h
+        src/Features/Upscaling/VRRenderScaleProfiles.h
+        src/Features/Upscaling/VRRenderScaleResourceTypes.h
+        tests/extract_neural_resource_key.cmake
     VERBATIM
 )
 add_controller_test(neural_resource_key_test NeuralResourceKey tests/neural_resource_key_test.cpp)
-target_sources(neural_resource_key_test PRIVATE
-    "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
-    "${_neural_resource_key_test_dir}/neural_resource_key_types.h")
-target_include_directories(neural_resource_key_test PRIVATE "${_neural_resource_key_test_dir}")
+target_sources(
+    neural_resource_key_test
+    PRIVATE
+        "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
+        "${_neural_resource_key_test_dir}/neural_resource_key_types.h"
+        "${_neural_resource_key_test_dir}/upscaling_history_fields.h"
+)
+target_include_directories(
+    neural_resource_key_test
+    PRIVATE "${_neural_resource_key_test_dir}"
+)
 
 foreach(_policy IN ITEMS
     neural_rendering_pipeline character_region character_actor
@@ -243,7 +268,7 @@ target_sources(neural_compute_state_guard_test PRIVATE
 target_include_directories(neural_compute_state_guard_test PRIVATE "${_neural_compute_guard_test_dir}")
 target_compile_definitions(neural_compute_state_guard_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(neural_compute_state_guard_test PRIVATE d3d11 d3dcompiler)
-set_tests_properties(NeuralComputeStateGuard PROPERTIES TIMEOUT 30)
+mark_shader_compile_tests(NeuralComputeStateGuard)
 
 set(_foveated_geometry_test_dir
     "${CMAKE_CURRENT_BINARY_DIR}/foveated_geometry_test"
@@ -255,7 +280,9 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_foveated_geometry_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_foveated_mask_geometry.cmake"
     DEPENDS
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/Detail/Foveation.h
+        src/Features/Upscaling/FoveationHost.cpp
+        src/Features/Upscaling/NeuralRendering/HostRouting.cpp
         tests/extract_foveated_mask_geometry.cmake
     VERBATIM
 )
@@ -274,7 +301,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_full_resolution_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_full_resolution_preparation.cmake"
-    DEPENDS src/Features/Upscaling.cpp tests/extract_neural_full_resolution_preparation.cmake
+    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/NeuralRendering/HostPasses.cpp src/Features/Upscaling/NeuralRendering/HostRouting.cpp tests/extract_neural_full_resolution_preparation.cmake
     VERBATIM
 )
 add_controller_test(neural_full_resolution_preparation_test NeuralFullResolutionPreparation
@@ -309,7 +336,8 @@ foreach(_test IN ITEMS character_mask character_mask_bounds)
     target_include_directories(${_test}_gpu_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(${_test}_gpu_test PRIVATE d3d11 d3d12 d3dcompiler)
     add_test(NAME ${_test}_shaders COMMAND ${_test}_gpu_test "${PROJECT_SOURCE_DIR}/package/Shaders")
-    set_tests_properties(${_test}_shaders PROPERTIES LABELS "ControllerTests" TIMEOUT 60)
+    set_tests_properties(${_test}_shaders PROPERTIES LABELS "ControllerTests")
+    mark_shader_compile_tests(${_test}_shaders)
 endforeach()
 add_dependencies(character_mask_gpu_test d3d_shader_test_headers)
 target_include_directories(character_mask_gpu_test PRIVATE "${_d3d_shader_test_dir}")
@@ -327,7 +355,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_reduced_selection_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_reduced_selection.cmake"
-    DEPENDS src/Features/Upscaling.cpp tests/extract_neural_reduced_selection.cmake
+    DEPENDS src/Features/Upscaling/NeuralRendering/HostPasses.cpp tests/extract_neural_reduced_selection.cmake
     VERBATIM
 )
 add_controller_test(neural_reduced_selection_test NeuralReducedSelection
@@ -343,7 +371,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_full_resolution_fov_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_full_resolution_fov.cmake"
-    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling.h tests/extract_neural_full_resolution_fov.cmake
+    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/Foveation/Calibration.cpp src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/FoveatedVendorDispatch.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/NeuralRendering/HostPasses.cpp src/Features/Upscaling.h tests/extract_neural_full_resolution_fov.cmake
     VERBATIM
 )
 add_controller_test(neural_full_resolution_fov_test NeuralFullResolutionFov
@@ -360,7 +388,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_color_route_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_color_route_latch.cmake"
-    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling/NeuralRendering/Renderer.cpp
+    DEPENDS src/Features/Upscaling/NeuralRendering/HostPasses.cpp src/Features/Upscaling/NeuralRendering/Renderer.cpp
         src/Features/Upscaling/NeuralRendering/ColorPipeline.cpp tests/extract_neural_color_route_latch.cmake
     VERBATIM
 )
@@ -425,7 +453,7 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_neural_selection_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_prepared_selection.cmake"
     DEPENDS src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/NeuralRendering/HostPasses.cpp
         tests/extract_neural_prepared_selection.cmake
     VERBATIM)
 add_custom_target(neural_prepared_selection_fixture DEPENDS ${_neural_selection_headers})
@@ -472,7 +500,8 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_controls_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_rendering_controls.cmake"
-    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp
+    DEPENDS src/Features/Upscaling/Foveation/Calibration.cpp src/Features/Upscaling/Foveation/SettingsUI.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/PeripheryTAA.cpp src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp
+        src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/FoveationHost.cpp
         tests/extract_neural_rendering_controls.cmake
     VERBATIM)
 add_controller_test(neural_rendering_controls_test NeuralRenderingControls tests/neural_rendering_controls_test.cpp)
@@ -528,7 +557,7 @@ add_custom_command(
     DEPENDS src/Deferred.cpp tests/extract_deferred_mask.cmake tests/extract_source_region.cmake
     VERBATIM
 )
-add_d3d_shader_test(deferred_mask_test DeferredMaskWARP tests/deferred_mask_test.cpp)
+add_d3d_test(deferred_mask_test DeferredMaskWARP tests/deferred_mask_test.cpp)
 target_sources(deferred_mask_test PRIVATE "${_deferred_mask_test_dir}/deferred_mask_under_test.h")
 target_include_directories(deferred_mask_test PRIVATE "${_deferred_mask_test_dir}")
 

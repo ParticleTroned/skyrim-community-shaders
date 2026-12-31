@@ -10,8 +10,7 @@
 Texture2D<half4> srcDiffuse : register(t0);
 #endif
 Texture2D<half> srcCurrDepth : register(t1);
-Texture2D<half4> srcCurrNormal : register(t2);
-Texture2D<half3> srcPrevGeo : register(t3);  // maybe half-res
+Texture2D<half3> srcPrevGeo : register(t3);  // depth in x, maybe half-res
 Texture2D<float4> srcMotionVec : register(t4);
 Texture2D<unorm float> srcAccumFrames : register(t5);  // maybe half-res
 Texture2D<float> srcPrevAo : register(t6);             // maybe half-res
@@ -33,15 +32,10 @@ RWTexture2D<float2> outRemappedIlCoCg : register(u4);
 RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
 #endif
 
-#if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
-#	define REPROJECTION
-#endif
-
 #ifdef TEMPORAL_DENOISER
 /** Projects a stationary surface into the previous eye, falling back when projection is invalid. */
 float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex, float2 fallback)
 {
-#	ifdef VR
 	const float3 previousPosition = cameraRelativePosition + (FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPreviousPosAdjust[eyeIndex].xyz);
 	const float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered[eyeIndex], float4(previousPosition, 1.0));
 	if (all(isfinite(previousClip)) && previousClip.w > 0.0) {
@@ -49,7 +43,6 @@ float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex
 		if (all(isfinite(previousScreen)))
 			return previousScreen;
 	}
-#	endif
 	return fallback;
 }
 #endif
@@ -64,9 +57,7 @@ void readHistory(
 	if (any(screen_pos < 0) || any(screen_pos > 1))
 		return;
 
-	const half3 prev_geo = srcPrevGeo[pixCoord];
-	const float prev_depth = prev_geo.x;
-	// const float3 prev_normal = GBuffer::DecodeNormal(prev_geo.yz);  // prev normal is already world
+	const float prev_depth = srcPrevGeo[pixCoord].x;
 
 	if (abs(curr_depth - prev_depth) > curr_depth * DepthDisocclusion * 3)
 		return;
@@ -75,12 +66,10 @@ void readHistory(
 	prev_pos = ViewToWorldPosition(prev_pos, PrevInvViewMat[eyeIndex]) + FrameBuffer::CameraPreviousPosAdjust[eyeIndex].xyz;
 
 	float3 delta_pos = curr_pos - prev_pos;
-	// float normal_prod = dot(curr_normal, prev_normal);
 
 	const float movement_thres = curr_depth * DepthDisocclusion;
 
 	bool depth_pass = dot(delta_pos, delta_pos) < movement_thres * movement_thres;
-	// bool normal_pass = normal_prod * normal_prod > NormalDisocclusion;
 	if (depth_pass) {
 #ifdef TEMPORAL_DENOISER
 		prev_ao += srcPrevAo[pixCoord] * bilinear_weight;
@@ -160,7 +149,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 	const float2 screen_pos = Stereo::ConvertFromStereoUV(uv, eyeIndex);
 
 	float2 prev_screen_pos = screen_pos;
-#ifdef REPROJECTION
+#ifdef SSGI_REPROJECTION
 	prev_screen_pos += FULLRES_LOAD(srcMotionVec, pixCoord, uv * frameScale, samplerLinearClamp).xy;
 #endif
 	float2 prev_uv = Stereo::ConvertToStereoUV(prev_screen_pos, eyeIndex);
@@ -193,11 +182,9 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 		return;
 	}
 
-#ifdef REPROJECTION
+#ifdef SSGI_REPROJECTION
 	float2 staticPrevScreenPos = screen_pos;
 	if ((curr_depth <= DepthFadeRange.y) && all(isfinite(prev_screen_pos)) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
-		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
-		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse[eyeIndex]);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth, eyeIndex);
 		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse[eyeIndex]);
 #	ifdef TEMPORAL_DENOISER
@@ -250,11 +237,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 #ifdef TEMPORAL_DENOISER
 	float prevAccum = wsum > 1e-2 ? accum_frames * 255.0 : 0.0;
 	// Limit motion multiplied by history to about 16 pixels at 2160 lines.
-#	ifdef VR
 	const float eyeAspect = 0.5 * FrameDim.x * RcpFrameDim.y;
-#	else
-	const float eyeAspect = FrameDim.x * RcpFrameDim.y;
-#	endif
 	// Camera reprojection preserves stationary VR surfaces; only residual motion limits history.
 	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(eyeAspect, 1.0);
 	float motionSpeed = all(isfinite(motionVec)) ? length(motionVec) : 1.0;

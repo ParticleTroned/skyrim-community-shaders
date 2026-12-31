@@ -77,15 +77,15 @@ namespace CSX::ProfilerRecording
 			ThreadCpuSnapshot cpu;
 		};
 		static constexpr std::size_t kCapacity = 256;
-		void Start(bool enabled = true, bool detailed = false)
+		void Start(bool detailed = false)
 		{
 			std::lock_guard lock(mutex);
 			head = size = 0;
 			if (++generation == 0)
 				++generation;
 			losses.store(static_cast<std::uint64_t>(generation) << 32, std::memory_order_release);
-			accountingGeneration.store(enabled && detailed ? generation : 0, std::memory_order_release);
-			active.store(enabled ? generation : 0, std::memory_order_release);
+			accountingGeneration.store(detailed ? generation : 0, std::memory_order_release);
+			active.store(generation, std::memory_order_release);
 		}
 		void Stop() noexcept { active.store(0, std::memory_order_release); }
 		std::uint64_t Generation() const noexcept { return active.load(std::memory_order_acquire); }

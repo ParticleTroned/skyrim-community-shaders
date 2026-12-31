@@ -15,16 +15,9 @@ namespace
 		if (!a_handle)
 			return;
 
-		if (REL::Module::IsAE()) {
-			auto* entry = a_handle.get();
-			a_handle = {};
-			static REL::Relocation<void (*)(RE::ModelDBHandle::U_Entry*)> release{ REL::ID(15443) };
-			release(entry);
-		} else {
-			using Reset = RE::ModelDBHandle* (*)(RE::ModelDBHandle*, RE::ModelDBHandle::U_Entry*);
-			static REL::Relocation<Reset> reset{ REL::ID(25746) };
-			reset(&a_handle, nullptr);
-		}
+		using Reset = RE::ModelDBHandle* (*)(RE::ModelDBHandle*, RE::ModelDBHandle::U_Entry*);
+		static REL::Relocation<Reset> reset{ REL::ID(25746) };
+		reset(&a_handle, nullptr);
 	}
 }
 
@@ -32,7 +25,7 @@ namespace Util
 {
 	RE::TESLandTexture* GetDefaultLandTexture()
 	{
-		static const auto address = REL::Relocation<RE::TESLandTexture**>(RELOCATION_ID(514783, 400936));
+		static const auto address = REL::Relocation<RE::TESLandTexture**>(REL::ID(514783));
 		return *address;
 	}
 
@@ -55,7 +48,7 @@ namespace Util
 
 	RE::TESObjectREFR* GetOwnUserData(const RE::NiAVObject* object)
 	{
-		return object ? REL::RelocateMember<RE::TESObjectREFR*>(object, 0x0F8, 0x110) : nullptr;
+		return object ? object->userData : nullptr;
 	}
 
 	void RefreshForcedWeatherSky(RE::Sky* a_sky)
@@ -149,25 +142,18 @@ namespace Util
 	RE::NiPoint3 GetAverageEyePosition()
 	{
 		auto shadowState = globals::game::shadowState;
-		if (!REL::Module::IsVR())
-			return shadowState->GetRuntimeData().posAdjust.getEye();
 		return (shadowState->GetVRRuntimeData().posAdjust.getEye(0) + shadowState->GetVRRuntimeData().posAdjust.getEye(1)) * 0.5f;
 	}
 
 	RE::NiPoint3 GetEyePosition(int eyeIndex)
 	{
 		auto shadowState = globals::game::shadowState;
-		if (!REL::Module::IsVR())
-			return shadowState->GetRuntimeData().posAdjust.getEye();
 		return shadowState->GetVRRuntimeData().posAdjust.getEye(eyeIndex);
 	}
 
 	RE::BSGraphics::ViewData GetCameraData(int eyeIndex)
 	{
 		auto shadowState = globals::game::shadowState;
-		if (!REL::Module::IsVR()) {
-			return shadowState->GetRuntimeData().cameraData.getEye();
-		}
 		return shadowState->GetVRRuntimeData().cameraData.getEye(eyeIndex);
 	}
 
@@ -191,19 +177,15 @@ namespace Util
 		if (!imageSpaceManager)
 			return false;
 
-		if (REL::Module::IsVR()) {
-			const auto* runtimeData = imageSpaceManager->GetVRRuntimeData();
-			const auto* temporalAA = runtimeData ? runtimeData->BSImagespaceShaderISTemporalAA : nullptr;
-			return temporalAA && temporalAA->taaEnabled;
-		}
-
-		const auto* temporalAA = imageSpaceManager->GetRuntimeData().BSImagespaceShaderISTemporalAA;
+		const auto* runtimeData = imageSpaceManager->GetVRRuntimeData();
+		const auto* temporalAA = runtimeData ? runtimeData->BSImagespaceShaderISTemporalAA : nullptr;
 		return temporalAA && temporalAA->taaEnabled;
+
 	}
 
 	float GetVerticalFOVRad()
 	{
-		static float& cameraFOVDeg = (*(float*)(REL::RelocationID(513786, 388785).address()));  // FOV degrees
+		static float& cameraFOVDeg = (*(float*)(REL::ID(513786).address()));  // FOV degrees
 		float hFOVRad = cameraFOVDeg * (3.14159265359f / 180.0f);
 		float unitHalfWidth = tan(hFOVRad / 2);                                                                // This is same as camera frustum RL
 		float unitHalfHeight = unitHalfWidth / (globals::state->screenSize.x / globals::state->screenSize.y);  // frustum TB
@@ -239,7 +221,7 @@ namespace Util
 
 	bool IsDynamicResolution()
 	{
-		const static auto address = REL::RelocationID{ 508794, 380760 }.address();
+		const static auto address = REL::ID{508794}.address();
 		bool* bDynamicResolution = reinterpret_cast<bool*>(address);
 		return *bDynamicResolution;
 	}

@@ -67,11 +67,9 @@ namespace
 			return false;
 		if (camera.currentState->id != RE::CameraState::kAutoVanity)
 			return true;
-		if (REL::Module::IsVR()) {
-			auto* runtime = camera.GetVRRuntimeData();
-			return runtime && RestoreAutomaticVanityCameraState(camera, *runtime);
-		}
-		return RestoreAutomaticVanityCameraState(camera, camera.GetRuntimeData());
+		auto* runtime = camera.GetVRRuntimeData();
+		return runtime && RestoreAutomaticVanityCameraState(camera, *runtime);
+
 	}
 
 	void RestoreIdleCamera(RE::Setting* setting, RE::PlayerCamera* camera, bool suppressionRequested)

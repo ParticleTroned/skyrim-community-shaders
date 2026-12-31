@@ -62,11 +62,7 @@ struct State
 namespace globals
 {
 	State* state = nullptr;
-	namespace game
-	{
-		bool isVR = true;
-	}
-	struct MenuStub
+		struct MenuStub
 	{
 		unsigned dirtyChecks = 0;
 		void RequestSettingsDirtyCheck() { ++dirtyChecks; }
@@ -180,6 +176,7 @@ namespace globals
 			bool IsNeuralRenderingRequested() const noexcept;
 			bool IsFoveatedVendorDispatchEnabled(UpscaleMethod) const;
 			bool IsActiveUpscalingFoveatedProfileAvailable() const;
+			bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod) const;
 			void DrawSelectionControls();
 			void DrawNeuralRenderingEnableControl();
 			void DrawNeuralRenderingMasterControl(bool a_showDiagnostics);
@@ -689,7 +686,6 @@ void TestStartupAndRuntimeReset(const Require& require)
 	const auto savedRenderer = renderer;
 	const auto savedCharacters = characters;
 	const auto savedState = globals::state;
-	const bool savedVR = globals::game::isVR;
 	const bool installed = NeuralRendering::runtimeInstalled;
 	const auto driver = NeuralRendering::installedDriver;
 	State state;
@@ -705,8 +701,8 @@ void TestStartupAndRuntimeReset(const Require& require)
 		upscaling.DrawNeuralRenderingMasterControl(false);
 		require(ImGui::disableDepth == 0, "Normal NR controls must restore disabled scopes");
 	};
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (const auto level : { spdlog::level::info, spdlog::level::debug, spdlog::level::trace }) {
 			state.level = level;
 			renderer.snapshot = {};
@@ -757,7 +753,6 @@ void TestStartupAndRuntimeReset(const Require& require)
 	renderer = savedRenderer;
 	characters = savedCharacters;
 	globals::state = savedState;
-	globals::game::isVR = savedVR;
 	NeuralRendering::runtimeInstalled = installed;
 	NeuralRendering::installedDriver = driver;
 }
@@ -769,12 +764,11 @@ void TestCentralAreaControls(const Require& require)
 	const auto savedUpscaling = upscaling;
 	const auto savedState = globals::state;
 	const auto savedStorage = ImGui::stateStorage;
-	const bool savedVR = globals::game::isVR;
 	upscaling = Upscaling{};
 	State state;
 	globals::state = &state;
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		for (const auto level : { spdlog::level::info, spdlog::level::warn, spdlog::level::err,
 				 spdlog::level::critical, spdlog::level::off, spdlog::level::debug, spdlog::level::trace }) {
 			state.level = level;
@@ -791,7 +785,7 @@ void TestCentralAreaControls(const Require& require)
 				require(ImGui::Seen("Multi-Crop") == state.IsDeveloperMode(), "Multi-Crop still requires Debug or Trace");
 				for (const auto* label : { "Limit NR to central area", "NR central area", "NR central feather" })
 					require(std::count(ImGui::items.begin(), ImGui::items.end(), label) == 1,
-						"Central-area controls appear once at every log level on flat and VR runtimes");
+						"Central-area controls appear once at every log level in VR");
 				require(upscaling.settings.neuralCharacterPackedCrops && upscaling.settings.neuralRenderingCentralAreaPercent == 55 &&
 							upscaling.settings.neuralRenderingCentralFeatherPixels == 32,
 					"Passively viewing coverage controls preserves saved preferences");
@@ -829,7 +823,6 @@ void TestCentralAreaControls(const Require& require)
 	upscaling = savedUpscaling;
 	globals::state = savedState;
 	ImGui::stateStorage = savedStorage;
-	globals::game::isVR = savedVR;
 }
 
 int main()
@@ -863,8 +856,8 @@ int main()
 			expectHeader(label, attention);
 			require(renderer.snapshotReads == reads, "Inactive NR header unnecessarily acquired renderer state");
 		};
-		for (const bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
+
 			upscaling.settings.neuralRenderingMode = static_cast<unsigned>(NeuralRendering::RenderingMode::FullResolution);
 			upscaling.settings.neuralRenderingEnabled = false;
 			expectHeader("Off", true);
@@ -935,7 +928,7 @@ int main()
 			renderer.snapshot.runtimeStatus = NeuralRendering::RuntimeStatus::NotProbed;
 		}
 		upscaling.settings = savedSettings;
-		globals::game::isVR = true;
+
 	}
 	{
 		Upscaling::Settings settings;
@@ -1068,8 +1061,8 @@ int main()
 			}
 		}
 	}
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		Upscaling::Settings settings{};
 		ImGui::Clear();
 		DrawNeuralModelResolutionSettings(settings);
@@ -1083,17 +1076,17 @@ int main()
 			"Debug Multi-Crop must remain independently testable from default-on parallel scheduling");
 		ImGui::Clear();
 		DrawNeuralExecutionSettings(settings);
-		require(ImGui::Seen("Parallel Eyes") == vr && settings.neuralRenderingParallelEyes,
+		require(ImGui::Seen("Parallel Eyes") && settings.neuralRenderingParallelEyes,
 			"Parallel Eyes is VR-only and defaults on");
-		require(ImGui::Seen("Prewarm NR while loading") == vr && settings.neuralRenderingPrewarmEnabled,
+		require(ImGui::Seen("Prewarm NR while loading") && settings.neuralRenderingPrewarmEnabled,
 			"The saved prewarm preference defaults on and the control is VR-only");
 	}
 	{
-		globals::game::isVR = true;
+
 		Upscaling::Settings supported{};
 		supported.neuralRenderingMode = 2;
 		supported.neuralRenderingModelResolutionPercent = 90;
-		require(!NeuralRendering::PrewarmConfigurationBlocker(supported, true),
+		require(!NeuralRendering::PrewarmConfigurationBlocker(supported),
 			"The default model resolution, compression and pressure settings support prewarm");
 		for (const auto percent : { 30u, 90u, 100u })
 			for (const auto compression : { 0u, 20u, 100u })
@@ -1102,12 +1095,11 @@ int main()
 					settings.neuralRenderingModelResolutionPercent = percent;
 					settings.neuralRenderingPeripheralCompressionPercent = compression;
 					settings.neuralRenderingPressureResolutionEnabled = pressure;
-					require(!NeuralRendering::PrewarmConfigurationBlocker(settings, true),
+					require(!NeuralRendering::PrewarmConfigurationBlocker(settings),
 						"Valid model policies must reach authoritative geometry projection");
 				}
-		require(NeuralRendering::PrewarmConfigurationBlocker(supported, false), "Flat NR must not prewarm");
 		const auto verifyBlocked = [&](const Upscaling::Settings& unsupported) {
-			require(NeuralRendering::PrewarmConfigurationBlocker(unsupported, true), "Unsupported configurations must defer prewarm");
+			require(NeuralRendering::PrewarmConfigurationBlocker(unsupported), "Unsupported configurations must defer prewarm");
 			auto settings = unsupported;
 			ImGui::Clear("Prewarm NR while loading");
 			DrawNeuralExecutionSettings(settings);
@@ -1149,8 +1141,8 @@ int main()
 	{
 		State visibilityState;
 		globals::state = &visibilityState;
-		for (const bool vr : { false, true }) {
-			globals::game::isVR = vr;
+		{
+
 			for (const bool enabled : { false, true }) {
 				auto& upscaling = globals::features::upscaling;
 				upscaling.settings = {};
@@ -1168,7 +1160,7 @@ int main()
 					ImGui::Clear();
 					upscaling.DrawSelectionControls();
 					const bool debugControls = level == spdlog::level::debug || level == spdlog::level::trace;
-					const bool visible = vr && debugControls;
+					const bool visible = debugControls;
 					require(ImGui::Seen("Parallel Eyes") == visible && ImGui::Seen("Prewarm NR while loading") == visible,
 						"Execution settings are visible only in VR Debug controls");
 					require(upscaling.settings.neuralRenderingParallelEyes == enabled && upscaling.settings.neuralRenderingPrewarmEnabled == enabled,
@@ -1203,7 +1195,7 @@ int main()
 		require(!ImGui::Seen("NR confidence rejection") && hiddenSettings.neuralRenderingConfidenceRejectionPercent == 37,
 			"Missing UI state must hide confidence rejection without changing its saved value");
 	}
-	globals::game::isVR = true;
+
 	ImGui::Clear();
 	DrawNeuralRenderingActorCategories(globals::features::upscaling.settings);
 	const auto rowFor = [&](const char* label) {
@@ -1322,8 +1314,8 @@ int main()
 	}
 	NeuralRendering::networkSelectionSupported = true;
 	NeuralRendering::runtimeTuningLimits = {};
-	for (bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (unsigned minor : { 8u, 9u, 10u }) {
 			NeuralRendering::runtimeTuningLimits = NeuralRendering::GetTuningLimitsForVersion(310, minor);
 			const auto limits = NeuralRendering::runtimeTuningLimits;
@@ -1371,7 +1363,7 @@ int main()
 		}
 	}
 	NeuralRendering::runtimeTuningLimits = {};
-	globals::game::isVR = true;
+
 	globals::features::upscaling.settings = {};
 	ImGui::comboEditValue = 0;
 	ImGui::sliderEditValue = 0.375f;
@@ -1616,8 +1608,8 @@ int main()
 	const auto savedColour = registry.configuration;
 	const auto savedState = globals::state;
 	const auto savedLevel = state.level;
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		globals::state = &state;
 		state.level = spdlog::level::debug;
 		for (unsigned blocker = 0; blocker < 3; ++blocker) {
@@ -1642,8 +1634,7 @@ int main()
 				"Blocked NR input must retain saved appearance, mask and memory preferences");
 			if (blocker == 0)
 				require(!ImGui::Disabled("Enabled"), "NR's master remains usable while child controls are off");
-			if (isVR)
-				require(ImGui::Seen("Prewarm NR while loading") && ImGui::Disabled("Prewarm NR while loading"),
+			require(ImGui::Seen("Prewarm NR while loading") && ImGui::Disabled("Prewarm NR while loading"),
 					"The VR prewarm control follows the same inactive NR guard");
 			if (blocker == 1)
 				require(statusContains("nvngx_dlssnr.dll"), "Missing DLL still shows its installation warning");
@@ -1656,7 +1647,7 @@ int main()
 			require(ImGui::disableDepth == 0 && ImGui::comboDepth == 0, "Inactive panels must balance their UI scopes");
 		}
 	}
-	globals::game::isVR = true;
+
 	globals::state = savedState;
 	state.level = savedLevel;
 	NeuralRendering::runtimeInstalled = true;
@@ -1733,8 +1724,8 @@ int main()
 	// Exercise the actual routing controls independently of world-frame availability.
 	for (const bool haveWorldState : { false, true }) {
 		globals::state = haveWorldState ? &state : nullptr;
-		for (const bool isVR : { false, true }) {
-			globals::game::isVR = isVR;
+		{
+
 			for (unsigned mode = 0; mode < 3; ++mode) {
 				for (const bool fovAvailable : { false, true }) {
 					for (const bool fovOnly : { false, true }) {
@@ -1749,11 +1740,11 @@ int main()
 								upscaling.DrawSelectionControls();
 								require(!ImGui::Disabled("Enabled") && upscaling.settings.neuralRenderingEnabled == enabled,
 									"Master must remain editable across repeated toggles, saved child settings and the main menu");
-								require(upscaling.settings.neuralRenderingFovOnly == (isVR && fovAvailable) && upscaling.settings.neuralCharacterRenderingEnabled == characters,
+								require(upscaling.settings.neuralRenderingFovOnly == (fovAvailable) && upscaling.settings.neuralCharacterRenderingEnabled == characters,
 									"Master must preserve child preferences");
 								const auto route = upscaling.GetNeuralRenderingMode();
-								const bool executable = enabled && NeuralRendering::IsRenderingConfigurationSupported(isVR, route) &&
-								                        (!NeuralRendering::RequiresFoveatedMask(route, upscaling.settings.neuralRenderingFovOnly, isVR, upscaling.settings.neuralRenderingRenderscaleFov) || upscaling.IsNeuralRenderingFovConfigurationAvailable());
+								const bool executable = enabled &&
+								                        (!NeuralRendering::RequiresFoveatedMask(route, upscaling.settings.neuralRenderingFovOnly, upscaling.settings.neuralRenderingRenderscaleFov) || upscaling.IsNeuralRenderingFovConfigurationAvailable());
 								require(upscaling.IsNeuralRenderingRequested() == executable, "Editable master must not bypass execution prerequisites");
 								upscaling.neuralRenderingFeatureAvailable = false;
 								require(!upscaling.IsNeuralRenderingRequested(), "Unloaded NR must not execute even with valid preferences");
@@ -1763,21 +1754,12 @@ int main()
 							ImGui::Clear("Enabled");
 							upscaling.DrawSelectionControls();
 							require(upscaling.settings.neuralRenderingEnabled, "Enable NR before editing child controls");
-							if (!isVR && mode != 1 && !fovOnly && !characters) {
-								ImGui::Clear("Actors only");
-								upscaling.DrawSelectionControls();
-								require(!ImGui::Disabled("Actors only") && upscaling.settings.neuralCharacterRenderingEnabled,
-									"Both flat modes must allow character selection without VR FOV");
-								ImGui::Clear();
-								upscaling.DrawSelectionControls();
-								require(upscaling.IsNeuralRenderingRequested(), "Enabled flat character selection must reach the shared mono route");
-							}
 							if (characters) {
 								ImGui::Clear("Entire scene");
 								upscaling.DrawSelectionControls();
 								require(!upscaling.settings.neuralCharacterRenderingEnabled, "Selected character restriction must always be removable");
 							}
-							if (mode == 1 || (isVR && mode == 2)) {
+							if (mode == 1 || (mode == 2)) {
 								ImGui::Clear("After upscaling");
 								upscaling.DrawSelectionControls();
 								require(upscaling.settings.neuralRenderingMode == 0, "Unavailable Foveated mode must allow return to Full resolution");
@@ -1788,7 +1770,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	upscaling.settings = {};
 	globals::state = &state;
 	registry.configuration = {};
@@ -1845,52 +1827,8 @@ int main()
 	require(upscaling.GetNeuralRenderingMode() == ModeChoice::FullResolution && upscaling.IsNeuralRenderingRequested(),
 		"A remains selectable and executable with scaled DLSS and Render Scale enabled");
 
-	globals::game::isVR = false;
-	for (const auto mode : { ModeChoice::FullResolution, ModeChoice::ReducedResolution }) {
-		upscaling.settings = {};
-		upscaling.settings.neuralRenderingMode = static_cast<unsigned>(mode);
-		upscaling.settings.neuralRenderingEnabled = true;
-		upscaling.settings.foveatedVendorDispatch = false;
-		upscaling.settings.neuralCharacterRenderingEnabled = true;
-		for (const auto* category : { "Faces", "Skin", "Hair" }) {
-			ImGui::Clear(category);
-			upscaling.DrawSelectionControls();
-			require(ImGui::Seen(category) && !ImGui::Disabled(category), "Both flat modes must expose editable Advanced character categories");
-		}
-		require(!upscaling.settings.neuralCharacterFacesEnabled && !upscaling.settings.neuralCharacterSkinEnabled &&
-					!upscaling.settings.neuralCharacterHairEnabled,
-			"Flat category edits must update their independent selections");
-		ImGui::Clear();
-		upscaling.DrawSelectionControls();
-		require(!ImGui::Seen("Foveated") && !ImGui::Seen("Clip to headset mask") && !ImGui::Seen("Enable FOV") &&
-					upscaling.GetNeuralRenderingMode() == mode && !upscaling.settings.neuralRenderingFovOnly,
-			"Both flat placements ignore VR mask preferences and expose two choices");
-	}
-	for (const auto method : { Upscaling::UpscaleMethod::kNONE, Upscaling::UpscaleMethod::kTAA,
-			 Upscaling::UpscaleMethod::kFSR, Upscaling::UpscaleMethod::kDLSS }) {
-		upscaling.settings = {};
-		upscaling.method = method;
-		upscaling.settings.neuralRenderingEnabled = true;
-		upscaling.settings.neuralCharacterRenderingEnabled = true;
-		ImGui::Clear("Before DLSS");
-		upscaling.DrawSelectionControls();
-		const bool dlss = method == Upscaling::UpscaleMethod::kDLSS;
-		require(ImGui::Disabled("Before DLSS") == !dlss &&
-					upscaling.GetNeuralRenderingMode() == (dlss ? ModeChoice::ReducedResolution : ModeChoice::FullResolution),
-			"Flat reduced mode requires DLSS; unavailable choices preserve Full resolution");
-		for (const bool enabled : { false, true }) {
-			ImGui::Clear("Enabled");
-			upscaling.DrawSelectionControls();
-			require(!ImGui::Disabled("Enabled") && upscaling.settings.neuralRenderingEnabled == enabled,
-				"Full resolution remains editable without DLSS; scaled DLSS permits reduced NR");
-		}
-		ImGui::Clear("After upscaling");
-		upscaling.DrawSelectionControls();
-		require(upscaling.GetNeuralRenderingMode() == ModeChoice::FullResolution && upscaling.settings.neuralCharacterRenderingEnabled,
-			"Full resolution remains a selectable fallback without losing character selection");
-	}
 	upscaling.method = Upscaling::UpscaleMethod::kDLSS;
-	globals::game::isVR = true;
+
 	for (auto mode : { NeuralRendering::RenderingMode::FullResolution, NeuralRendering::RenderingMode::Foveated,
 			 NeuralRendering::RenderingMode::ReducedResolution }) {
 		for (const bool fovOnly : { false, true }) {
@@ -1898,7 +1836,7 @@ int main()
 				upscaling.settings.neuralRenderingMode = static_cast<unsigned>(mode);
 				upscaling.settings.foveatedVendorDispatch = fovOnly;
 				upscaling.method = available ? Upscaling::UpscaleMethod::kDLSS : Upscaling::UpscaleMethod::kTAA;
-				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+				NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 				const bool blocked = fovOnly && !available;
 				const auto beforeFovEdit = registry.Snapshot();
 				draw("Enable colour processing");
@@ -2077,11 +2015,6 @@ int main()
 	require(upscaling.IsNeuralRenderingFovConfigurationAvailable(), "NR readiness must use the saved centre-only mask");
 	upscaling.settings.periphery_taa_center_area = 1.0f;
 	require(upscaling.IsNeuralRenderingFovConfigurationAvailable(), "The incompatible TAA profile must not block a valid NR centre-only mask");
-	globals::game::isVR = false;
-	upscaling.settings.periphery_taa_center_area = 0.3f;
-	require(!upscaling.IsNeuralRenderingFovConfigurationAvailable(), "Flat runtimes cannot supply the VR shared FOV mask");
-
-	globals::game::isVR = true;
 	upscaling.settings = {};
 	upscaling.method = Upscaling::UpscaleMethod::kDLSS;
 	upscaling.settings.foveatedCenterArea = 1.0f;
@@ -2103,9 +2036,8 @@ int main()
 		upscaling.settings.foveatedVendorDispatch = false;
 		require(!IsFoveatedMaskConfigured(upscaling.settings, upscaling.method, taaProfile), "Unchecked FOV cannot be reported as configured");
 		upscaling.settings.foveatedVendorDispatch = true;
-		globals::game::isVR = false;
-		require(!IsFoveatedMaskConfigured(upscaling.settings, upscaling.method, taaProfile), "Both configured mask profiles remain VR-only");
-		globals::game::isVR = true;
+
+
 	}
 	upscaling.loaded = false;
 	require(IsFoveatedMaskConfigured(upscaling.settings, upscaling.method, false) &&
@@ -2117,7 +2049,7 @@ int main()
 	for (const auto configured : { Upscaling::UpscaleMethod::kDLSS, Upscaling::UpscaleMethod::kFSR }) {
 		for (const auto effective : { Upscaling::UpscaleMethod::kNONE, Upscaling::UpscaleMethod::kTAA }) {
 			for (const auto mode : { ModeChoice::FullResolution, ModeChoice::Foveated, ModeChoice::ReducedResolution }) {
-				globals::game::isVR = true;
+
 				upscaling.settings = {};
 				upscaling.method = configured;
 				upscaling.runtimeMethod = effective;
@@ -2162,17 +2094,13 @@ int main()
 				require(upscaling.IsNeuralRenderingRequested() == (configured == Upscaling::UpscaleMethod::kDLSS || mode != ModeChoice::ReducedResolution),
 					"Full resolution and Foveated resume with either vendor; Reduced requires DLSS");
 				upscaling.runtimeMethod = effective;
-				globals::game::isVR = false;
-				require(!upscaling.IsNeuralRenderingFovConfigurationAvailable(configured) &&
-							upscaling.IsNeuralRenderingRequested() == (mode == ModeChoice::ReducedResolution && configured == Upscaling::UpscaleMethod::kDLSS && effective == Upscaling::UpscaleMethod::kDLSS),
-					"Configured vendor readiness cannot expose VR FOV on flat runtimes");
 			}
 		}
 	}
 	upscaling.runtimeMethod.reset();
 	upscaling.method = Upscaling::UpscaleMethod::kDLSS;
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		upscaling.runtimeQualityMode = 3;
 		upscaling.renderScaleRequested = upscaling.renderScaleLatched = upscaling.renderScaleActive = true;
 		for (const auto pending : { Upscaling::UpscaleMethod::kNONE, Upscaling::UpscaleMethod::kTAA, Upscaling::UpscaleMethod::kFSR }) {
@@ -2184,7 +2112,7 @@ int main()
 					require(upscaling.IsNeuralRenderingUpscalingAvailable() && upscaling.ToggleNeuralRendering(),
 						"A pending FSR profile must preserve compatible Foveated NR activation");
 					require(upscaling.IsNeuralRenderingRequested(),
-						"A remains available on flat and VR with every pending upscaling profile");
+						"A remains available in VR with every pending upscaling profile");
 					continue;
 				}
 				require(!upscaling.IsNeuralRenderingUpscalingAvailable() && !upscaling.ToggleNeuralRendering() &&
@@ -2210,8 +2138,8 @@ int main()
 		require(upscaling.ToggleNeuralRendering(), "Cancelling the incompatible profile restores NR activation");
 	}
 	// Saved off/native settings and an in-flight relatch must never admit pre-DLSS VR NR.
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		for (const auto mode : { ModeChoice::FullResolution, ModeChoice::Foveated, ModeChoice::ReducedResolution }) {
 			for (const bool requested : { false, true }) {
 				for (const bool latched : { false, true }) {
@@ -2223,11 +2151,11 @@ int main()
 						upscaling.renderScaleLatched = latched;
 						upscaling.renderScaleActive = active;
 						const bool required = mode == ModeChoice::ReducedResolution;
-						const bool physicalRequired = isVR && required;
+						const bool physicalRequired = required;
 						const bool supported = true;
 						require(upscaling.IsNeuralRenderingRenderScaleRequired() == required, "Enabled NR Before DLSS requires compatible scaled DLSS profiles");
 						require(upscaling.IsNeuralRenderingRequested() == (supported && (!physicalRequired || (requested && latched && active))),
-							"VR renderscale NR requires requested and physical scaling; Full/Foveated and flat remain independent");
+							"VR renderscale NR requires requested and physical scaling; Full and Foveated remain independent");
 						ImGui::Clear("Enabled");
 						upscaling.DrawSelectionControls();
 						const bool unavailable = physicalRequired && !(requested && latched && active);
@@ -2247,8 +2175,8 @@ int main()
 	upscaling.settings.neuralRenderingEnabled = false;
 	upscaling.settings.neuralRenderingMode = 2;
 	upscaling.renderScaleRequested = upscaling.renderScaleLatched = upscaling.renderScaleActive = true;
-	for (const bool isVR : { false, true }) {
-		globals::game::isVR = isVR;
+	{
+
 		for (const auto method : { Upscaling::UpscaleMethod::kNONE, Upscaling::UpscaleMethod::kTAA,
 				 Upscaling::UpscaleMethod::kFSR, Upscaling::UpscaleMethod::kDLSS }) {
 			upscaling.method = method;
@@ -2302,7 +2230,7 @@ int main()
 			}
 		}
 	}
-	globals::game::isVR = true;
+
 	upscaling.method = Upscaling::UpscaleMethod::kDLSS;
 	upscaling.runtimeQualityMode = 0;
 	upscaling.renderScaleRequested = upscaling.renderScaleLatched = upscaling.renderScaleActive = false;
@@ -2323,7 +2251,7 @@ int main()
 	for (const bool fov : { false, true }) {
 		upscaling.settings.neuralRenderingEnabled = true;
 		upscaling.settings.foveatedVendorDispatch = fov;
-		NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+		NeuralRendering::NormalizeRenderingCoverage(upscaling.settings);
 		upscaling.settings.neuralCharacterFaceStrength = 0.42f;
 		for (const auto& [method, quality, scaled] : {
 				 std::tuple{ Upscaling::UpscaleMethod::kDLSS, 3u, true },

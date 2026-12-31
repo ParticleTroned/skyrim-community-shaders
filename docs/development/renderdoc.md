@@ -28,8 +28,7 @@ The compatibility path validates Skyrim VR 1.4.15's D3D11 creation import
 thunk before installing a private call slot. This preserves CSX's backend
 initialization and RenderDoc's device wrapping when later vendor-library
 loads refresh imports. Unsupported executables, missing capabilities, or
-failed validation retain the upscaling blocker. SE/AE retain that blocker;
-Frame Generation and performance-cost measurement remain unavailable under
+failed validation retain the upscaling blocker. Performance-cost measurement remains unavailable under
 RenderDoc.
 
 Under the compatible DLL, shared isolated-pass guards use manual D3D11.1

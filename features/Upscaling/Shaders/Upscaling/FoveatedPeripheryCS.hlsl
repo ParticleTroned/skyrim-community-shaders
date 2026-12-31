@@ -16,6 +16,10 @@ cbuffer FoveatedPeripheryCB : register(b0)
 	float4 Preview;        // xy=other eye offset, z=eye index, w=full-image coverage
 	row_major float4x4 PreviewClipToOtherEye;
 	float4 PreviewArea;  // x=area saved percent, y=validated stereo projection, z=binocular diagnostic overlay
+	uint4 ExteriorRects[4];
+	uint4 ExteriorGroupEnds;
+	uint4 ExteriorDispatch;  // x=groups per row, y=total groups, z=discard exterior
+	uint4 ExteriorSupport;   // protected min/max output coordinates
 };
 
 Texture2D<float4> InputColor : register(t0);
@@ -27,12 +31,35 @@ float2 ClampToSourceRegion(float2 uv, float2 regionMin, float2 regionMax)
 	return clamp(uv, regionMin, regionMax);
 }
 
-[numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
-	uint2 localPos = dispatchID.xy;
-	if (any(localPos >= uint2(DispatchDim)))
-		return;
-
-	uint2 outputPos = localPos + uint2(OutputOffset + 0.5);
+[numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID,
+	uint3 groupID : SV_GroupID, uint3 groupThreadID : SV_GroupThreadID) {
+	uint2 outputPos;
+	if (ExteriorDispatch.x != 0) {
+		const uint group = groupID.x + groupID.y * ExteriorDispatch.x;
+		if (group >= ExteriorDispatch.y)
+			return;
+		const uint band = uint(group >= ExteriorGroupEnds.x) +
+			uint(group >= ExteriorGroupEnds.y) + uint(group >= ExteriorGroupEnds.z);
+		const uint firstGroup = band == 0 ? 0 : band == 1 ? ExteriorGroupEnds.x :
+			band == 2 ? ExteriorGroupEnds.y : ExteriorGroupEnds.z;
+		const uint4 rect = ExteriorRects[band];
+		const uint groupsWide = (rect.z + 7u) / 8u;
+		const uint localGroup = group - firstGroup;
+		const uint2 localPos = uint2(localGroup % groupsWide, localGroup / groupsWide) * 8u + groupThreadID.xy;
+		if (any(localPos >= rect.zw))
+			return;
+		outputPos = rect.xy + localPos;
+		if (ExteriorDispatch.z != 0 &&
+			(any(outputPos < ExteriorSupport.xy) || any(outputPos >= ExteriorSupport.zw))) {
+			OutColor[outputPos] = 0.0.xxxx;
+			return;
+		}
+	} else {
+		const uint2 localPos = dispatchID.xy;
+		if (any(localPos >= uint2(DispatchDim)))
+			return;
+		outputPos = localPos + uint2(OutputOffset + 0.5);
+	}
 	if (any(outputPos >= uint2(OutputDim)))
 		return;
 

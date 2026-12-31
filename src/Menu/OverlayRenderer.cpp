@@ -2,8 +2,6 @@
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/PerformanceOverlay/ABTesting/ABComparisonRunner.h"
 #endif
-#include "BackgroundBlur.h"
-#include "HomePageRenderer.h"
 #include "OverlayPolicy.h"
 #include "PerformanceTuningRenderer.h"
 #include "ProfilerRecordingUI.h"
@@ -86,7 +84,7 @@ namespace
 
 	bool IsShaderStatusDesktopOnly()
 	{
-		if (!REL::Module::IsVR() || !globals::features::vr.IsOpenVRCompatible() ||
+		if (!globals::features::vr.IsOpenVRCompatible() ||
 			globals::features::vr.GetEffectiveMenuAttachMode() == VR::Settings::OverlayAttachMode::None)
 			return false;
 		const auto* menu = globals::menu;
@@ -283,7 +281,7 @@ namespace
 		ImDrawData& scaledDrawData,
 		std::vector<ImDrawList*>& ownedCmdLists)
 	{
-		if (!drawData || !globals::game::isVR || !globals::features::vr.IsOpenVRCompatible() || !globals::d3d::swapChain) {
+		if (!drawData || !globals::features::vr.IsOpenVRCompatible() || !globals::d3d::swapChain) {
 			return false;
 		}
 
@@ -514,13 +512,11 @@ void OverlayRenderer::RenderOverlay(
 		if (flying)
 			io.MousePos = { -FLT_MAX, -FLT_MAX };  // prevent hover/tooltips during active flying
 		editorWindow->Draw();
-	} else if (menu.IsEnabled || HomePageRenderer::ShouldShowFirstTimeSetup()) {
-		if (!globals::game::isVR || !globals::features::vr.IsOpenVRCompatible()) {
+	} else if (menu.IsEnabled) {
+		if (!globals::features::vr.IsOpenVRCompatible()) {
 			ImGui::GetIO().MouseDrawCursor = true;
 		}
-		if (menu.IsEnabled) {
-			drawSettings();
-		}
+		drawSettings();
 	} else {
 		ImGui::GetIO().MouseDrawCursor = false;
 	}
@@ -528,8 +524,6 @@ void OverlayRenderer::RenderOverlay(
 	RenderFeatureOverlays(drawableOverlays, false);
 	if (StartupMemoryWarning::NeedsDraw())
 		StartupMemoryWarning::Draw(GetTopStatusWindowBottom(0.0f, nullptr));
-	if (!StartupMemoryWarning::IsBlocking())
-		RenderFirstTimeSetupOverlay();
 	ABTestingManager::GetSingleton()->DrawOverlayUI();
 	PatchOverlappingWindowBackgrounds();
 	if (acceptsInput && globals::features::vr.IsOpenVRCompatible()) {
@@ -690,7 +684,6 @@ bool OverlayRenderer::ShouldSkipRendering(const Menu& menu, bool hasDrawableFeat
 			 menu.HasReservedHotkeyBindings() ||
 			 menu.IsEnabled ||
 			 menu.HasClosedMenuOverlay() ||
-			 HomePageRenderer::ShouldShowFirstTimeSetup() ||
 			 EditorWindow::GetSingleton()->open ||
 			 abTestingManager->IsEnabled() ||
 			 hasDrawableFeatureOverlay);
@@ -751,7 +744,7 @@ bool OverlayRenderer::ApplyVROverlayDisplaySize()
 {
 	uint32_t canvasW = 0;
 	uint32_t canvasH = 0;
-	if (!globals::game::isVR || !globals::features::vr.GetMenuCanvasSize(canvasW, canvasH))
+	if (!globals::features::vr.GetMenuCanvasSize(canvasW, canvasH))
 		return false;
 
 	auto& io = ImGui::GetIO();
@@ -903,7 +896,7 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		} else if (isDiskCacheHeld) {
 			ImGui::TextColored(Util::Colors::GetWarning(), "%s",
 				"Saved shader cache cannot be used.\n"
-				"A required feature is missing or failed to load.");
+				"Compiling shaders in memory for this session.");
 		}
 		if (loadFailureCount) {
 			const auto issueMessage = fmt::format(
@@ -991,9 +984,6 @@ void OverlayRenderer::FinalizeImGuiFrame(const std::vector<OverlayFeature*>& ove
 {
 	ImGui::Render();
 
-	// Apply background blur behind ImGui windows before rendering them
-	BackgroundBlur::RenderBackgroundBlur();
-
 	ImDrawData filteredDrawData;
 	ImDrawData scaledDesktopDrawData;
 	std::vector<ImDrawList*> ownedDesktopCmdLists;
@@ -1008,13 +998,6 @@ void OverlayRenderer::FinalizeImGuiFrame(const std::vector<OverlayFeature*>& ove
 
 	if (globals::features::vr.IsOpenVRCompatible()) {
 		globals::features::vr.SubmitOverlayFrame();
-	}
-}
-
-void OverlayRenderer::RenderFirstTimeSetupOverlay()
-{
-	if (HomePageRenderer::ShouldShowFirstTimeSetup()) {
-		HomePageRenderer::RenderFirstTimeSetupDialog();
 	}
 }
 
@@ -1051,12 +1034,7 @@ void OverlayRenderer::RenderShaderBlockingStatus()
 		return;
 	}
 
-	const float scale = Util::GetUIScale();
-	float pos = ThemeManager::Constants::OVERLAY_WINDOW_POSITION * scale;
-	if (REL::Module::IsVR()) {
-		pos = GetDefaultVRLeftAnchorX(GetDefaultVRSettingsWindowSize(false).x);
-	}
-
+	const float pos = GetDefaultVRLeftAnchorX(GetDefaultVRSettingsWindowSize(false).x);
 	const float yPos = GetTopStatusWindowBottom(pos, "ShaderBlockingInfo");
 	ImGui::SetNextWindowPos(ImVec2(pos, yPos));
 	if (!ImGui::Begin("ShaderBlockingInfo", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {

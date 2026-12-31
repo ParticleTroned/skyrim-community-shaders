@@ -320,13 +320,13 @@ void SkySync::PostPostLoad()
 		return;
 	}
 
-	stl::detour_thunk<Moon_Update>(REL::RelocationID(25626, 26169));
-	stl::detour_thunk<Sky_Update>(REL::RelocationID(25682, 26229));
+	stl::detour_thunk<Moon_Update>(REL::ID(25626));
+	stl::detour_thunk<Sky_Update>(REL::ID(25682));
 
-	gSunPosition = reinterpret_cast<RE::NiPoint3*>(REL::RelocationID(527924, 414871).address());
-	gSunGlareSize = reinterpret_cast<float*>(REL::RelocationID(502611, 370235).address());
-	gMasserSize = reinterpret_cast<uint32_t*>(REL::RelocationID(502558, 370155).address());
-	gSecundaSize = reinterpret_cast<uint32_t*>(REL::RelocationID(502570, 370173).address());
+	gSunPosition = reinterpret_cast<RE::NiPoint3*>(REL::ID(527924).address());
+	gSunGlareSize = reinterpret_cast<float*>(REL::ID(502611).address());
+	gMasserSize = reinterpret_cast<uint32_t*>(REL::ID(502558).address());
+	gSecundaSize = reinterpret_cast<uint32_t*>(REL::ID(502570).address());
 
 	logger::info("[Sky Sync] Installed hooks");
 }

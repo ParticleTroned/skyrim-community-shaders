@@ -2,7 +2,7 @@ if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
 
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRVendorLifecycle.cpp" _source)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 
 function(extract_section _begin _end _output)
@@ -30,6 +30,7 @@ extract_section(
     "bool Upscaling::ShouldDeferVRVendorLifecycleMutation() const"
     ordinary_save_presentation_under_test.h
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _source)
 extract_section(
     "bool ordinarySaveOutputReady = false;"
     "\ta_presentationObservation = {};"

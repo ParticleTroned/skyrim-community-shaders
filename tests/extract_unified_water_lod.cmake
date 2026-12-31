@@ -14,15 +14,15 @@ string(SUBSTRING "${_ownership}" ${_start} -1 _body)
 file(WRITE "${OUTPUT_DIRECTORY}/water_lod_ownership_under_test.h" "${_body}")
 extract_between("${_water}"
     "static bool DisableVanillaFlowmapUpdates()"
-    "// Engine behavior:"
+    "static void ClearWaterNodeChildren("
     "water_flowmap_patch_under_test.h")
 extract_between("${_water}"
     "static void ClearWaterNodeChildren("
-    "static bool ShouldCullAtCell("
+    "void UnifiedWater::LoadSettings("
     "water_node_cleanup_under_test.h")
 extract_between("${_water}"
     "bool UnifiedWater::IsGeneratedWater("
-    "void UnifiedWater::TES_SetWorldSpace::thunk"
+    "void UnifiedWater::TES_DestroySkyCell::thunk"
     "water_lod_visibility_under_test.h")
 extract_between("${_water}"
     "void UnifiedWater::TESWaterSystem_AddLODWater::thunk"

@@ -7,6 +7,7 @@
 #include <spdlog/sinks/ostream_sink.h>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
 namespace
 {
@@ -141,17 +142,24 @@ int main()
 		Require(multiple.find("count=2 allocated=4096 MiB inUse=384 MiB") != std::string::npos &&
 					multiple.find("private-pagefile-name") == std::string::npos,
 			"Pagefiles must be aggregated without recording their paths");
+		const auto requireUnavailablePagefiles = [&](DWORD expectedError) {
+			const auto sample = Util::QuerySystemPagefiles();
+			Require(!sample.valid && sample.error == expectedError, "Unavailable pagefiles must retain the failure reason");
+			const auto message = capture();
+			Require(message.find("Pagefile totals unavailable: Windows error " + std::to_string(expectedError) + ".") != std::string::npos &&
+						message.find("Pagefiles count=") == std::string::npos,
+				"Invalid or partial pagefile samples must not report totals");
+		};
 		pagefilesAvailable = false;
-		const auto partial = capture();
-		Require(partial.find("Pagefile totals unavailable: Windows error 5") != std::string::npos &&
-					partial.find("Pagefiles count=") == std::string::npos,
-			"Partial enumeration must never be reported as a complete total");
+		requireUnavailablePagefiles(ERROR_ACCESS_DENIED);
 		pagefilesAvailable = true;
 		fixturePagefiles[0].TotalSize = std::numeric_limits<SIZE_T>::max();
-		Require(capture().find("invalidSize=true") != std::string::npos, "Pagefile accumulation must detect overflow");
+		requireUnavailablePagefiles(ERROR_ARITHMETIC_OVERFLOW);
+		pagefileCount = 1;
+		requireUnavailablePagefiles(ERROR_INVALID_DATA);
 		pagefileCount = 0;
 		pageSize = 0;
-		Require(capture().find("invalidSize=true") != std::string::npos, "Zero page size must not divide by zero");
+		requireUnavailablePagefiles(ERROR_INVALID_DATA);
 		pageSize = 4096;
 		installedAvailable = false;
 		Require(capture().find("Installed RAM unavailable") != std::string::npos,

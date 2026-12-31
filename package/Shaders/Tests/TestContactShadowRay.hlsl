@@ -25,14 +25,3 @@
 	ASSERT(IsTrue, abs(LightLimitFix::GetContactShadowRayDepth(inverseDepth, 1) - 192.0) < 0.0001);
 	ASSERT(AreEqual, LightLimitFix::GetContactShadowRayDepth(float2(0.125, 0.125), 0.7), 8.0);
 }
-
-/// @tags contact-shadows, flat, render-scale
-/// Fractional active extents exclude unused rows and columns while retaining interior pixels.
-[numthreads(1, 1, 1)] void TestContactShadowFlatBounds() {
-	uint2 dimensions = LightLimitFix::GetContactShadowRenderDimensions(float2(201, 101), float2(0.805, 0.605));
-	ASSERT(AreEqual, dimensions, uint2(161, 61));
-	ASSERT(AreEqual, LightLimitFix::ClampContactShadowDepthPixel(int2(201, 101), 0, dimensions), int2(160, 60));
-	ASSERT(AreEqual, LightLimitFix::ClampContactShadowDepthPixel(int2(-1, -1), 0, dimensions), int2(0, 0));
-	ASSERT(AreEqual, LightLimitFix::ClampContactShadowDepthPixel(int2(24, 30), 0, dimensions), int2(24, 30));
-	ASSERT(AreEqual, LightLimitFix::GetContactShadowRenderDimensions(float2(201, 101), float2(0, 0)), uint2(1, 1));
-}

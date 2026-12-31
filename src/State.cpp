@@ -57,12 +57,12 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/Foveation/SettingsKeys.h"
 #include "Features/VR.h"
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Menu.h"
 #include "Menu/PerformancePage.h"
@@ -116,7 +116,47 @@ namespace
 
 namespace
 {
-	static constexpr std::array<std::string_view, 0> kForcedDisableAtBootFeatures{};
+	void OverlayManagedFeatureSettings(json& values, const json& personal, std::string_view feature)
+	{
+		if (feature != "Upscaling") {
+			Presets::Overlay(values, personal);
+			return;
+		}
+		// A complete old mask must migrate before it is reapplied over the first load's
+		// hardened compatibility snapshot. Partial edits still inherit their base values.
+		static constexpr std::array<std::string_view, 10> legacyGeometryKeys{
+			"foveatedCenterArea", "foveatedCenterHorizontalScale",
+			"foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY",
+			"foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY",
+			"periphery_taa_center_area", "periphery_taa_outer_scale",
+			"periphery_taa_center_blend_feather", "periphery_taa_enable"
+		};
+		if (!std::ranges::all_of(legacyGeometryKeys, [&](auto key) { return personal.contains(key); })) {
+			auto patch = personal;
+			if (auto flag = patch.find("foveatedDisableOuterFeather"); flag != patch.end()) {
+				const bool requestedHardBoundary = flag->get<bool>();
+				if (!requestedHardBoundary && !patch.contains("foveatedMaskSetup") && values.value("foveatedDisableOuterFeather", false)) {
+					(void)values.get<Upscaling::Settings>();  // Validate the existing hard snapshot before retaining it.
+					*flag = true;
+				}
+			}
+			Presets::Overlay(values, patch);
+			return;
+		}
+		auto source = personal;
+		if (!source.contains("foveatedOuterBlendFeather") && values.contains("foveatedOuterBlendFeather"))
+			source["foveatedOuterBlendFeather"] = values.at("foveatedOuterBlendFeather");
+		const json normalized = source.get<Upscaling::Settings>();
+		auto remaining = personal;
+		for (const auto key : UpscalingFoveation::kSettingsKeys) {
+			if (personal.contains(key) || key == "foveatedDisableOuterFeather" || key == "foveatedMaskSetup") {
+				// Replace metadata atomically: a recursive merge could retain a retired legacyTaa snapshot.
+				values[std::string(key)] = normalized.at(key);
+				remaining.erase(std::string(key));
+			}
+		}
+		Presets::Overlay(values, remaining);
+	}
 
 	std::vector<std::string> SaveUserOverrides(const json& a_settings, Feature* a_feature = nullptr)
 	{
@@ -202,58 +242,23 @@ namespace
 		}
 	}
 
-	void ForceDisableAtBootFeature(json& a_disabledFeaturesJson, std::string_view a_featureName)
-	{
-		const std::string featureKey(a_featureName);
-		if (!a_disabledFeaturesJson.value(featureKey, false)) {
-			logger::info("Feature '{}' is force-disabled at boot by this build", a_featureName);
-		}
-		a_disabledFeaturesJson[featureKey] = true;
-	}
-
 	void ApplyDefaultDisableAtBootSettings(json& a_disabledFeaturesJson)
 	{
+		// A retired package's boot flag must never disable Wetterness.
+		if (a_disabledFeaturesJson.is_object())
+			a_disabledFeaturesJson.erase("WetnessEffects");
 		static constexpr std::pair<std::string_view, bool> defaultDisableAtBootSettings[] = {
 			{ "TerrainTessellation", false },
 			{ "UnifiedWater", false },
-			{ "WaterHorizon", false },
-			{ WetnessEffects::kShortName, false }
+			{ "WaterHorizon", false }
 		};
 
 		for (const auto& [featureName, isDisabled] : defaultDisableAtBootSettings) {
-			if constexpr (WetnessEffects::kForceDisableInAIO) {
-				if (featureName == WetnessEffects::kShortName) {
-					continue;
-				}
-			}
-
 			const std::string featureKey(featureName);
 			if (!a_disabledFeaturesJson.contains(featureKey)) {
 				a_disabledFeaturesJson[featureKey] = isDisabled;
 				logger::info("Default boot state for '{}' set to {}", featureName, isDisabled ? "Disabled" : "Enabled");
 			}
-		}
-	}
-
-	bool IsForcedDisableAtBootFeature(std::string_view a_featureName)
-	{
-		if constexpr (WetnessEffects::kForceDisableInAIO) {
-			if (a_featureName == WetnessEffects::kShortName) {
-				return true;
-			}
-		}
-		return std::ranges::find(kForcedDisableAtBootFeatures, a_featureName) != std::end(kForcedDisableAtBootFeatures);
-	}
-
-	void ApplyForcedDisableAtBootSettings(json& a_disabledFeaturesJson)
-	{
-		// Build-level kill switches: keep features registered for cache/config handling
-		// while preventing load, hooks, resources, prepass, and shader defines.
-		for (const auto featureName : kForcedDisableAtBootFeatures) {
-			ForceDisableAtBootFeature(a_disabledFeaturesJson, featureName);
-		}
-		if constexpr (WetnessEffects::kForceDisableInAIO) {
-			ForceDisableAtBootFeature(a_disabledFeaturesJson, WetnessEffects::kShortName);
 		}
 	}
 
@@ -396,7 +401,7 @@ namespace
 			return false;
 		} else {
 			auto* state = globals::state;
-			return globals::game::isVR && state && state->IsDeveloperMode();
+			return state && state->IsDeveloperMode();
 		}
 	}
 
@@ -548,7 +553,7 @@ void State::Draw(bool isCompute)
 		}
 		{
 			ScopedStateDrawPhaseTimer phaseDiag(StateDrawPhase::PerfModeRelatch, stateDrawDiagFrame, stateDrawDiagActive);
-			if (globals::game::isVR && globals::features::upscaling.HasPendingPerfModeRenderTargetWork())
+			if (globals::features::upscaling.HasPendingPerfModeRenderTargetWork())
 				globals::features::upscaling.ApplyPendingPerfModeRenderTargetRecreate("State::Draw");
 			shaderCache->ServicePendingDisable();
 		}
@@ -628,10 +633,10 @@ void State::Draw(bool isCompute)
 
 		if (currentShader && globals::profiler->HasDrawObservers()) {
 			if (auto* shadowState = globals::game::shadowState) {
-				const uint32_t depthStencil = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
-				const uint32_t renderTarget = static_cast<uint32_t>(globals::game::isVR ? shadowState->GetVRRuntimeData().renderTargets[0] : shadowState->GetRuntimeData().renderTargets[0]);
-				const auto cubeTarget = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTarget : shadowState->GetRuntimeData().cubeMapRenderTarget;
-				const auto cubeView = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTargetView : shadowState->GetRuntimeData().cubeMapRenderTargetView;
+				const uint32_t depthStencil = shadowState->GetVRRuntimeData().depthStencil;
+				const uint32_t renderTarget = static_cast<uint32_t>(shadowState->GetVRRuntimeData().renderTargets[0]);
+				const auto cubeTarget = shadowState->GetVRRuntimeData().cubeMapRenderTarget;
+				const auto cubeView = shadowState->GetVRRuntimeData().cubeMapRenderTargetView;
 				const uint32_t cubeFace = cubeTarget < RE::RENDER_TARGETS_CUBEMAP::kTOTAL && cubeView < 6 ? cubeView : UINT32_MAX;
 				globals::profiler->ObserveDraw(static_cast<uint32_t>(currentShader->shaderType.get()), depthStencil, renderTarget, isCompute, cubeFace);
 			}
@@ -658,7 +663,7 @@ void State::Draw(bool isCompute)
 				auto& depths = globals::game::renderer->GetDepthStencilData().depthStencils;
 				auto readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
 				if (auto* shadowState = globals::game::shadowState) {
-					const uint32_t boundDepth = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
+					const uint32_t boundDepth = shadowState->GetVRRuntimeData().depthStencil;
 					// Glare can write either depth surface; sample the other when its view exists.
 					if (boundDepth == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN && depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV)
 						readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY;
@@ -963,8 +968,7 @@ void State::Reset()
 	CSX::Diagnostics::PerformanceCosts::ProcessPendingChanges();
 #endif
 	selectedCustomPixelShaderType = RE::BSShader::Type::None;
-	if (globals::game::isVR)
-		globals::profiler->EndFrame(frameCount);
+	globals::profiler->EndFrame(frameCount);
 
 	// Reset callbacks need current menu transitions, without repeating fixed-string lookups.
 	if (auto ui = globals::game::ui) {
@@ -992,8 +996,7 @@ void State::Reset()
 	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
 	frameCount++;
 	frameCountAtomic.store(frameCount, std::memory_order_relaxed);
-	if (globals::game::isVR)
-		VRRigidMotionHistory::Reset(frameCount, IsMainOrLoadingMenuOpen() || IsWorldLoadTransitionActive());
+	VRRigidMotionHistory::Reset(frameCount, IsMainOrLoadingMenuOpen() || IsWorldLoadTransitionActive());
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	CSX::Diagnostics::GpuCrash::Checkpoint("Frame::Reset");
 #endif
@@ -1015,13 +1018,6 @@ void State::Reset()
 	}
 
 	// Disable "improved" snow shader, unsupported
-	if (!globals::game::isVR) {
-		static RE::Setting* improvedSnow = nullptr;
-		if (!improvedSnow)
-			improvedSnow = RE::GetINISetting("bEnableImprovedSnow:Display");
-		if (improvedSnow)
-			improvedSnow->data.b = false;
-	}
 
 	activeReflections = false;
 }
@@ -1347,7 +1343,6 @@ bool State::ApplySettingsSnapshot(const json& a_settings, std::string& a_error)
 		if (startupChanged && settings.contains("Disable at Boot")) {
 			auto disabled = settings.at("Disable at Boot");
 			ApplyDefaultDisableAtBootSettings(disabled);
-			ApplyForcedDisableAtBootSettings(disabled);
 			decltype(disabledFeatures) candidate;
 			for (const auto& [name, value] : disabled.items()) {
 				if (!value.is_boolean())
@@ -1452,7 +1447,7 @@ bool State::RestoreDefaultSettings(std::string& a_error)
 			return false;
 		}
 	}
-	// Restoring tuning must not reopen the first-time setup dialog.
+	// Keep the saved theme and shortcut initialization state across tuning restores.
 	if (globals::menu)
 		defaults["Menu"]["FirstTimeSetupCompleted"] = globals::menu->GetSettings().FirstTimeSetupCompleted;
 	if (!globals::menu->PrepareSettingsMutation()) {
@@ -1587,6 +1582,7 @@ void State::Load(
 	if (loadedDefaultFromDisk) {
 		canonicalizeConfig(defaultConfigFilePath, settings);
 		SettingsMigrations::MigrateEditorSettingsRootLayer(settings);
+		SettingsMigrations::MigrateWetternessRootLayer(settings);
 		SettingsMigrations::MigrateAdaptiveBalanceRootLayer(settings);
 		if (auto adaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 			adaptiveIt != settings.end())
@@ -1627,6 +1623,8 @@ void State::Load(
 				} else {
 					if (!PresetCompatibility::NeedsUserMigration(originalUserSettings))
 						canonicalizeConfig(configPath, originalUserSettings);
+					else if (SettingsMigrations::HasMalformedBootSettings(originalUserSettings))
+						logger::warn("Ignoring malformed 'Disable at Boot' in {}. Using inherited startup settings. Save settings to repair the section.", configPath.string());
 					if (const auto sourceAdaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 						sourceAdaptiveIt != userSettings.end() && SettingsMigrations::HasForcedLegacyWaterAppearance(*sourceAdaptiveIt)) {
 						if (auto targetAdaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
@@ -1715,15 +1713,10 @@ void State::Load(
 		// Load core settings (Menu, Advanced, General, Replace Original Shaders)
 		logger::info("Loading core settings");
 		LoadFromJson(settings, false, a_applyMode);
-		// Ensure 'Disable at Boot' section exists in the JSON
-		if (!settings.contains("Disable at Boot") || !settings["Disable at Boot"].is_object()) {
-			// Initialize to an empty object if it doesn't exist
-			settings["Disable at Boot"] = json::object();
-		}
-
+		// Global overrides can replace the user layer after conversion.
+		SettingsMigrations::NormalizeBootSettings(settings);
 		json& disabledFeaturesJson = settings["Disable at Boot"];
 		ApplyDefaultDisableAtBootSettings(disabledFeaturesJson);
-		ApplyForcedDisableAtBootSettings(disabledFeaturesJson);
 		logger::info("Loading 'Disable at Boot' settings");
 
 		disabledFeatures.clear();
@@ -1783,7 +1776,7 @@ void State::Load(
 						if (const auto user = profileUserSettings.find(feature->GetName()); user != profileUserSettings.end() && user->is_object()) {
 							json values;
 							feature->SaveSettings(values);
-							Presets::Overlay(values, *user);
+							OverlayManagedFeatureSettings(values, *user, featureName);
 							feature->LoadSettings(values);
 						}
 					}
@@ -1896,13 +1889,7 @@ void State::SaveToJson(
 	});
 	settings["Replace Original Shaders"] = originalShaders;
 
-	json disabledFeaturesJson;
-	for (const auto& [featureName, isDisabled] : disabledFeatures) {
-		if (IsForcedDisableAtBootFeature(featureName))
-			continue;
-
-		disabledFeaturesJson[featureName] = isDisabled;
-	}
+	json disabledFeaturesJson = disabledFeatures;
 	ApplyDefaultDisableAtBootSettings(disabledFeaturesJson);
 	settings["Disable at Boot"] = disabledFeaturesJson;
 
@@ -2034,32 +2021,6 @@ void State::LoadFromJson(
 	}
 }
 
-bool State::SaveFirstTimeSetupSettings(const json& a_values, std::string& a_error)
-{
-	a_error.clear();
-	try {
-		const auto isBinding = [](const json& binding) {
-			const auto isKey = [](const json& key) {
-				return key.is_number_integer() && key >= 0 && key <= (std::numeric_limits<uint32_t>::max)();
-			};
-			return isKey(binding) || (binding.is_array() && binding.size() <= 4 && std::all_of(binding.begin(), binding.end(), isKey));
-		};
-		if (!a_values.is_object() || a_values.size() != 3 ||
-			!a_values.contains("FirstTimeSetupCompleted") || a_values.at("FirstTimeSetupCompleted") != true ||
-			!a_values.contains("ToggleKey") || !isBinding(a_values.at("ToggleKey")) ||
-			!a_values.contains("CSEditorToggleKey") || !isBinding(a_values.at("CSEditorToggleKey"))) {
-			a_error = "The setup settings are incomplete.";
-			return false;
-		}
-		return SaveSettingsPatch(json{ { "Menu", a_values } }, a_error);
-	} catch (const std::exception& error) {
-		a_error = error.what();
-	} catch (...) {
-		a_error = "An unknown error prevented saving setup settings.";
-	}
-	return false;
-}
-
 bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
 {
 	a_error.clear();
@@ -2110,7 +2071,11 @@ bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
 		}
 		if (!changed)
 			return true;
-		if (!SettingsSerialization::WriteFileAtomic(configPath, saved, a_error))
+		// A narrow patch must not collapse ambiguous data before the repair backup.
+		const bool written = SettingsMigrations::HasMalformedBootSettings(previous) ?
+		                         SettingsSerialization::WriteCheckedPatchAtomic(configPath, previous, saved, a_error) :
+		                         SettingsSerialization::WriteFileAtomic(configPath, saved, a_error);
+		if (!written)
 			return false;
 		Presets::LookProfiles::Get().AcceptLegacySettingsPatch(previous, saved);
 		return true;
@@ -2310,7 +2275,7 @@ void State::WriteDiskCacheInfo(CSimpleIniA& a_ini)
 
 void State::SetLogLevel(spdlog::level::level_enum a_level)
 {
-	if (globals::game::isVR && a_level > spdlog::level::debug)
+	if (a_level > spdlog::level::debug)
 		Upscaling::DisableVRMenuPresentationTraceDiagnostics();
 
 	logLevel = a_level;
@@ -2326,7 +2291,7 @@ void State::SetLogLevel(spdlog::level::level_enum a_level)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	// Testers can enable debug logging after the D3D device was initialized.
 	// Install the otherwise dormant trace hooks at that point as well.
-	if (globals::game::isVR && IsDeveloperMode() && globals::d3d::context)
+	if (IsDeveloperMode() && globals::d3d::context)
 		Upscaling::InstallVRMenuPresentationTraceD3DHooks(globals::d3d::context);
 #endif
 }
@@ -2528,7 +2493,7 @@ void State::SetupResources()
 	RefreshDrawAnnotations();
 
 	if (globals::profiler && globals::d3d::device && globals::d3d::context) {
-		globals::profiler->Initialize(globals::d3d::device, globals::d3d::context, !globals::game::isVR);
+		globals::profiler->Initialize(globals::d3d::device, globals::d3d::context);
 		if (frameAnnotations) {
 			globals::profiler->SetPerfEventCallbacks(
 				[this](std::string_view a_title) { BeginPerfEvent(a_title); },
@@ -2943,7 +2908,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		// Covers both interior water (where TES::GetWaterHeight returns -NI_INFINITY) and exterior
 		// partial submersion. Stored as eye-0 camera-relative Z to match WaterData[].w.
 		data.WaterSystemHeight = -RE::NI_INFINITY;
-		if (globals::game::isVR) {
+		{
 			if (auto player = RE::PlayerCharacter::GetSingleton()) {
 				auto waterSystem = globals::game::waterSystem;
 				const bool waterSystemInWater = waterSystem &&
@@ -3018,24 +2983,17 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto& vr = globals::features::vr;
 		const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 		const auto& waterEffects = globals::features::waterEffects;
-		const auto& wetnessEffects = globals::features::wetnessEffects;
 		const auto& wetterness = globals::features::wetterness;
 		const bool dynamicSSRActive = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxActive = vr.settings.EnableWaterParallaxFoveation && waterEffects.loaded;
-		const bool wetnessEffectsActive = wetnessEffects.IsRuntimeActive();
-		const bool wetternessFoveationActive =
-			vr.settings.EnableWetternessFoveation &&
-			wetterness.IsRuntimeProcessingActive() &&
-			!wetnessEffectsActive;
+		const bool canFoveate = vr.loaded && upscaling.loaded;
+		const bool wetternessFoveationActive = canFoveate && vr.settings.EnableWetternessFoveation && wetterness.IsRuntimeProcessingActive();
 		const bool anyFoveatedShaderDetailEnabled =
 			vr.settings.EnableLightingFoveation ||
 			(vr.settings.EnableSSRFoveation && dynamicSSRActive) ||
 			waterParallaxActive ||
 			wetternessFoveationActive;
-		if (globals::game::isVR &&
-			vr.loaded &&
-			anyFoveatedShaderDetailEnabled &&
-			upscaling.loaded) {
+		if (canFoveate && anyFoveatedShaderDetailEnabled) {
 			const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 			if (profile.available) {
 				const float centerScale = FoveatedCommon::ClampCenterScale(profile.sharedVisibleScale);

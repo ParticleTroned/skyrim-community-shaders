@@ -11,7 +11,6 @@ public:
 	virtual std::string GetDisplayName() override { return "Weather Picker"; }
 	virtual inline std::string GetShortName() override { return "WeatherPicker"; }
 	virtual inline std::string_view GetCategory() const override { return FeatureCategories::kUtility; }
-	virtual bool SupportsVR() override { return true; }
 	virtual bool IsCore() const override { return true; }
 	virtual bool IsInMenu() const override { return true; }
 

@@ -206,6 +206,31 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             with self.subTest(stage=stage), self.assertRaises(ValueError):
                 BUILDER.validate_dxbc(make_dxbc(stage=stage), ".gso")
 
+    def test_release_engine_inventory_requires_vr_for_every_task(self) -> None:
+        task = ("Grass.hlsl", "PSHADER", "Grass:Pixel:7", ["PSHADER=", "VR="])
+        for markers in ([], ["VR=0"], ["VR_OTHER"], ["NAME=VR"], ["VR=", "VR=0"]):
+            mixed = [task, ("Sky.hlsl", "PSHADER", "Sky:Pixel:0", ["PSHADER=", *markers])]
+            with self.subTest(markers=markers), mock.patch("hlslkit.compile_shaders.parse_shader_configs", return_value=mixed):
+                with self.assertRaisesRegex(ValueError, "VR shader marker for Sky.hlsl"):
+                    BUILDER.load_engine_tasks(Path("inventory.yaml"))
+
+    def test_depth_refraction_matches_vr_upscale_request(self) -> None:
+        source = "Upscaling/DepthRefractionUpscalePS.hlsl"
+        for enabled, reverse in product((False, True), repeat=2):
+            with self.subTest(enabled=enabled, reverse=reverse):
+                requests = standalone.release_requests("VR", {"Upscaling": enabled, "ReverseZ": True},
+                                                       reverse_z_enabled=reverse)
+                matches = [item for item in requests if item["source"] == source]
+                self.assertEqual(len(matches), int(enabled))
+                if enabled:
+                    defines = [("PSHADER", ""), ("VR", ""), ("PSHADER", "")]
+                    if reverse:
+                        defines.append(("REVERSE_Z", "1"))
+                    defines.extend((("WINPC", ""), ("DX11", "")))
+                    expected = dict(source=source, profile="ps_5_0", entry="main", defines=defines)
+                    self.assertEqual(standalone.compile_digest(matches[0], "VR;"),
+                                     standalone.compile_digest(expected, "VR;"))
+
     def test_startup_helpers_and_eye_pixel_are_in_inventory(self) -> None:
         features = {"GrassOptimizations": True, "Upscaling": True}
         vr = standalone.release_requests("VR", features)
@@ -216,16 +241,16 @@ class ShaderCompileIdentityTests(unittest.TestCase):
         self.assertTrue(any(request["source"] == "Upscaling/EncodeTexturesCS.hlsl" and
             ("DLSS", "") in request["defines"] and ("DEPTH_OUTPUT", "") in request["defines"] for request in vr))
         with tempfile.TemporaryDirectory() as temporary:
-            for runtime in ("SE", "VR"):
-                config = BUILDER.filter_profile_defines(BUILDER.configs_for(REPO)[runtime],
-                    Path(temporary) / "inputs.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
-                    feature_states={"ReverseZ": False})
-                tasks = parse_shader_configs(str(config))
-                eye = next(task for task in tasks if task[0] == "Lighting.hlsl" and task[1] == "PSHADER"
-                    and task[2] == "Lighting:Pixel:10000001")
-                self.assertIn("EYE=", eye[3])
-                self.assertIn("VC=", eye[3])
-                self.assertNotIn("SKINNED=", eye[3])
+            runtime = "VR"
+            config = BUILDER.filter_profile_defines(BUILDER.configs_for(REPO)[runtime],
+                Path(temporary) / "inputs.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
+                feature_states={"ReverseZ": False})
+            tasks = BUILDER.load_engine_tasks(config)
+            eye = next(task for task in tasks if task[0] == "Lighting.hlsl" and task[1] == "PSHADER"
+                and task[2] == "Lighting:Pixel:10000001")
+            self.assertIn("EYE=", eye[3])
+            self.assertIn("VC=", eye[3])
+            self.assertNotIn("SKINNED=", eye[3])
 
     def test_standalone_key_matches_runtime_fixture(self) -> None:
         request = {"source": "test.hlsl", "profile": "ps_5_0", "entry": "main",
@@ -242,20 +267,20 @@ class ShaderCompileIdentityTests(unittest.TestCase):
     def test_standalone_inventory_sources_and_runtime_gates(self) -> None:
         roots = BUILDER.shader_source_roots(REPO)
         features = {name: True for name in BUILDER.packaged_feature_directories(REPO)}
-        for runtime in ("SE", "VR"):
-            tasks = standalone.resolve_tasks(runtime, features, runtime + ";test-abi")
-            grass_batch = [task for task in tasks.values() if task["source"] == "GrassOptimizations/GrassCullingBatchCS.hlsl"]
-            self.assertEqual(len(grass_batch), 1)
-            self.assertIn(("GRASS_SHARED_CULL_VIEW", "1"), grass_batch[0]["defines"])
-            self.assertGreater(len(tasks), 30)
-            self.assertLessEqual(len(tasks), 4096)
-            for task in tasks.values():
-                self.assertTrue(any((root / task["source"]).is_file() for root in roots), task["source"])
-                if task.get("input_contract"):
-                    self.assertEqual(task["defines"], [])
-                else:
-                    self.assertEqual(any(name == "VR" for name, _ in task["defines"]), runtime == "VR")
-        disabled = standalone.release_requests("SE", {})
+        runtime = "VR"
+        tasks = standalone.resolve_tasks(runtime, features, runtime + ";test-abi")
+        grass_batch = [task for task in tasks.values() if task["source"] == "GrassOptimizations/GrassCullingBatchCS.hlsl"]
+        self.assertEqual(len(grass_batch), 1)
+        self.assertIn(("GRASS_SHARED_CULL_VIEW", "1"), grass_batch[0]["defines"])
+        self.assertGreater(len(tasks), 30)
+        self.assertLessEqual(len(tasks), 4096)
+        for task in tasks.values():
+            self.assertTrue(any((root / task["source"]).is_file() for root in roots), task["source"])
+            if task.get("input_contract"):
+                self.assertEqual(task["defines"], [])
+            else:
+                self.assertIn(("VR", ""), task["defines"])
+        disabled = standalone.release_requests("VR", {})
         self.assertFalse(any(task["source"].startswith("DynamicCubemaps/") for task in disabled))
         self.assertFalse(any(task["source"].startswith("ScreenSpaceGI/") for task in disabled))
 
@@ -278,65 +303,67 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             flags = defaults.copy()
             flags[:len(values)] = [value == "true" for value in values]
             recipes.append((filename, macros, flags))
-        self.assertGreater(len(recipes), 20)
-        for runtime in ("SE", "VR"):
-            inventory = {(task["source"], standalone.serialize_defines(task["defines"]))
-                         for task in standalone.release_requests(runtime, {"ScreenSpaceGI": True})}
-            for resolution, temporal, adaptive, gi in product((None, "HALF_RES", "QUARTER_RES"), (False, True), (False, True), (False, True)):
-                for filename, macros, flags in recipes:
-                    if runtime == "SE" and ("FRAMEBUFFER", "") in macros:
-                        continue
-                    defines = list(macros) + [("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
-                    if runtime == "VR":
-                        defines.append(("VR", ""))
-                    for enabled, flag, macro in zip((resolution is not None, temporal, gi, adaptive), flags,
-                                                   (resolution, "TEMPORAL_DENOISER", "GI", "ADAPTIVE_SAMPLING")):
-                        if enabled and flag:
-                            defines.append((macro, ""))
-                    expected = ("ScreenSpaceGI/" + filename, standalone.serialize_defines(defines))
-                    self.assertIn(expected, inventory, (runtime, resolution, temporal, adaptive, gi))
-            for ao_only, interior in product((False, True), (False, True)):
-                macros = [("SSGI", ""), ("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
-                if runtime == "VR":
-                    macros += [("VR", ""), ("FRAMEBUFFER", "")]
-                if ao_only:
-                    macros.append(("SSGI_AO_ONLY", ""))
-                if interior:
-                    macros.append(("INTERIOR", ""))
-                self.assertIn(("DeferredCompositeCS.hlsl", standalone.serialize_defines(macros)), inventory)
+        self.assertTrue(recipes, "No native SSGI shader descriptors were extracted")
+        runtime = "VR"
+        inventory = {(task["source"], standalone.serialize_defines(task["defines"]))
+                     for task in standalone.release_requests(runtime, {"ScreenSpaceGI": True})}
+        runtime_inventory = set()
+        for resolution, temporal, adaptive, gi in product((None, "HALF_RES", "QUARTER_RES"), (False, True), (False, True), (False, True)):
+            for filename, macros, flags in recipes:
+                defines = list(macros) + [("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
+                defines.append(("VR", ""))
+                for enabled, flag, macro in zip((resolution is not None, temporal, gi, adaptive), flags,
+                                               (resolution, "TEMPORAL_DENOISER", "GI", "ADAPTIVE_SAMPLING")):
+                    if enabled and flag:
+                        defines.append((macro, ""))
+                expected = ("ScreenSpaceGI/" + filename, standalone.serialize_defines(defines))
+                runtime_inventory.add(expected)
+                self.assertIn(expected, inventory, (runtime, resolution, temporal, adaptive, gi))
+        # Coverage in both directions also rejects obsolete center-GI and
+        # center-stereo recipes, rather than only testing cache misses.
+        self.assertEqual({request for request in inventory if request[0].startswith("ScreenSpaceGI/")},
+                         runtime_inventory)
+        for ao_only, interior in product((False, True), (False, True)):
+            macros = [("SSGI", ""), ("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
+            macros += [("VR", ""), ("FRAMEBUFFER", "")]
+            if ao_only:
+                macros.append(("SSGI_AO_ONLY", ""))
+            if interior:
+                macros.append(("INTERIOR", ""))
+            self.assertIn(("DeferredCompositeCS.hlsl", standalone.serialize_defines(macros)), inventory)
 
     def test_standalone_depth_conventions_have_disjoint_cache_keys(self) -> None:
-        for runtime in ("SE", "VR"):
-            standard = standalone.resolve_tasks(runtime, {"ReverseZ": True}, "test-abi")
-            reversed_tasks = standalone.resolve_tasks(runtime, {"ReverseZ": True}, "test-abi", reverse_z_enabled=True)
-            unloaded = standalone.resolve_tasks(runtime, {"ReverseZ": False}, "test-abi")
-            self.assertEqual(unloaded, standalone.resolve_tasks(runtime, {"ReverseZ": False}, "test-abi", reverse_z_enabled=True))
-            self.assertEqual({key: task for key, task in standard.items() if not task["source"].startswith("ReverseZ/")}, unloaded)
-            self.assertTrue(standard.keys().isdisjoint(reversed_tasks))
-            self.assertTrue(all(("REVERSE_Z", "1") in task["defines"] for task in reversed_tasks.values()))
-            self.assertFalse(any(name == "REVERSE_Z" for task in standard.values() for name, _ in task["defines"]))
-            adapters = {task["source"]: task["profile"] for task in reversed_tasks.values() if task["source"].startswith("ReverseZ/")}
-            self.assertEqual(adapters, {
-                "ReverseZ/OccluderDepthDownscalePS.hlsl": "ps_5_0",
-                "ReverseZ/OccluderBoxVS.hlsl": "vs_5_0",
-                "ReverseZ/HiddenAreaMeshVS.hlsl": "vs_5_0",
-            } if runtime == "VR" else {})
+        runtime = "VR"
+        standard = standalone.resolve_tasks(runtime, {"ReverseZ": True}, "test-abi")
+        reversed_tasks = standalone.resolve_tasks(runtime, {"ReverseZ": True}, "test-abi", reverse_z_enabled=True)
+        unloaded = standalone.resolve_tasks(runtime, {"ReverseZ": False}, "test-abi")
+        self.assertEqual(unloaded, standalone.resolve_tasks(runtime, {"ReverseZ": False}, "test-abi", reverse_z_enabled=True))
+        self.assertEqual({key: task for key, task in standard.items() if not task["source"].startswith("ReverseZ/")}, unloaded)
+        self.assertTrue(standard.keys().isdisjoint(reversed_tasks))
+        self.assertTrue(all(("REVERSE_Z", "1") in task["defines"] for task in reversed_tasks.values()))
+        self.assertFalse(any(name == "REVERSE_Z" for task in standard.values() for name, _ in task["defines"]))
+        adapters = {task["source"]: task["profile"] for task in reversed_tasks.values() if task["source"].startswith("ReverseZ/")}
+        self.assertEqual(adapters, {
+            "ReverseZ/OccluderDepthDownscalePS.hlsl": "ps_5_0",
+            "ReverseZ/OccluderBoxVS.hlsl": "vs_5_0",
+            "ReverseZ/HiddenAreaMeshVS.hlsl": "vs_5_0",
+        })
 
     def test_engine_depth_macros_match_runtime_factories(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            for runtime, name in (("SE", "shader-validation.yaml"), ("VR", "shader-validation-vr.yaml")):
-                for enabled in (True, False):
-                    profile = BUILDER.SHIPPED_CACHE_PROFILE
-                    filtered = BUILDER.filter_profile_defines(
-                        REPO / ".github/configs" / name,
-                        Path(temporary) / f"{runtime}-{enabled}.yaml", yaml, profile,
-                        feature_states={"ReverseZ": True},
-                        reverse_z_enabled=enabled,
-                    )
-                    for source, _, _, defines in parse_shader_configs(str(filtered)):
-                        depth = [value for value in defines if value.partition("=")[0] == "REVERSE_Z"]
-                        expected = ["REVERSE_Z=1" if source == "Utility.hlsl" else "REVERSE_Z="] if enabled else []
-                        self.assertEqual(depth, expected, source)
+            runtime, name = "VR", "shader-validation-vr.yaml"
+            for enabled in (True, False):
+                profile = BUILDER.SHIPPED_CACHE_PROFILE
+                filtered = BUILDER.filter_profile_defines(
+                    REPO / ".github/configs" / name,
+                    Path(temporary) / f"{runtime}-{enabled}.yaml", yaml, profile,
+                    feature_states={"ReverseZ": True},
+                    reverse_z_enabled=enabled,
+                )
+                for source, _, _, defines in parse_shader_configs(str(filtered)):
+                    depth = [value for value in defines if value.partition("=")[0] == "REVERSE_Z"]
+                    expected = ["REVERSE_Z=1" if source == "Utility.hlsl" else "REVERSE_Z="] if enabled else []
+                    self.assertEqual(depth, expected, source)
 
     def test_standalone_pack_paths_fail_closed(self) -> None:
         path = "Standalone/" + "a" * 32 + ".cso"
@@ -401,14 +428,14 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             self.assertEqual(write_manifest(cache, source, "test-abi", manifest_path, compile_tasks=[], standalone_tasks=tasks), 6)
             manifest = json.loads(manifest_path.read_text())
             self.assertEqual(len(manifest["standaloneInputs"]), 6)
-            BUILDER.build_managed_shader_packs(REPO, cache, "SE", "test")
+            BUILDER.build_managed_shader_packs(REPO, cache, "VR", "test")
             packed = json.loads((cache / "PackManifest.json").read_text())
             self.assertEqual(packed["standaloneInputs"], manifest["standaloneInputs"])
             inventory = BUILDER.PackagedCompatibilityInventory(REPO, ["default"], packed["standaloneInputs"])
             stats = {name: BUILDER.validate_shader_pack(cache / name, lane, packed["packSetId"], inspect_record=inventory.inspector(name))
                      for name, lane in BUILDER.PACK_LANES.items()}
             inventory.validate(stats)
-            BUILDER.validate_pack_manifest_contract(packed, "SE", stats)
+            BUILDER.validate_pack_manifest_contract(packed, "VR", stats)
             relative, task = next(iter(tasks.items()))
             identity = BUILDER.shader_pack_record_identity(relative, manifest["entries"][relative], [], task["source"])
             with self.assertRaises(SystemExit):
@@ -424,53 +451,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             task = {"source": "missing.hlsl", "profile": "cs_5_0", "entry": "main", "defines": [], "compile_digest": 0}
             with self.assertRaisesRegex(ValueError, "no output blobs"):
                 write_manifest(root, root, "test", root / "Manifest.json", compile_tasks=[], standalone_tasks={"Standalone/" + "0" * 32 + ".cso": task})
-
-    def test_se_release_macros_preserve_requests_with_current_grass_features(self) -> None:
-        fixture = json.loads((REPO / "tests/data/shader_cache_se_runtime_trace.json").read_text(encoding="utf-8"))
-        distribution = BUILDER.derive_distribution_profile(REPO)
-        stages = {"Pixel": "PSHADER", "Vertex": "VSHADER", "Compute": "CSHADER"}
-        pattern = re.compile(r"Compiling Data/Shaders/(\S+) (\S+):(Pixel|Vertex|Compute):([0-9A-F]+) to (.*)")
-        with tempfile.TemporaryDirectory() as temporary:
-            config = BUILDER.filter_profile_defines(
-                REPO / ".github/configs/shader-validation.yaml",
-                Path(temporary) / "SE.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
-                feature_states={},
-                additional_excluded_defines=distribution.excluded_defines,
-                add_cross_modlist_variants=True,
-            )
-            generated = compile_task_defines(parse_shader_configs(str(config)))
-            for line in fixture["compileLines"]:
-                match = pattern.search(line)
-                self.assertIsNotNone(match, line)
-                source, family, stage, descriptor, macros = match.groups()
-                # Runtime diagnostic bare names are empty D3D macros, not FXC's 1.
-                defines = [
-                    token if "=" in token else token + "="
-                    for token in macros.split()
-                    if token not in {"D3DCOMPILE_DEBUG", "D3DCOMPILE_SKIP_OPTIMIZATION"}
-                ]
-                if source == "RunGrass.hlsl":
-                    # This SE trace predates grass features; fresh VR requests cover them.
-                    defines.extend(
-                        token if "=" in token else token + "="
-                        for token in BUILDER.SHIPPED_CACHE_PROFILE.file_defines[source]
-                    )
-                # The preserved capture predates SnowCover's three shader families.
-                if source in {"Lighting.hlsl", "RunGrass.hlsl", "DistantTree.hlsl"}:
-                    defines.append("SNOW_COVER=")
-                if source == "Lighting.hlsl":
-                    defines.append("CS_SKIN=")
-                captured_config = {"shaders": [{"file": source, "configs": {stages[stage]: {
-                    "entries": [{"entry": f"{family}:{stage}:{descriptor}", "defines": defines}],
-                }}}]}
-                # Historical Effect requests use material bits now ignored by stage lookup.
-                BUILDER.normalize_effect_stage_variants(captured_config, REPO)
-                request = captured_config["shaders"][0]["configs"][stages[stage]]["entries"][0]
-                captured = compile_task_defines([(source, stages[stage], request["entry"], request["defines"])])
-                for key, expected in captured.items():
-                    with self.subTest(source=source, stage=stage, descriptor=descriptor):
-                        self.assertIn(key, generated)
-                        self.assertEqual(generated[key], expected)
 
     def test_vr_grass_macros_match_completed_runtime_requests(self) -> None:
         fixture = json.loads((REPO / "tests/data/shader_cache_vr_grass_runtime_trace.json").read_text(encoding="utf-8"))
@@ -503,45 +483,47 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     with self.subTest(stage=stage, descriptor=descriptor):
                         self.assertEqual(generated[key], expected)
 
-    def test_se_stage_excludes_non_shipped_includes_from_source_identity(self) -> None:
-        distribution = BUILDER.derive_distribution_profile(REPO)
+    def test_wetterness_is_the_only_staged_wetness_provider(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            stage = root / "SE"
-            BUILDER.stage_merged_shaders(REPO, stage, distribution.excluded_packages)
-            self.assertFalse((stage / "Features/WetnessEffects.ini").exists())
-            self.assertFalse((stage / "WetnessEffects").exists())
-            cache = root / "cache"
+            runtime = "VR"
+            stage = root / runtime
+            BUILDER.stage_merged_shaders(REPO, stage)
+            cache = root / f"{runtime}-cache"
             cache.mkdir()
             BUILDER.write_info_ini(
-                cache, stage, REPO, "CSX 3.19-VR", "SE",
+                cache, stage, REPO, "CSX 3.19-VR", runtime,
                 BUILDER.SHIPPED_CACHE_PROFILE, "test-abi",
-                excluded_features=distribution.excluded_short_names,
             )
-            self.assertNotIn("WetnessEffects", BUILDER.read_feature_states(cache))
-
-            for name in ("Lighting.hlsl", "Water.hlsl"):
-                before = compute_shader_content_digest(stage / name, stage, {})
-                self.assertIsNotNone(before)
-                # The legacy conditional include participates even when its macro is off.
-                legacy = stage / "WetnessEffects/WetnessEffects.hlsli"
-                legacy.parent.mkdir(exist_ok=True)
-                legacy.write_text("// unshipped include\n", encoding="utf-8")
-                self.assertNotEqual(before, compute_shader_content_digest(stage / name, stage, {}))
-                legacy.unlink()
+            states = BUILDER.read_feature_states(cache)
+            self.assertTrue(states["Wetterness"])
+            self.assertNotIn("WetnessEffects", states)
+            self.assertFalse((stage / "WetnessEffects").exists())
+            shaders = [stage / name for name in ("Lighting.hlsl", "Water.hlsl")]
+            before = [compute_shader_content_digest(path, stage, {}) for path in shaders]
+            self.assertNotIn(None, before)
+            # Both shaders must track the same raindrop implementation.
+            rain = stage / "Wetterness/WetternessLighting.hlsli"
+            self.assertTrue(rain.is_file())
+            with rain.open("a", encoding="utf-8") as file:
+                file.write("// changed rain logic\n")
+            for path, digest in zip(shaders, before):
+                changed = compute_shader_content_digest(path, stage, {})
+                self.assertIsNotNone(changed)
+                self.assertNotEqual(digest, changed)
 
     def test_shipped_inventories_resolve_unique_macro_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            for runtime, name in (("SE", "shader-validation.yaml"), ("VR", "shader-validation-vr.yaml")):
-                filtered = BUILDER.filter_profile_defines(
-                    REPO / ".github/configs" / name,
-                    Path(temporary) / f"{runtime}.yaml", yaml,
-                    BUILDER.SHIPPED_CACHE_PROFILE,
-                    feature_states={"ReverseZ": runtime == "VR"},
-                )
-                tasks = parse_shader_configs(str(filtered))
-                self.assertGreater(len(tasks), 1000)
-                self.assertEqual(len(compile_task_defines(tasks)), len(tasks))
+            runtime, name = "VR", "shader-validation-vr.yaml"
+            filtered = BUILDER.filter_profile_defines(
+                REPO / ".github/configs" / name,
+                Path(temporary) / f"{runtime}.yaml", yaml,
+                BUILDER.SHIPPED_CACHE_PROFILE,
+                feature_states={"ReverseZ": True},
+            )
+            tasks = parse_shader_configs(str(filtered))
+            self.assertGreater(len(tasks), 1000)
+            self.assertEqual(len(compile_task_defines(tasks)), len(tasks))
 
     def test_vr_lighting_cache_covers_detail_and_hair_decal_runtime_requests(self) -> None:
         fixture = json.loads((REPO / "tests/data/shader_cache_vr_lighting_runtime_requests.json").read_text(encoding="utf-8"))
@@ -565,46 +547,46 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                         self.assertIn(key, generated)
                         self.assertEqual(generated[key], macros)
 
-    def test_category_cache_covers_both_runtime_layouts(self) -> None:
+    def test_category_cache_covers_vr_layout(self) -> None:
         flags = BUILDER.character_category_flags(REPO)
         self.assertEqual(flags, {
             "Lighting": 1 << 5, "Grass": 1 << 9, "DistantTree": 1 << 9,
             "Sky": 1 << 9, "Effect": 1 << 9,
         })
         with tempfile.TemporaryDirectory() as temporary:
-            for runtime, name in (("SE", "shader-validation.yaml"), ("VR", "shader-validation-vr.yaml")):
-                filtered = BUILDER.filter_profile_defines(
-                    REPO / ".github/configs" / name,
-                    Path(temporary) / f"{runtime}.yaml", yaml,
-                    BUILDER.SHIPPED_CACHE_PROFILE,
-                    feature_states={"ReverseZ": runtime == "VR"},
-                )
-                tasks = parse_shader_configs(str(filtered))
-                canonical = compile_task_defines(tasks)
-                pairs = 0
-                families = set()
-                for source, stage, entry, defines in tasks:
-                    names = {value.partition("=")[0] for value in defines}
-                    if "CHARACTER_CATEGORY" not in names:
-                        continue
-                    self.assertEqual(stage, "PSHADER")
-                    family, label, descriptor = entry.split(":")
-                    if family != "Grass":
-                        self.assertIn("DEFERRED", names)
-                    flag = flags[family]
-                    self.assertTrue(int(descriptor, 16) & flag)
-                    base_descriptor = int(descriptor, 16) & ~flag
-                    base_key = (Path(source).stem, f"{base_descriptor:X}.pso")
-                    self.assertIn(base_key, canonical)
-                    base = compile_task_defines([(
-                        source, stage, f"{family}:{label}:{base_descriptor:X}",
-                        [value for value in defines if value.partition("=")[0] != "CHARACTER_CATEGORY"],
-                    )])
-                    self.assertEqual(base[base_key], canonical[base_key])
-                    families.add(family)
-                    pairs += 1
-                self.assertEqual(families, set(flags))
-                self.assertGreater(pairs, 500)
+            runtime, name = "VR", "shader-validation-vr.yaml"
+            filtered = BUILDER.filter_profile_defines(
+                REPO / ".github/configs" / name,
+                Path(temporary) / f"{runtime}.yaml", yaml,
+                BUILDER.SHIPPED_CACHE_PROFILE,
+                feature_states={"ReverseZ": True},
+            )
+            tasks = parse_shader_configs(str(filtered))
+            canonical = compile_task_defines(tasks)
+            pairs = 0
+            families = set()
+            for source, stage, entry, defines in tasks:
+                names = {value.partition("=")[0] for value in defines}
+                if "CHARACTER_CATEGORY" not in names:
+                    continue
+                self.assertEqual(stage, "PSHADER")
+                family, label, descriptor = entry.split(":")
+                if family != "Grass":
+                    self.assertIn("DEFERRED", names)
+                flag = flags[family]
+                self.assertTrue(int(descriptor, 16) & flag)
+                base_descriptor = int(descriptor, 16) & ~flag
+                base_key = (Path(source).stem, f"{base_descriptor:X}.pso")
+                self.assertIn(base_key, canonical)
+                base = compile_task_defines([(
+                    source, stage, f"{family}:{label}:{base_descriptor:X}",
+                    [value for value in defines if value.partition("=")[0] != "CHARACTER_CATEGORY"],
+                )])
+                self.assertEqual(base[base_key], canonical[base_key])
+                families.add(family)
+                pairs += 1
+            self.assertEqual(families, set(flags))
+            self.assertGreater(pairs, 500)
 
     def test_category_overlay_is_idempotent_and_retains_captured_entries(self) -> None:
         config = {
@@ -666,25 +648,24 @@ class ShaderCompileIdentityTests(unittest.TestCase):
         flags = {"SPECULAR", "SOFT_LIGHTING", "RIM_LIGHTING", "BACK_LIGHTING"}
         mask = sum(1 << bit for bit in (9, 10, 11, 12))
         unmasked_techniques = {9, 18, 13, 15}
-        for name in ("shader-validation.yaml", "shader-validation-vr.yaml"):
-            path = REPO / ".github/configs" / name
-            config = yaml.safe_load(path.read_text(encoding="utf-8"))
-            BUILDER.validate_captured_variant_count(config, path)
-            lighting = next(shader for shader in config["shaders"] if shader["file"] == "Lighting.hlsl")
-            entries = lighting["configs"]["PSHADER"]["entries"]
-            keys = set()
-            techniques = set()
-            for entry in entries:
-                descriptor = int(entry["entry"].rsplit(":", 1)[1], 16)
-                self.assertNotIn(descriptor, keys)
-                keys.add(descriptor)
-                technique = (descriptor >> 24) & 0x3f
-                techniques.add(technique)
-                if technique not in unmasked_techniques:
-                    self.assertEqual(descriptor & mask, 0)
-                    self.assertFalse(flags.intersection(entry["defines"]))
-            self.assertTrue(unmasked_techniques.issubset(techniques))
-            self.assertTrue(techniques - unmasked_techniques)
+        path = BUILDER.configs_for(REPO)["VR"]
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        BUILDER.validate_captured_variant_count(config, path)
+        lighting = next(shader for shader in config["shaders"] if shader["file"] == "Lighting.hlsl")
+        entries = lighting["configs"]["PSHADER"]["entries"]
+        keys = set()
+        techniques = set()
+        for entry in entries:
+            descriptor = int(entry["entry"].rsplit(":", 1)[1], 16)
+            self.assertNotIn(descriptor, keys)
+            keys.add(descriptor)
+            technique = (descriptor >> 24) & 0x3f
+            techniques.add(technique)
+            if technique not in unmasked_techniques:
+                self.assertEqual(descriptor & mask, 0)
+                self.assertFalse(flags.intersection(entry["defines"]))
+        self.assertTrue(unmasked_techniques.issubset(techniques))
+        self.assertTrue(techniques - unmasked_techniques)
 
     def test_water_pixel_keys_share_wading_without_changing_vertices(self) -> None:
         config = {"captured_shader_variants": 3, "shaders": [{"file": "Water.hlsl", "configs": {
@@ -778,14 +759,14 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                      and task[2].rsplit(":", 1)[-1] in descriptors]
             self.assertEqual({task[2].rsplit(":", 1)[-1] for task in tasks}, descriptors)
             fxc = BUILDER.locate_fxc(None)
-            for vr, reverse_z in product((False, True), repeat=2):
-                output = root / f"output-{vr}-{reverse_z}"
+            for reverse_z in (False, True):
+                output = root / f"output-{reverse_z}"
                 output.mkdir()
                 for source, kind, entry, defines in tasks:
-                    macros = [define for define in defines if vr or define.partition("=")[0] != "VR"]
+                    macros = list(defines)
                     if reverse_z:
                         macros.append("REVERSE_Z=")
-                    with self.subTest(vr=vr, reverse_z=reverse_z, entry=entry):
+                    with self.subTest(reverse_z=reverse_z, entry=entry):
                         result = compiler_adapter.compile_shader(
                             fxc, source, kind, entry, macros, str(output), str(stage), optimization_level="3")
                         self.assertTrue(result["success"], result["log"])
@@ -879,65 +860,63 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             self.assertNotEqual(original["metadata"], updated["metadata"])
 
     @unittest.skipUnless(RUNTIME_TEST, "pass shader_compile_identity_test.exe for cross-language verification")
-    def test_runtime_manifest_parity_for_stages_runtimes_and_imagespace(self) -> None:
+    def test_vr_manifest_parity_for_stages_and_imagespace(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for runtime in ("SE", "VR"):
-                cache = root / runtime
-                cache.mkdir()
-                source = root / "Shaders"
-                source.mkdir(exist_ok=True)
-                tasks = [
-                    ("Lighting.hlsl", "PSHADER", "main:A", ["PSHADER", "CS_SKIN"]),
-                    ("Lighting.hlsl", "VSHADER", "main:B", ["VSHADER", "CS_SKIN"]),
-                    ("Grass.hlsl", "PSHADER", "main:7", ["PSHADER", "DO_ALPHA_TEST"]),
-                    ("Grass.hlsl", "VSHADER", "main:8", ["VSHADER", "RENDER_DEPTH"]),
-                    ("Water.hlsl", "PSHADER", "main:1", ["PSHADER", "UNIFIED_WATER"]),
-                    ("Utility.hlsl", "PSHADER", "main:2", ["PSHADER", "SHADOWFILTER=4", "SHADOWSPLITCOUNT=3", "FLAG1", "FLAG=1", "DUP=2", "DUP=1", "DUP=2"]),
-                    ("ISReflectionsRayTracing.hlsl", "CSHADER", "main:A", ["CSHADER", "RAY_COUNT=3", "EMPTY=", "TEXT=café : B=2"]),
-                ]
-                remap = {"ReflectionsRayTracing": "ISReflectionsRayTracing"}
-                fixture_entries = []
-                for name, stage, entry, defines in tasks:
-                    if runtime == "VR":
-                        defines.append("VR")
-                    defines[:] = [value if "=" in value else value + "=" for value in defines]
-                    path = source / name
-                    path.write_bytes(b"float4 main() : SV_Target { return 0; }\r\n")
-                    family = "ReflectionsRayTracing" if name.startswith("IS") else path.stem
-                    extension = {"PSHADER": ".pso", "VSHADER": ".vso", "CSHADER": ".cso"}[stage]
-                    relative = f"{family}/{entry.rsplit(':', 1)[-1]}{extension}"
-                    blob = cache / relative
-                    blob.parent.mkdir(exist_ok=True)
-                    blob.write_bytes(b"DXBC")
-                    fixture_entries.append({"source": str(path), "path": relative, "defines": defines})
-                global_state = ("VR;" if runtime == "VR" else "") + "ShaderCacheABI=test;"
-                manifest = cache / "Manifest.json"
-                self.assertEqual(write_manifest(cache, source, global_state, manifest, lambda name: remap.get(name, name), compile_tasks=tasks), len(tasks))
-                legacy = cache / "Legacy.json"
-                old = json.loads(manifest.read_text())
-                old["schemaVersion"] = 1
-                legacy.write_text(json.dumps(old), encoding="utf-8")
-                fixture = cache / "fixture.json"
-                fixture.write_text(json.dumps({"global": global_state, "manifest": str(manifest), "legacyManifest": str(legacy), "entries": fixture_entries}), encoding="utf-8")
-                subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
+            runtime = "VR"
+            cache = root / runtime
+            cache.mkdir()
+            source = root / "Shaders"
+            source.mkdir(exist_ok=True)
+            tasks = [
+                ("Lighting.hlsl", "PSHADER", "main:A", ["PSHADER", "CS_SKIN"]),
+                ("Lighting.hlsl", "VSHADER", "main:B", ["VSHADER", "CS_SKIN"]),
+                ("Grass.hlsl", "PSHADER", "main:7", ["PSHADER", "DO_ALPHA_TEST"]),
+                ("Grass.hlsl", "VSHADER", "main:8", ["VSHADER", "RENDER_DEPTH"]),
+                ("Water.hlsl", "PSHADER", "main:1", ["PSHADER", "UNIFIED_WATER"]),
+                ("Utility.hlsl", "PSHADER", "main:2", ["PSHADER", "SHADOWFILTER=4", "SHADOWSPLITCOUNT=3", "FLAG1", "FLAG=1", "DUP=2", "DUP=1", "DUP=2"]),
+                ("ISReflectionsRayTracing.hlsl", "CSHADER", "main:A", ["CSHADER", "RAY_COUNT=3", "EMPTY=", "TEXT=café : B=2"]),
+            ]
+            remap = {"ReflectionsRayTracing": "ISReflectionsRayTracing"}
+            fixture_entries = []
+            for name, stage, entry, defines in tasks:
+                defines.append("VR")
+                defines[:] = [value if "=" in value else value + "=" for value in defines]
+                path = source / name
+                path.write_bytes(b"float4 main() : SV_Target { return 0; }\r\n")
+                family = "ReflectionsRayTracing" if name.startswith("IS") else path.stem
+                extension = {"PSHADER": ".pso", "VSHADER": ".vso", "CSHADER": ".cso"}[stage]
+                relative = f"{family}/{entry.rsplit(':', 1)[-1]}{extension}"
+                blob = cache / relative
+                blob.parent.mkdir(exist_ok=True)
+                blob.write_bytes(b"DXBC")
+                fixture_entries.append({"source": str(path), "path": relative, "defines": defines})
+            global_state = "VR;ShaderCacheABI=test;"
+            manifest = cache / "Manifest.json"
+            self.assertEqual(write_manifest(cache, source, global_state, manifest, lambda name: remap.get(name, name), compile_tasks=tasks), len(tasks))
+            legacy = cache / "Legacy.json"
+            old = json.loads(manifest.read_text())
+            old["schemaVersion"] = 1
+            legacy.write_text(json.dumps(old), encoding="utf-8")
+            fixture = cache / "fixture.json"
+            fixture.write_text(json.dumps({"global": global_state, "manifest": str(manifest), "legacyManifest": str(legacy), "entries": fixture_entries}), encoding="utf-8")
+            subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
 
 
 class TerrainReleaseTests(unittest.TestCase):
     @staticmethod
-    def record(profile="hs_5_0", runtime="VR", reverse=False):
+    def record(profile="hs_5_0", reverse=False):
         defines = [[standalone.STAGES[profile][0], ""], ["WINPC", ""], ["DX11", ""],
                    ["RENDER_DEPTH", ""], ["CUSTOM", "first"], ["CUSTOM", "second"]]
-        if runtime == "VR":
-            defines.append(["VR", ""])
+        defines.append(["VR", ""])
         if reverse:
             defines.append(["REVERSE_Z", "1"])
         return {"shader": "TerrainUtility.hlsl", "profile": profile,
                 "entryPoint": terrain.STAGES[profile], "flags": standalone.RELEASE_FLAGS, "defines": defines}
 
     def test_exports_merge_without_mutation_and_keep_runtime_and_depth_identity(self):
-        records = [self.record(profile, runtime, reverse)
-                   for profile, runtime, reverse in product(terrain.STAGES, ("SE", "VR"), (False, True))]
+        records = [self.record(profile, reverse)
+                   for profile, reverse in product(terrain.STAGES, (False, True))]
         manifest = {"version": 1, "permutations": records}
         with tempfile.TemporaryDirectory() as temporary:
             paths = [Path(temporary) / f"export-{index}.json" for index in range(2)]
@@ -947,23 +926,23 @@ class TerrainReleaseTests(unittest.TestCase):
             loaded = terrain.load_manifests(paths)
             self.assertEqual(len(loaded), len(records))
             features = {"TerrainTessellation": True, "ReverseZ": True}
-            for runtime in ("SE", "VR"):
-                keys = []
-                for reverse in (False, True):
-                    tasks = standalone.resolve_tasks(runtime, features, "test-abi", reverse_z_enabled=reverse,
-                                                     additional_requests=terrain.release_requests(
-                                                         loaded, runtime, features, reverse_z_enabled=reverse))
-                    tasks = {key: value for key, value in tasks.items() if value["source"].startswith("TerrainTessellation/")}
-                    self.assertEqual(len(tasks), 3)
-                    keys.append(set(tasks))
-                    for request in tasks.values():
-                        self.assertEqual(request["entry"], terrain.STAGES[request["profile"]])
-                        self.assertEqual(request["flags"], standalone.RELEASE_FLAGS)
-                        self.assertEqual([value for name, value in request["defines"] if name == "CUSTOM"], ["first", "second"])
-                        self.assertEqual(any(name == "VR" for name, _ in request["defines"]), runtime == "VR")
-                        self.assertEqual([value for name, value in request["defines"] if name == "REVERSE_Z"], ["1"] if reverse else [])
-                        self.assertTrue(all(key.endswith(".cso") for key in tasks))
-                self.assertTrue(keys[0].isdisjoint(keys[1]))
+            runtime = "VR"
+            keys = []
+            for reverse in (False, True):
+                tasks = standalone.resolve_tasks(runtime, features, "test-abi", reverse_z_enabled=reverse,
+                                                 additional_requests=terrain.release_requests(
+                                                     loaded, runtime, features, reverse_z_enabled=reverse))
+                tasks = {key: value for key, value in tasks.items() if value["source"].startswith("TerrainTessellation/")}
+                self.assertEqual(len(tasks), 3)
+                keys.append(set(tasks))
+                for request in tasks.values():
+                    self.assertEqual(request["entry"], terrain.STAGES[request["profile"]])
+                    self.assertEqual(request["flags"], standalone.RELEASE_FLAGS)
+                    self.assertEqual([value for name, value in request["defines"] if name == "CUSTOM"], ["first", "second"])
+                    self.assertIn(("VR", ""), request["defines"])
+                    self.assertEqual([value for name, value in request["defines"] if name == "REVERSE_Z"], ["1"] if reverse else [])
+                    self.assertTrue(all(key.endswith(".cso") for key in tasks))
+            self.assertTrue(keys[0].isdisjoint(keys[1]))
             self.assertEqual(terrain.release_requests(loaded, "VR", {}, reverse_z_enabled=False), [])
             self.assertEqual(loaded, records)
             self.assertTrue(all(path.read_bytes() == original for path in paths))

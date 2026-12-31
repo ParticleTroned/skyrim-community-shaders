@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <iostream>
 
+#include "Features/Upscaling/VRRenderScaleTypes.h"
+
 struct FidelityFX
 {
 #include "fsr_sdk_versions.h"

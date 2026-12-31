@@ -2,24 +2,27 @@
 #include "Menu/SettingsPage.h"
 
 #include <DirectXTex.h>
-#include <pystring/pystring.h>
+#include <charconv>
+#include <utility>
 
 #include "GpuPass.h"
 #include "SkySync.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/Game.h"
+#include "Utils/StringUtils.h"
 
 namespace
 {
 	// Heightmaps are keyed by the worldspace that provides the land data.
-	RE::TESWorldSpace* GetLandWorldspace()
+	std::string_view GetLandWorldspaceID()
 	{
 		auto* tes = globals::game::tes;
 		auto* worldspace = tes ? tes->GetRuntimeData2().worldSpace : nullptr;
 		while (worldspace && worldspace->parentWorld && worldspace->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLandData))
 			worldspace = worldspace->parentWorld;
-		return worldspace;
+		const auto* id = worldspace ? worldspace->GetFormEditorID() : nullptr;
+		return id ? id : "";
 	}
 }
 
@@ -56,16 +59,18 @@ void TerrainShadows::DrawSettings()
 	if (page.Is("diagnostics")) {
 		std::string curr_worldspace = "N/A";
 		std::string curr_worldspace_name = "N/A";
-		auto tes = RE::TES::GetSingleton();
+		auto tes = globals::game::tes;
 		if (tes) {
 			auto worldspace = tes->GetRuntimeData2().worldSpace;
 			if (worldspace) {
-				curr_worldspace = worldspace->GetFormEditorID();
-				curr_worldspace_name = worldspace->GetName();
+				if (const auto* id = worldspace->GetFormEditorID(); id && *id)
+					curr_worldspace = id;
+				if (const auto* name = worldspace->GetName(); name && *name)
+					curr_worldspace_name = name;
 			}
 		}
 		ImGui::TextUnformatted(fmt::format("Current worldspace: {} ({})", curr_worldspace, curr_worldspace_name).c_str());
-		ImGui::TextUnformatted(fmt::format("Has height map: {}", heightmaps.contains(curr_worldspace)).c_str());
+		ImGui::TextUnformatted(fmt::format("Has height map: {}", heightmaps.contains(GetLandWorldspaceID())).c_str());
 
 		ImGui::Separator();
 
@@ -110,90 +115,124 @@ void TerrainShadows::ClearShaderCache()
 	CompileComputeShaders();
 }
 
-void TerrainShadows::ParseHeightmapPath(std::filesystem::path p, bool xlodgen_style)
+void TerrainShadows::ParseHeightmapPath(const std::filesystem::path& path, bool xlodgenStyle)
 {
-	auto filename = p.filename();
-	if (filename.extension() != ".dds")
+	if (!path.native().ends_with(L".dds") || !path.native().contains(L".HeightMap."))
 		return;
-	logger::debug("Found dds: {}", filename.string());
 
-	auto splitstr = pystring::split(filename.stem().string(), ".");
-	if (splitstr.size() != (xlodgen_style ? 9 : 10)) {
-		logger::debug("{} has incorrect number ({}) of fields", filename.string(), splitstr.size());
+	const auto filename = Util::PathToUtf8(path.filename());
+	const auto separator = filename.find('.');
+	const std::string_view marker = xlodgenStyle ? ".Terrain.HeightMap." : ".HeightMap.";
+	if (!separator || separator == std::string::npos || !std::string_view(filename).substr(separator).starts_with(marker))
+		return;
+
+	const char* cursor = filename.data() + separator + marker.size();
+	const char* end = filename.data() + filename.size();
+	const auto read = [&](int& value) {
+		if (cursor != end && *cursor == '+') {
+			++cursor;
+			if (cursor == end || *cursor == '-')
+				return false;
+		}
+		const auto [next, error] = std::from_chars(cursor, end, value);
+		if (error != std::errc{} || next == end || *next != '.')
+			return false;
+		cursor = next + 1;
+		return true;
+	};
+
+	int west, south, east, north, low, high;
+	int black = -32767, white = 32767;
+	if (!read(west) || !read(south) || !read(east) || !read(north) ||
+		(!xlodgenStyle && (!read(black) || !read(white))) ||
+		!read(low) || !read(high) || std::string_view(cursor, end) != "dds") {
+		logger::debug("Ignoring malformed terrain height map '{}'", filename);
 		return;
 	}
 
-	bool middle_check = xlodgen_style ? ((splitstr[1] == "Terrain") && (splitstr[2] == "HeightMap")) : (splitstr[1] == "HeightMap");
-	if (middle_check) {
-		HeightMapMetadata metadata;
-		try {
-			if (xlodgen_style) {
-				metadata.worldspace = splitstr[0];
-				metadata.pos0.x = std::stoi(splitstr[3]) * 4096.f;
-				metadata.pos1.y = std::stoi(splitstr[4]) * 4096.f;
-				metadata.pos1.x = (std::stoi(splitstr[5]) + 1) * 4096.f;
-				metadata.pos0.y = (std::stoi(splitstr[6]) + 1) * 4096.f;
-				metadata.pos0.z = -32767 * 8.f;
-				metadata.pos1.z = 32767 * 8.f;
-				metadata.zRange.x = std::stoi(splitstr[7]) * 8.f;
-				metadata.zRange.y = std::stoi(splitstr[8]) * 8.f;
-			} else {
-				metadata.worldspace = splitstr[0];
-				metadata.pos0.x = std::stoi(splitstr[2]) * 4096.f;
-				metadata.pos1.y = std::stoi(splitstr[3]) * 4096.f;
-				metadata.pos1.x = (std::stoi(splitstr[4]) + 1) * 4096.f;
-				metadata.pos0.y = (std::stoi(splitstr[5]) + 1) * 4096.f;
-				metadata.pos0.z = std::stoi(splitstr[6]) * 8.f;
-				metadata.pos1.z = std::stoi(splitstr[7]) * 8.f;
-				metadata.zRange.x = std::stoi(splitstr[8]) * 8.f;
-				metadata.zRange.y = std::stoi(splitstr[9]) * 8.f;
-			}
-		} catch (std::exception& e) {
-			logger::debug("Failed to parse {}. Error: {}", filename.string(), e.what());
+	// Cell bounds are inclusive. Check the actual float ranges used as divisors.
+	HeightMapMetadata metadata{
+		.path = path,
+		.worldspace = filename.substr(0, separator),
+		.pos0 = { west * 4096.f, (north + 1.f) * 4096.f, black * 8.f },
+		.pos1 = { (east + 1.f) * 4096.f, south * 4096.f, white * 8.f },
+		.zRange = { low * 8.f, high * 8.f }
+	};
+	if (metadata.pos0.x >= metadata.pos1.x || metadata.pos0.y <= metadata.pos1.y ||
+		metadata.pos0.z >= metadata.pos1.z || metadata.zRange.x >= metadata.zRange.y) {
+		logger::debug("Ignoring invalid terrain height map bounds in '{}'", filename);
+		return;
+	}
+
+	auto [entry, inserted] = heightmaps.try_emplace(metadata.worldspace, std::move(metadata));
+	if (!inserted) {
+		if (entry->second.path == path)
 			return;
+		logger::warn("Multiple terrain height maps for '{}'. Using '{}' instead of '{}'.",
+			entry->first, Util::PathToUtf8(path), Util::PathToUtf8(entry->second.path));
+		entry->second = std::move(metadata);
+	}
+	logger::debug("Registered terrain height map '{}'", filename);
+}
+
+void TerrainShadows::DiscoverHeightmaps()
+{
+	namespace fs = std::filesystem;
+	const auto visit = [](const fs::path& directory, fs::file_type type, auto&& callback) {
+		std::error_code error;
+		for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+			std::error_code statusError;
+			const auto entryType = it->status(statusError).type();
+			if (statusError)
+				logger::warn("Cannot inspect terrain height map entry '{}': {}", Util::PathToUtf8(it->path()), statusError.message());
+			else if (entryType == type)
+				callback(it->path());
 		}
+		if (error && error != std::errc::no_such_file_or_directory)
+			logger::warn("Cannot scan terrain height maps in '{}': {}", Util::PathToUtf8(directory), error.message());
+	};
 
-		metadata.dir = p.parent_path().wstring();
-		metadata.filename = filename.string();
+	// Explicit custom maps take precedence over generated xLODGen maps.
+	visit(L"Data\\textures\\Terrain", fs::file_type::directory, [&](const fs::path& directory) {
+		visit(directory, fs::file_type::regular, [this](const fs::path& path) {
+			ParseHeightmapPath(path, true);
+		});
+	});
+	visit(L"Data\\textures\\heightmaps", fs::file_type::regular, [this](const fs::path& path) {
+		ParseHeightmapPath(path, false);
+	});
+	logger::info("Registered terrain height maps for {} worldspaces", heightmaps.size());
+}
 
-		if (heightmaps.contains(metadata.worldspace))
-			logger::warn("{} has more than one height maps!", metadata.worldspace);
-		heightmaps[metadata.worldspace] = metadata;
-
-		logger::info("{} loaded.", filename.string());
-	} else
-		logger::debug("{} has unknown type ({})", filename.string(), splitstr[1]);
+bool TerrainShadows::IsHeightMapReadyFor(std::string_view worldspace) const
+{
+	return cachedHeightmap && texHeightMap && texHeightMap->resource && texHeightMap->srv &&
+	       texHeightMap->desc.Width && texHeightMap->desc.Height &&
+	       cachedHeightmap->worldspace == worldspace;
 }
 
 void TerrainShadows::SetupResources()
 {
-	logger::debug("Listing xLODGen height maps...");
-	{
-		std::filesystem::path texture_dir{ L"Data\\textures\\Terrain\\" };
-		std::error_code ec;
-		for (auto const& dir_entry : std::filesystem::directory_iterator{ texture_dir, ec }) {
-			auto dir_path = dir_entry.path();
-			if (!std::filesystem::is_directory(dir_path))
-				continue;
+	// Render targets can be recreated while the same height map is still cached.
+	std::call_once(heightmapDiscovery, &TerrainShadows::DiscoverHeightmaps, this);
 
-			for (auto const& sub_dir_entry : std::filesystem::directory_iterator{ dir_path })
-				ParseHeightmapPath(sub_dir_entry.path(), true);
-		}
+	auto* device = globals::d3d::device;
+	if (resourceDevice != device) {
+		cachedHeightmap = nullptr;
+		texHeightMap.reset();
+		texShadowHeight.reset();
+		shadowUpdateCB.reset();
+		shadowUpdateProgram.Reset();
+		shadowHeightValid = false;
+		needPrecompute = false;
+		resourceRetryFrames = 0;
+		resourceFailureReported = false;
+		resourceDevice = device;
 	}
+	if (!device)
+		return;
 
-	logger::debug("Listing height maps...");
-	{
-		std::filesystem::path texture_dir{ L"Data\\textures\\heightmaps\\" };
-		std::error_code ec;
-		for (auto const& dir_entry : std::filesystem::directory_iterator{ texture_dir, ec })
-			ParseHeightmapPath(dir_entry.path(), false);
-	}
-
-	logger::debug("Creating constant buffers...");
-	{
-		shadowUpdateCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<ShadowUpdateCB>(), "TerrainShadows::UpdateCB");
-	}
-
+	shadowUpdateCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<ShadowUpdateCB>(), "TerrainShadows::UpdateCB");
 	CompileComputeShaders();
 }
 
@@ -214,10 +253,7 @@ ID3D11ComputeShader* TerrainShadows::GetShadowUpdateProgram()
 
 bool TerrainShadows::IsHeightMapReady()
 {
-	auto* worldspace = GetLandWorldspace();
-	return worldspace && cachedHeightmap && texHeightMap && texHeightMap->resource && texHeightMap->srv &&
-	       texHeightMap->desc.Width && texHeightMap->desc.Height &&
-	       cachedHeightmap->worldspace == worldspace->GetFormEditorID();
+	return cachedHeightmap && IsHeightMapReadyFor(GetLandWorldspaceID());
 }
 
 bool TerrainShadows::IsShadowMapReady()
@@ -252,27 +288,21 @@ TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
 
 void TerrainShadows::LoadHeightmap()
 {
-	auto* worldspace = GetLandWorldspace();
-	if (!worldspace)
+	const auto worldspace = GetLandWorldspaceID();
+	if (worldspace.empty() || IsHeightMapReadyFor(worldspace))
 		return;
 
-	std::string worldspace_name = worldspace->GetFormEditorID();
-	if (!heightmaps.contains(worldspace_name))  // no height map for that, but we don't remove cache
-		return;
-
-	if (IsHeightMapReady())
+	const auto entry = heightmaps.find(worldspace);
+	if (entry == heightmaps.end())
 		return;
 
 	auto device = globals::d3d::device;
 
 	logger::debug("Loading height map...");
 	{
-		auto& target_heightmap = heightmaps[worldspace_name];
-
+		const auto& target_heightmap = entry->second;
 		DirectX::ScratchImage image;
-		std::filesystem::path path{ target_heightmap.dir };
-		path /= target_heightmap.filename;
-		DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
+		DX::ThrowIfFailed(LoadFromDDSFile(target_heightmap.path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
 		winrt::com_ptr<ID3D11Resource> resource;
 		DX::ThrowIfFailed(CreateTexture(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), resource.put()));
 		Util::SetResourceName(resource.get(), "TerrainShadows::HeightMap");
@@ -290,7 +320,7 @@ void TerrainShadows::LoadHeightmap()
 		candidate->CreateSRV(srvDesc);
 		texHeightMap = std::move(candidate);
 
-		cachedHeightmap = &heightmaps[worldspace_name];
+		cachedHeightmap = &target_heightmap;
 	}
 
 	shadowUpdateIdx = 0;

@@ -697,9 +697,7 @@ namespace
 		Capabilities001 BuildCapabilities() const
 		{
 			Capabilities001 output;
-			output.runtime = globals::game::isVR ? RuntimeKind::kSkyrimVR :
-			                 REL::Module::IsAE() ? RuntimeKind::kSkyrimAE :
-			                                       RuntimeKind::kSkyrimSE;
+			output.runtime = RuntimeKind::kSkyrimVR;
 			output.capabilities =
 				kCapabilityInspection |
 				kCapabilityAtomicProfileMutation |
@@ -708,8 +706,7 @@ namespace
 				kCapabilityIdempotentCommands |
 				kCapabilityEventJournal |
 				kCapabilityFSRRuntimeSelection;
-			if (globals::game::isVR)
-				output.capabilities |= kCapabilityVRRenderScaleMode;
+			output.capabilities |= kCapabilityVRRenderScaleMode;
 
 			output.supportedMethodMask =
 				Bit(static_cast<std::uint32_t>(Method::kNone)) |
@@ -900,11 +897,6 @@ namespace
 				result.retryable = 1;
 				return evaluation;
 			}
-			if (!globals::game::isVR && a_request.target.renderScaleMode) {
-				evaluation.status = Status::kUnsupportedRuntime;
-				result.decision = PreflightDecision::kUnsupported;
-				return evaluation;
-			}
 
 			std::uint64_t observed = currentSnapshot.observedConditions;
 			if (!globals::features::upscaling.IsNeuralRenderingUpscalingProfileAllowed(
@@ -957,13 +949,10 @@ namespace
 					stableMatches)) {
 				result.decision = PreflightDecision::kNoChange;
 				result.admissionRoute = AdmissionRoute::kDirect;
-			} else if (globals::game::isVR) {
+			} else {
 				result.decision = PreflightDecision::kQueue;
 				if (result.admissionRoute == AdmissionRoute::kDirect)
 					result.admissionRoute = AdmissionRoute::kDeferredSafePoint;
-			} else {
-				result.decision = PreflightDecision::kApplySynchronously;
-				result.admissionRoute = AdmissionRoute::kDirect;
 			}
 			result.retryable = 0;
 			evaluation.status = Status::kSuccess;
@@ -1006,8 +995,7 @@ namespace
 			const auto method = FromAPI(operation.command.target.method);
 			const auto quality = static_cast<std::uint32_t>(operation.command.target.qualityMode);
 			const auto dlss = static_cast<std::uint32_t>(operation.command.target.dlssProfile);
-			if (globals::game::isVR &&
-				operation.command.purpose == RequestPurpose::kEnvironmentProfileTransition &&
+			if (operation.command.purpose == RequestPurpose::kEnvironmentProfileTransition &&
 				!upscaling.IsVRFpsStabilizerAPITransitionProfileAllowed(
 					method,
 					operation.command.target.renderScaleMode != 0,

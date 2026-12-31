@@ -15,7 +15,7 @@
 #pragma warning(push)
 #pragma warning(disable: 4324)
 
-/** Released skin lighting, detail normals and actor wetness for SE, AE and VR. */
+/** Released skin lighting, detail normals and actor wetness for Skyrim VR. */
 struct Skin : Feature
 {
 	std::string GetName() override { return "Advanced Skin"; }
@@ -23,7 +23,6 @@ struct Skin : Feature
 	std::string_view GetShaderDefineName() override { return "CS_SKIN"; }
 	std::string_view GetShaderCacheAbiVersion() override { return "4"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kCharacters; }
-	bool SupportsVR() override { return true; }
 	bool HasShaderDefine(RE::BSShader::Type a_type) override { return a_type == RE::BSShader::Type::Lighting; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;
 	void DrawSettings() override;

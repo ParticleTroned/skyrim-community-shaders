@@ -137,12 +137,10 @@ float2x2 getRotationMatrix(float noise)
 		uint sampleEyeIndex = eyeIndex;
 
 		if (any(screenPosSample < 0) || any(screenPosSample > 1)) {
-#ifdef VR
 			float3 worldSamplePos = FrameBuffer::ViewToWorld(viewSamplePos, true, eyeIndex);
 			screenPosSample = FrameBuffer::ViewToUV(FrameBuffer::WorldToView(worldSamplePos, true, 1 - eyeIndex), true, 1 - eyeIndex);
 			sampleEyeIndex = 1 - eyeIndex;
 			if (any(screenPosSample < 0) || any(screenPosSample > 1))
-#endif
 				continue;
 		}
 

@@ -39,7 +39,7 @@ namespace Test
 	};
 	struct Fixture
 	{
-		bool vr{ true }, transaction{}, published{}, engineFixInstalled{};
+		bool transaction{}, published{}, engineFixInstalled{};
 		std::uint32_t version{ 0x010400F0 };
 		long beginError{}, updateError{}, commitError{};
 		std::size_t failedAttach{}, unreadableSite{ 3 }, modifiedSite{ 3 };
@@ -143,7 +143,6 @@ namespace REL
 {
 	struct Module
 	{
-		static bool IsVR() { return Test::state.vr; }
 		static Module& get()
 		{
 			static Module module;
@@ -230,10 +229,6 @@ namespace Test
 	}
 	void Installation()
 	{
-		Reset();
-		state.vr = false;
-		Install();
-		Check(!installed && state.calls.empty() && state.ownershipQueries == 0);
 		Reset();
 		state.version = 0;
 		Install();

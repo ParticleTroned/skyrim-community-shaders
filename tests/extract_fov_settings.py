@@ -11,35 +11,42 @@ def extract(root, output):
     output.mkdir(parents=True, exist_ok=True)
     sources = {
         name: (root / "src" / name).read_text(encoding="utf-8-sig")
-        for name in ["Features/Upscaling.cpp", "Features/ScreenSpaceGI.cpp",
+        for name in ["Features/Upscaling/FoveationHost.cpp", "Features/Upscaling/Detail/Foveation.h",
+                     "Features/Upscaling/Foveation/SettingsUI.cpp", "Features/ScreenSpaceGI.cpp",
                      "Features/ScreenSpaceShadows.cpp", "Features/VR.cpp",
                      "MenuDevBenchBridge.cpp", "State.cpp"]
     }
-    upscaling_source = sources["Features/Upscaling.cpp"]
+    upscaling_source = sources["Features/Upscaling/Detail/Foveation.h"]
     bodies = [function(upscaling_source, "\tstruct FoveatedMaskProfileParams") + ";"]
-    for name, signatures in {
-        "Features/Upscaling.cpp": [
+    bodies.append("namespace ScreenSpaceGIDetail {\n" +
+                  function(sources["Features/ScreenSpaceGI.cpp"], "\tstruct FoveatedMask") +
+                  ";\n}\nusing ScreenSpaceGIDetail::FoveatedMask;\n")
+    bodies.extend(function(sources["Features/Upscaling/FoveationHost.cpp"], sig) for sig in [
             "\tfloat ClampFoveatedCenterScale(",
             "\tfloat ClampFoveatedCenterHorizontalScale(",
             "\tfloat ClampFoveatedMaskOffsetAdjustment(",
-            "\tFoveatedMaskProfileParams GetFoveatedMaskProfileParams(",
+    ])
+    for name, signatures in {
+        "Features/Upscaling/Detail/Foveation.h": [
+            "\tinline FoveatedMaskProfileParams GetFoveatedMaskProfileParams("],
+        "Features/Upscaling/FoveationHost.cpp": [
             "bool Upscaling::IsSharedFoveatedMaskActive()",
             "bool Upscaling::SetFoveatedUpscalingEnabled(",
             "float Upscaling::GetFoveatedBlendFalloff()",
             "bool Upscaling::SetFoveatedBlendCurve(",
+        ],
+        "Features/Upscaling/Foveation/SettingsUI.cpp": [
             "void Upscaling::DrawFoveatedBlendSettings()",
             "void Upscaling::DrawFoveatedCalibration()"],
         "Features/ScreenSpaceGI.cpp": [
-            "\tbool IsRuntimeFoveatedActive(",
-            "\tfloat GetUpscalingActiveSharedMaskScale()",
-            "\tfloat GetSharedUpscalingCenterMaskHorizontalScale()",
-            "\tfloat GetSharedUpscalingCenterMaskFeather()",
-            "\tstd::array<float2, 2> GetSharedUpscalingMaskOffsetsForSsgi()",
-            "\tfloat ResolveFoveatedSharedMaskScale(",
+            "\tFoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings,\n",
+            "\tFoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings, bool",
+            "\tFoveatedMask ResolveActiveSharedMask(",
             "\tvoid SyncResolvedSharedMaskScale(",
             "void ScreenSpaceGI::SetOCUEffectFoveationEnabled(",
             "void ScreenSpaceGI::DrawOCUEffectFoveationSettings()",
             "bool ScreenSpaceGI::IsRuntimeEnabled()",
+            "ScreenSpaceGIFoveation::Status ScreenSpaceGI::GetFoveationStatus() const",
             "void ScreenSpaceGI::SetFoveationEnabled(",
             "void ScreenSpaceGI::DrawFoveationSettings()"],
         "Features/ScreenSpaceShadows.cpp": [
@@ -54,9 +61,10 @@ def extract(root, output):
     bodies.extend(function(shadows, sig) for sig in [
         "\tFoveatedShadowState ResolveFoveatedShadowState(",
         "\tFoveatedCommon::DispatchBounds BuildFoveatedBounds("])
+    bodies.append(function(shadows, "bool ScreenSpaceShadows::IsFoveationActive() const"))
     bodies.append("void ScreenSpaceGI::UpdateFoveatedBounds() {\n"
-                  "const bool isVR = REL::Module::IsVR();\n"
-                  "const float centerScale = ResolveFoveatedSharedMaskScale(settings);\n"
+                  "const auto mask = ResolveActiveSharedMask(settings);\n"
+                  "const float centerScale = mask.scale;\n"
                   "const std::array<uint, 2> resolution{2000, 1000};\n"
                   + between(gi, "\tusing DispatchRect = CenterDispatchRect;",
                             "\tauto forEachCenterRect") + "}\n")
@@ -80,22 +88,47 @@ def extract(root, output):
                                r"data\.VRFoveationData0\s*=\s*\{\s*centerScale[^;]+;")
                   + "return data.VRFoveationData0[1]; }\n")
     bodies.append("float SsgiBufferFeather() {\n"
+                  "const auto a_mask = ResolveActiveSharedMask(globals::features::screenSpaceGI.settings);\n"
                   "struct { float CenterFullResMaskFeather = 0.0f; } data;\n"
                   + assignment(gi, r"data\.CenterFullResMaskFeather\s*=[^;]+;")
                   + "return data.CenterFullResMaskFeather; }\n")
-    bodies.append("std::array<float, 2> ShadowBufferFeathers(const FoveatedShadowState& foveatedState) {\n"
-                  "struct { float FoveatedData0[4]{}; } data, cbData;\n"
+    bodies.append("bool SsgiBufferResolved(const ScreenSpaceGI::Settings& settings) {\n"
+                  "const auto a_mask = ResolveActiveSharedMask(settings);\n"
+                  "struct { bool AOOutputResolved = false; } data;\n"
+                  + assignment(gi, r"data\.AOOutputResolved\s*=[^;]+;")
+                  + "return data.AOOutputResolved; }\n")
+    bodies.append("float ShadowRaymarchFeather(const FoveatedShadowState& foveatedState) {\n"
+                  "struct { float FoveatedData0[4]{}; } data;\n"
                   + assignment(shadows, r"\bdata\.FoveatedData0\[1\]\s*=[^;]+;")
-                  + assignment(shadows, r"\bcbData\.FoveatedData0\[1\]\s*=[^;]+;")
-                  + "return { data.FoveatedData0[1], cbData.FoveatedData0[1] }; }\n")
+                  + "return data.FoveatedData0[1]; }\n")
+    bodies.append("float ShadowRaymarchMode(const FoveatedShadowState& foveatedState) {\n"
+                  "struct { float FoveatedData0[4]{}; } data;\n"
+                  + assignment(shadows, r"\bdata\.FoveatedData0\[3\]\s*=[^;]+;")
+                  + "return data.FoveatedData0[3]; }\n")
+    bodies.append("FoveatedShadowState ShadowRaymarchCoverage(const ScreenSpaceShadows& shadows) {\n"
+                  "const auto& bendSettings = shadows.bendSettings;\n"
+                  "const bool enableStereoSync = shadows.enableStereoSync;\n"
+                  + assignment(function(shadows, "ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()"),
+                               r"const FoveatedShadowState foveatedState\s*=[^;]+;")
+                  + "return foveatedState; }\n")
+    shadow_header = (root / "src/Features/ScreenSpaceShadows.h").read_text(encoding="utf-8-sig")
+    bodies.append(function(shadow_header, "\tstruct alignas(16) StereoSyncCB") + ";")
+    stereo_sync = function(shadows, "void ScreenSpaceShadows::DrawStereoSync(")
+    bodies.append("StereoSyncCB ShadowStereoConstants(float2 resolution) {\n"
+                  + between(stereo_sync, "StereoSyncCB cbData{};", "stereoSyncCB->Update(cbData);")
+                  + "return cbData; }\n")
+    bodies.append("std::array<uint32_t, 2> ShadowStereoDispatch(float2 resolution) {\n"
+                  + assignment(stereo_sync, r"const uint32_t frameWidth\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t frameHeight\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t groupsX\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t groupsY\s*=[^;]+;")
+                  + "return { groupsX, groupsY }; }\n")
     vr = sources["Features/VR.cpp"]
     start = vr.index('\t\tdrawSection("Screen-Space Effects");')
     end = vr.index('\t\tdrawSection("Shader FOV");', start)
     bodies.append("void DrawScreenSpaceControls() {\n"
                   "auto& screenSpaceGI = globals::features::screenSpaceGI;\n"
                   "auto& screenSpaceShadows = globals::features::screenSpaceShadows;\n"
-                  "const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();\n"
-                  "const bool foveatedProfileActive = globals::features::upscaling.IsSharedFoveatedMaskActive();\n"
                   + vr[start:end] + "}\n")
     (output / "fov_under_test.h").write_text("\n".join(bodies), encoding="utf-8")
     defaults = []

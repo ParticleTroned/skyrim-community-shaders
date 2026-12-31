@@ -43,7 +43,7 @@ namespace
 	bool ViewCanSeeWater(float height, bool reversed)
 	{
 		const auto& camera = globals::game::frameBufferCached;
-		for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
+		for (uint32_t eye = 0; eye < 2u; ++eye) {
 			const auto origin = float4::Transform(float4(0, 0, 0, 1), camera.GetCameraViewInverse(eye).Transpose());
 			const auto relativeHeight = height - camera.GetCameraPosAdjust(eye).z - origin.z;
 			const auto inverse = camera.GetCameraViewProjInverse(eye).Transpose();
@@ -133,8 +133,7 @@ void WaterHorizonRenderer::SetupResources()
 		}
 		DX::ThrowIfFailed(globals::d3d::context->QueryInterface(__uuidof(ID3D11DeviceContext1), context1.put_void()));
 		std::vector<std::pair<const char*, const char*>> defines;
-		if (globals::game::isVR)
-			defines.emplace_back("VR", "1");
+		defines.emplace_back("VR", "1");
 		defines.emplace_back("VSHADER", "1");
 		vertexShader.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data/Shaders/WaterHorizon.hlsl", defines, "vs_5_0")));
 		defines.back() = { "PSHADER", "1" };
@@ -192,8 +191,7 @@ void WaterHorizonRenderer::SetupHazeResources()
 		auto* device = globals::d3d::device;
 		const auto segments = std::to_string(WaterHorizon::HazeSegments);
 		std::vector<std::pair<const char*, const char*>> defines{ { "HORIZON_HAZE", "1" }, { "HORIZON_HAZE_SEGMENTS", segments.c_str() } };
-		if (globals::game::isVR)
-			defines.emplace_back("VR", "1");
+		defines.emplace_back("VR", "1");
 		defines.emplace_back("VSHADER", "1");
 		hazeVertexShader.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data/Shaders/WaterHorizon.hlsl", defines, "vs_5_0")));
 		defines.back() = { "PSHADER", "1" };
@@ -378,7 +376,7 @@ void WaterHorizonRenderer::Draw(RE::BSShaderAccumulator* accumulator)
 		context->OMSetRenderTargets(static_cast<UINT>(output.size()), output.data(), REX::W32::AsReal(depth.views[0]));
 		ID3D11ShaderResourceView* inputs[] = { environment, opaqueDepth };
 		BindDrawState(inputs, viewport, false);
-		context->DrawInstanced(3, globals::game::isVR ? 2 : 1, 0, 0);
+		context->DrawInstanced(3, 2, 0, 0);
 		preparedAccumulator = accumulator;
 		preparedViewport = viewport;
 		lastDrawFrame = globals::state->frameCount;
@@ -432,6 +430,6 @@ void WaterHorizonRenderer::DrawHaze(RE::BSShaderAccumulator* accumulator)
 	context->OMSetRenderTargets(1, &colour, depth);
 	ID3D11ShaderResourceView* inputs[] = { nullptr, nullptr };
 	BindDrawState(inputs, preparedViewport, true);
-	context->DrawInstanced(WaterHorizon::HazeVertexCount, globals::game::isVR ? 2 : 1, 0, 0);
+	context->DrawInstanced(WaterHorizon::HazeVertexCount, 2, 0, 0);
 	lastHazeFrame = frame;
 }

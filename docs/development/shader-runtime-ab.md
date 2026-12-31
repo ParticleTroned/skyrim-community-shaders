@@ -33,8 +33,7 @@ Use a fresh launch with the repository's capture safety guards enabled.
 The capture must contain the target D3D11 pass and its inputs. A successful
 menu capture does not establish that a later in-game pass is available.
 
-Keep HDR and frame-generation off for this workflow unless the exact permutation
-under test requires them; interop/present paths can hide the D3D11 draw stream
+Keep HDR off unless the exact permutation under test requires it; interop/present paths can hide the D3D11 draw stream
 that the harness needs.
 
 ## Compile Baseline and Candidate

@@ -116,6 +116,12 @@ namespace globals
 			bool active = false;
 			bool ShouldBlockUpscaling() const { return active; }
 		} renderDoc;
+		struct LoadingStatus
+		{
+			bool visible = false;
+			const LoadingStatus& GetVRLoadingStatus() const { return *this; }
+			bool IsVisible() const { return visible; }
+		} upscaling;
 	}
 }
 
@@ -288,6 +294,10 @@ namespace
 		vr.settings.menuOverlayPath = VR::Settings::MenuOverlayPath::InScene;
 		if (!vr.ShouldUseInSceneOverlay() || !vr.CanOpenMenuFromWorld())
 			return false;
+		globals::features::upscaling.visible = true;
+		if (vr.ShouldUseInSceneOverlay() != (runtime != VRDetection::RuntimeType::SteamVR))
+			return false;
+		globals::features::upscaling.visible = false;
 		globals::features::renderDoc.active = true;
 		if (vr.ShouldUseInSceneOverlay() != (runtime != VRDetection::RuntimeType::SteamVR))
 			return false;

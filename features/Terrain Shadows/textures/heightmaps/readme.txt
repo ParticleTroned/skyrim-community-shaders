@@ -14,10 +14,13 @@ Data\textures\terrain\HeightMaps\
 xLODGen-style naming scheme:
 [worldspace editorID].Terrain.HeightMap.[West cell].[South cell].[East cell].[North cell].[z min].[z max].dds
 
-The loader scans Data\textures\terrain\ subdirectories first, then
-Data\textures\heightmaps\. If both locations contain a map for the same
-worldspace, the Data\textures\heightmaps\ entry replaces the terrain entry.
+Terrain Shadows scans for maps once per game session. Restart Skyrim VR
+after adding, removing or renaming files. A valid custom map here takes
+precedence over an xLODGen map for the same worldspace. CSX.log lists
+both paths and identifies which map was selected.
 
+- Use integers for all coordinates and heights. West and south cannot exceed east and north respectively.
+- z black must be below z white, and z min must be below z max.
 - The min/max cell coordinates are the actual cells that contain terrain height data.
 - All z values are actual z values divided by 8.
 - z black/white are the lowest and highest possible z value your texture might represent, i.e. the z values of pure black and pure white pixels.

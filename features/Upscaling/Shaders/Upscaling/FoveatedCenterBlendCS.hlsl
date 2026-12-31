@@ -17,7 +17,7 @@ cbuffer FoveatedCenterBlendCB : register(b0)
 	uint FinalLdrColorMode;
 	uint FullImage;
 	float BlendFalloff;
-	float4 CharacterMaskBounds;
+	float4 CharacterMaskBounds;  // Normalized character support, or output pixel bounds in mode 3.
 };
 
 Texture2D<float4> CenterColor : register(t0);
@@ -59,7 +59,15 @@ float4 PrepareFinalLdrModelColor(float4 modelColor, float4 originalColor)
 
 	float2 centerUV = (float2(localPos) + SourceOffset + 0.5) * InvSourceDim;
 	float4 centerColor = 0.0;
-	if (CharacterSelectionMode != 0) {
+	[branch] if (CharacterSelectionMode == 3u)
+	{
+		// Only select NR where the original clipped second dispatch owned the output.
+		[branch] if (all(outputPos >= uint2(CharacterMaskBounds.xy)) && all(outputPos < uint2(CharacterMaskBounds.zw)))
+			centerColor = CenterColor.SampleLevel(LinearSampler, centerUV, 0);
+		else centerColor = BaselineCenterColor.SampleLevel(LinearSampler, centerUV, 0);
+	}
+	else if (CharacterSelectionMode != 0)
+	{
 		// Character inputs share this integer texel grid. Filtering can pull
 		// unproduced ROI neighbours into an otherwise valid selected texel.
 		int3 sourcePos = int3(localPos + uint2(SourceOffset + 0.5), 0);
@@ -75,7 +83,9 @@ float4 PrepareFinalLdrModelColor(float4 modelColor, float4 originalColor)
 				neuralColor = PrepareFinalLdrModelColor(neuralColor, originalColor);
 			centerColor = lerp(baselineColor, neuralColor, characterWeight);
 		}
-	} else {
+	}
+	else
+	{
 		centerColor = CenterColor.SampleLevel(LinearSampler, centerUV, 0);
 		if (FinalLdrColorMode != 0)
 			centerColor = PrepareFinalLdrModelColor(centerColor, originalColor);

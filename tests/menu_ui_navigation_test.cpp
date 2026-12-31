@@ -97,10 +97,6 @@ struct PerformanceTuningRenderer
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = false;
-	}
 	struct Menu
 	{
 		bool IsEnabled = true;
@@ -222,8 +218,6 @@ try {
 	require(Execute("ui_status", "VR", "layout").at("visualsProfileUI") == VisualsProfileUIStatus(), "status includes the shared Visuals import/export state");
 	require(SettingsPage::selects == 0 && globals::menu->opens == 0, "status never queues navigation or opens the menu");
 	PerformanceTuningRenderer::busy = ImGui::popupOpen = false;
-	require(!Execute("select_tab", "VR", "layout").value("ok", false), "SE/AE rejects VR navigation");
-	globals::game::isVR = true;
 	require(Execute("select_tab", "VR", "layout").value("ok", false) && globals::menu->selected == "builtin:Settings" &&
 				SettingsPage::selectedPage == "Settings" && SettingsPage::selectedSection == "vr_menu",
 		"legacy VR menu requests select the cold destination and its host");
@@ -254,7 +248,7 @@ try {
 	ImGui::popupOpen = false;
 	globals::menu = nullptr;
 	require(!Execute("ui_status", "VR", "layout").value("ok", false), "missing menu services return a bounded failure");
-	std::cout << "Menu status, runtime gates, legacy routing and navigation ownership checks passed\n";
+	std::cout << "Menu status, VR routing and navigation ownership checks passed\n";
 } catch (const std::exception& error) {
 	std::cerr << error.what() << '\n';
 	return 1;

@@ -19,7 +19,7 @@ $stages = [Collections.Generic.List[object]]::new()
 $summary = [ordered]@{
     startedUtc = $started.ToString("o")
     repository = $repositoryRoot
-    configurePreset = "ALL"
+    configurePreset = "VR"
     buildPreset = "CSmain"
     configuration = "Release"
     verdict = "failed"
@@ -73,8 +73,8 @@ try {
     if ($cmakeVersion -match '^4\.3\.[01](?:-|$)') {
         throw "CMake 4.3.0/4.3.1 corrupts extracted declarations. Install CMake 4.3.5 or newer and select it on PATH."
     }
-    Invoke-ValidationStage "configure" $pwsh @("./tools/cmake.ps1", "--preset", "ALL", "-DBUILD_CONTROLLER_TESTS=ON", "-DBUILD_SHADER_TESTS=ON", "-DSKIP_RUNTIME_DOWNLOADS=OFF")
-    Copy-Item -LiteralPath "build/ALL/CMakeCache.txt" -Destination (Join-Path $recordRoot "CMakeCache.txt")
+    Invoke-ValidationStage "configure" $pwsh @("./tools/cmake.ps1", "--preset", "VR", "-DBUILD_CONTROLLER_TESTS=ON", "-DBUILD_SHADER_TESTS=ON", "-DSKIP_RUNTIME_DOWNLOADS=OFF")
+    Copy-Item -LiteralPath "build/VR/CMakeCache.txt" -Destination (Join-Path $recordRoot "CMakeCache.txt")
     $ctestEntry = @(Get-Content -LiteralPath (Join-Path $recordRoot "CMakeCache.txt") | Where-Object { $_ -match '^CMAKE_CTEST_COMMAND:INTERNAL=' })
     if ($ctestEntry.Count -ne 1) { throw "The configured build did not identify its CTest executable." }
     $ctest = $ctestEntry[0].Substring($ctestEntry[0].IndexOf('=') + 1)
@@ -84,9 +84,9 @@ try {
         throw "CMake and its configured CTest report different versions."
     }
     Invoke-ValidationStage "main-build" $pwsh @("./tools/cmake.ps1", "--build", "--preset", "CSmain", "--", "/m:1")
-    Invoke-ValidationStage "test-build" $pwsh @("./tools/cmake.ps1", "--build", "build/ALL", "--config", "Release", "--target", "controller_tests", "shader_tests", "--", "/m:1")
-    Invoke-ValidationStage "inventory" $ctest @("--test-dir", "build/ALL", "-C", "Release", "-N")
-    Invoke-ValidationStage "inventory-json" $ctest @("--test-dir", "build/ALL", "-C", "Release", "--show-only=json-v1")
+    Invoke-ValidationStage "test-build" $pwsh @("./tools/cmake.ps1", "--build", "build/VR", "--config", "Release", "--target", "controller_tests", "shader_tests", "--", "/m:1")
+    Invoke-ValidationStage "inventory" $ctest @("--test-dir", "build/VR", "-C", "Release", "-N")
+    Invoke-ValidationStage "inventory-json" $ctest @("--test-dir", "build/VR", "-C", "Release", "--show-only=json-v1")
     $inventory = Get-Content -LiteralPath (Join-Path $recordRoot "inventory-json.log") -Raw | ConvertFrom-Json
     $required = @(
         "StreamlineFrameTokenPublication", "VRRenderScaleAuthorityPolicy", "VRRenderScaleQualificationPolicy",
@@ -108,9 +108,9 @@ try {
     }
     $testFailure = $null
     try {
-        Invoke-ValidationStage "ctest" $ctest @("--test-dir", "build/ALL", "-C", "Release", "--output-on-failure", "--no-tests=error", "--timeout", "300", "--output-junit", (Join-Path $recordRoot "ctest.xml"))
+        Invoke-ValidationStage "ctest" $ctest @("--test-dir", "build/VR", "-C", "Release", "--output-on-failure", "--no-tests=error", "--timeout", "300", "--output-junit", (Join-Path $recordRoot "ctest.xml"))
     } catch { $testFailure = $_ }
-    Copy-Item -LiteralPath "build/ALL/Testing/Temporary/LastTest.log" -Destination (Join-Path $recordRoot "LastTest.log")
+    Copy-Item -LiteralPath "build/VR/Testing/Temporary/LastTest.log" -Destination (Join-Path $recordRoot "LastTest.log")
     if (Test-Path -LiteralPath (Join-Path $recordRoot "ctest.xml")) {
         [xml] $junit = Get-Content -LiteralPath (Join-Path $recordRoot "ctest.xml") -Raw
         $cases = @($junit.SelectNodes("/testsuite/testcase"))
@@ -125,12 +125,12 @@ try {
     if ($cases.Count -ne $inventory.tests.Count -or $failed -or $skipped) { throw "CTest did not execute and pass the complete inventory." }
 
     Invoke-ValidationStage "diff-check" $pwsh @("./tools/git.ps1", "diff", "--check")
-    Invoke-ValidationStage "manifest-verify" $python @("./tools/build_provenance.py", "verify", "--manifest", "build/ALL/Release/CSX.BuildManifest.json", "--artifact", "build/ALL/Release/CommunityShaders.dll")
-    Copy-Item -LiteralPath "build/ALL/Release/CSX.BuildManifest.json" -Destination (Join-Path $recordRoot "CSX.BuildManifest.json")
+    Invoke-ValidationStage "manifest-verify" $python @("./tools/build_provenance.py", "verify", "--manifest", "build/VR/Release/CSX.BuildManifest.json", "--artifact", "build/VR/Release/CommunityShaders.dll")
+    Copy-Item -LiteralPath "build/VR/Release/CSX.BuildManifest.json" -Destination (Join-Path $recordRoot "CSX.BuildManifest.json")
     $manifest = Get-Content -LiteralPath (Join-Path $recordRoot "CSX.BuildManifest.json") -Raw | ConvertFrom-Json
     $summary.buildId = $manifest.buildId
     if ($manifest.identity.toolchain.cmakeVersion -cne $cmakeVersion) { throw "The DLL manifest names a different CMake version." }
-    if ((Get-Item -LiteralPath "build/ALL/Release/CommunityShaders.dll").Length -ne $manifest.artifact.sizeBytes -or
+    if ((Get-Item -LiteralPath "build/VR/Release/CommunityShaders.dll").Length -ne $manifest.artifact.sizeBytes -or
         (Get-FileHash -LiteralPath $manifest.environment.compilerPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.identity.toolchain.compilerSha256) {
         throw "DLL size or compiler hash differs from the linked build manifest."
     }

@@ -10,7 +10,9 @@
 #include "LinearLighting.h"
 #include "LocationContext.h"
 #include "Menu/SettingsPage.h"
+#include "Upscaling.h"
 #include "Utils/UI.h"
+#include "VR.h"
 
 #include "Menu/ThemeManager.h"
 #include "Shadercache.h"
@@ -82,7 +84,6 @@ namespace
 	constexpr std::size_t kParticleLightCacheMaxEntries = static_cast<std::size_t>(MAX_LIGHTS) * 32u;
 	constexpr std::size_t kMaxQueuedParticleLights = static_cast<std::size_t>(MAX_LIGHTS) * 16u;
 	// StartGroupingAlphas has no capacity check; leave room for workers already past the guard.
-	constexpr std::uint32_t kAlphaGeometryGroupCapacityFlat = 512;
 	constexpr std::uint32_t kAlphaGeometryGroupCapacityVR = 1024;
 	constexpr std::uint32_t kAlphaGeometryGroupReserve = 64;
 	constexpr std::size_t kNiLightEngineReadSize = 0x174;
@@ -1501,8 +1502,7 @@ void LightLimitFix::SetupResources()
 	effectSpotlightUploadFailed = false;
 	effectSpotlights.reset();
 	auto screenSize = globals::state->screenSize;
-	if (REL::Module::IsVR())
-		screenSize.x *= .5;
+	screenSize.x *= .5;
 	clusterSize[0] = ((uint)screenSize.x + 63) / 64;
 	clusterSize[1] = ((uint)screenSize.y + 63) / 64;
 	clusterSize[2] = 32;
@@ -1860,9 +1860,8 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 
 	auto* activeNode = accumulator->GetRuntimeData().activeShadowSceneNode;
 	bool inWorld = activeNode == smState->shadowSceneNode[0];
-	const bool retainSceneLights = globals::game::isVR;
-	const auto* snapshot = retainSceneLights ? GetSceneLightSnapshot(activeNode) : nullptr;
-	if (retainSceneLights && !snapshot) {
+	const auto* snapshot = GetSceneLightSnapshot(activeNode);
+	if (!snapshot) {
 		ClearStrictLightData(strictLightDataTemp, false);
 		return;
 	}
@@ -1883,9 +1882,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 #endif
 	{
 		for (uint32_t i = 0; i < strictLightCount; i++) {
-			auto bsLight = a_pass->sceneLights[i + 1];
-			if (retainSceneLights)
-				bsLight = snapshot->Find(bsLight);
+			auto bsLight = snapshot->Find(a_pass->sceneLights[i + 1]);
 			if (!bsLight) {
 				continue;
 			}
@@ -1927,9 +1924,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 		strictLightDataTemp.NumStrictLights = outIndex;
 
 		for (uint32_t i = 0; i < shadowLightCount; i++) {
-			auto bsLight = a_pass->sceneLights[i + 1];
-			if (retainSceneLights)
-				bsLight = snapshot->Find(bsLight);
+			auto bsLight = snapshot->Find(a_pass->sceneLights[i + 1]);
 			if (!bsLight || !bsLight->IsShadowLight()) {
 				continue;
 			}
@@ -2550,7 +2545,7 @@ void LightLimitFix::Hooks::InstallAlphaGeometryGroupGuard()
 	constexpr std::uint8_t kReturnOpcode = 0xC3;
 	constexpr std::size_t kMovDwordImmediateSize = 10;
 
-	const auto clearFunction = REL::RelocationID(100856, 107646).address();
+	const auto clearFunction = REL::ID(100856).address();
 	const auto* code = reinterpret_cast<const std::uint8_t*>(clearFunction);
 	std::uint32_t immediate = 1;
 	std::int32_t displacement = 0;
@@ -2576,9 +2571,9 @@ void LightLimitFix::Hooks::InstallAlphaGeometryGroupGuard()
 
 	alphaGeometryGroupCount = reinterpret_cast<std::uint32_t*>(counterAddress);
 	alphaGeometryGroupLimit =
-		(globals::game::isVR ? kAlphaGeometryGroupCapacityVR : kAlphaGeometryGroupCapacityFlat) -
+		kAlphaGeometryGroupCapacityVR -
 		kAlphaGeometryGroupReserve;
-	if (const auto result = stl::detour_thunk<StartGroupingAlphas>(REL::RelocationID(100874, 107670));
+	if (const auto result = stl::detour_thunk<StartGroupingAlphas>(REL::ID(100874));
 		result != 0) {
 		alphaGeometryGroupCount = nullptr;
 		logger::error("[LLF] Failed to install StartGroupingAlphas guard ({})", result);
@@ -2593,15 +2588,11 @@ void LightLimitFix::Hooks::InstallAlphaGeometryGroupGuard()
 
 void LightLimitFix::Hooks::InstallVRNonShadowCasterLightFlagsGuard()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	// CalculateActiveNonShadowCasterLights reloads BSLight::light into RAX,
 	// then tests NiAVObject::flags without checking the refreshed pointer. The
 	// earlier ValidLight2 hook cannot close that time-of-check/time-of-use gap.
 	constexpr std::uint8_t expectedInstruction[] = { 0xF6, 0x80, 0x0C, 0x01, 0x00, 0x00, 0x01 };
-	const auto target = REL::RelocationID(100997, 107784).address() + 0x1F0;
+	const auto target = REL::ID(100997).address() + 0x1F0;
 	if (!MatchesInstructions(target, expectedInstruction)) {
 		logger::error("[LLF] VR non-shadow caster light flags guard not installed: unexpected instruction at 0x{:x}", target);
 		return;
@@ -2620,10 +2611,6 @@ void LightLimitFix::Hooks::InstallVRNonShadowCasterLightFlagsGuard()
 
 void LightLimitFix::Hooks::InstallVRSceneGraphCullingObjectGuard()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR scene-graph culling-object guard not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -2712,10 +2699,6 @@ void LightLimitFix::Hooks::InstallVRSceneGraphCullingObjectGuard()
 
 void LightLimitFix::Hooks::InstallVRShadowMapCameraGuard()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR shadow-map camera guard not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -2830,8 +2813,6 @@ void LightLimitFix::Hooks::InstallVRShadowMapCameraGuard()
 
 void LightLimitFix::Hooks::InstallVRShadowLightLifetimeGuard()
 {
-	if (!REL::Module::IsVR())
-		return;
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR shadow light lifetime guard not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -2880,8 +2861,6 @@ void LightLimitFix::Hooks::InstallVRShadowLightLifetimeGuard()
 
 void LightLimitFix::Hooks::InstallVRLightGeometryUnlinkGuard()
 {
-	if (!REL::Module::IsVR())
-		return;
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR light geometry unlink guard not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -2932,10 +2911,6 @@ void LightLimitFix::Hooks::InstallVRLightGeometryUnlinkGuard()
 
 void LightLimitFix::Hooks::InstallVRRoomLightCullingProcessGuards()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR room-light culling-process guards not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -3063,10 +3038,6 @@ void LightLimitFix::Hooks::InstallVRRoomLightCullingProcessGuards()
 
 void LightLimitFix::Hooks::InstallVRRoomLightEntryGuards()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR room-light entry guards not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -3192,10 +3163,6 @@ void LightLimitFix::Hooks::InstallVRRoomLightEntryGuards()
 
 void LightLimitFix::Hooks::InstallVREffectShaderLightGuards()
 {
-	if (!REL::Module::IsVR()) {
-		return;
-	}
-
 	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::error("[LLF] VR effect-shader light guards not installed: unsupported Skyrim VR runtime {}", REL::Module::get().version().string());
 		return;
@@ -3342,8 +3309,8 @@ void LightLimitFix::AddCachedParticleLights(
 		return;
 	}
 
-	static float& lightFadeStart = *reinterpret_cast<float*>(REL::RelocationID(527668, 414582).address());
-	static float& lightFadeEnd = *reinterpret_cast<float*>(REL::RelocationID(527669, 414583).address());
+	static float& lightFadeStart = *reinterpret_cast<float*>(REL::ID(527668).address());
+	static float& lightFadeEnd = *reinterpret_cast<float*>(REL::ID(527669).address());
 	const float3 luminanceWeights = float3(0.3f, 0.59f, 0.11f);
 
 	// NEW: hard distance cutoff for particle lights
@@ -3421,8 +3388,7 @@ void LightLimitFix::AddEffectSpotlight(RE::BSShadowLight* a_shadowLight, LightDa
 		       LightLimitFixDetail::TryBuildEffectSpotlight(a_data.shadowmapDescriptors[0].lightTransform.m,
 				   falloff, projection, a_light.effectSpotlightHalfFalloff);
 	};
-	const bool valid = globals::game::isVR ? readProjection(a_shadowLight->GetVRRuntimeData()) :
-	                                         readProjection(a_shadowLight->GetRuntimeData());
+	const bool valid = readProjection(a_shadowLight->GetVRRuntimeData());
 	if (valid) {
 		effectSpotlightScratch.push_back(projection);
 		// Zero means no cone; one-based indices keep ordinary light records zero-initialized.
@@ -3486,8 +3452,8 @@ void LightLimitFix::UpdateLights()
 		clearAndUpdate();
 		return;
 	}
-	const auto* snapshot = globals::game::isVR ? GetSceneLightSnapshot(shadowSceneNode) : nullptr;
-	if (globals::game::isVR && !snapshot) {
+	const auto* snapshot = GetSceneLightSnapshot(shadowSceneNode);
+	if (!snapshot) {
 		clearAndUpdate();
 		return;
 	}
@@ -3589,17 +3555,8 @@ void LightLimitFix::UpdateLights()
 
 	{
 		CS_PROFILE_CPU_SCOPE("LightLimitFix::SceneLightsCPU");
-		if (globals::game::isVR) {
-			for (auto* light : snapshot->ActiveLights())
-				addLight(light);
-		} else {
-			for (auto& light : shadowSceneNode->GetRuntimeData().activeLights)
-				addLight(light.get());
-			for (auto& light : shadowSceneNode->GetRuntimeData().activeShadowLights) {
-				const RE::NiPointer<RE::BSLight> owner = light;
-				addLight(owner.get());
-			}
-		}
+		for (auto* light : snapshot->ActiveLights())
+			addLight(light);
 	}
 
 	{
@@ -3619,12 +3576,10 @@ void LightLimitFix::UpdateLights()
 			clusteredLight.positionWS[0].data /= clusterCount;
 			clusteredLight.positionWS[1].data = clusteredLight.positionWS[0].data;
 
-			if (eyeCount == 2) {
-				const auto eyePositionOffset = eyePositionCached[0] - eyePositionCached[1];
-				clusteredLight.positionWS[1].data.x += eyePositionOffset.x;
-				clusteredLight.positionWS[1].data.y += eyePositionOffset.y;
-				clusteredLight.positionWS[1].data.z += eyePositionOffset.z;
-			}
+			const auto eyePositionOffset = eyePositionCached[0] - eyePositionCached[1];
+			clusteredLight.positionWS[1].data.x += eyePositionOffset.x;
+			clusteredLight.positionWS[1].data.y += eyePositionOffset.y;
+			clusteredLight.positionWS[1].data.z += eyePositionOffset.z;
 
 			clusteredLight.lightFlags.set(LightFlags::Simple);
 			clusteredLight.lightFlags.set(LightFlags::Particle);
@@ -3831,9 +3786,9 @@ void LightLimitFix::UpdateStructure()
 		lightsFar = *globals::game::cameraFar;
 	}
 
-	auto renderSize = Util::ConvertToDynamic(globals::state->screenSize);
-	if (REL::Module::IsVR())
-		renderSize.x *= .5;
+	const auto frameSize = Util::ConvertToDynamic(globals::state->screenSize);
+	auto renderSize = frameSize;
+	renderSize.x *= .5;
 	clusterSize[0] = ((uint)renderSize.x + 63) / 64;
 	clusterSize[1] = ((uint)renderSize.y + 63) / 64;
 	clusterSize[2] = 32;
@@ -3903,6 +3858,23 @@ void LightLimitFix::UpdateStructure()
 		updateData.ContactShadowFlags = PackContactShadowFlags(settings);
 		updateData.ContactShadowParams = PackContactShadowParams(settings);
 		std::copy(clusterSize, clusterSize + 3, updateData.ClusterSize);
+		const auto& vr = globals::features::vr;
+		const auto& upscaling = globals::features::upscaling;
+		if (globals::state->inWorld &&
+			!(globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) &&
+			vr.loaded && vr.settings.EnableLightingFoveation && upscaling.loaded &&
+			updateData.ContactShadowFlags != 0 && ((updateData.ContactShadowParams >> 16) & 0xFFu) != 0) {
+			const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
+			if (profile.available) {
+				const auto bounds = LightLimitFixDetail::BuildContactShadowFoveationBounds(
+					static_cast<std::uint32_t>(frameSize.x), static_cast<std::uint32_t>(frameSize.y), clusterSize[0], clusterSize[1],
+					profile.sharedVisibleScale, profile.sharedVisibleFeather, profile.centerHorizontalScale,
+					{ std::array{ profile.centerOffsets[0].x, profile.centerOffsets[0].y },
+						std::array{ profile.centerOffsets[1].x, profile.centerOffsets[1].y } });
+				updateData.ClusterSize[3] = bounds.enabled;
+				updateData.ContactShadowRects = bounds.eyes;
+			}
+		}
 
 		lightCullingCB->Update(updateData);
 

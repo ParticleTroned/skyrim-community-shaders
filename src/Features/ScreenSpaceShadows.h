@@ -6,6 +6,7 @@
 #include "Utils/LazyShader.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -43,14 +44,14 @@ public:
 
 	struct BendSettings
 	{
-		float SurfaceThickness = !globals::game::isVR ? 0.02f : 0.010f;
+		float SurfaceThickness = 0.010f;
 		float BilinearThreshold = 0.02f;
-		float ShadowContrast = !globals::game::isVR ? 1.0f : 4.0f;
+		float ShadowContrast = 4.0f;
 		uint Enable = 1;
 		uint SampleCount = 1;
 		float VRBaseSamplesAtReference = 44.0f;
 		float VRCullDistance = 0.0f;  // 0 = disabled
-		uint EnableFoveated = REL::Module::IsVR() ? 1u : 0u;
+		uint EnableFoveated = 1u;
 	};
 
 	BendSettings bendSettings;
@@ -89,10 +90,6 @@ public:
 	{
 		float FrameDim[2];
 		float RcpFrameDim[2];
-		float DispatchBase[2];
-		float DispatchExtent[2];
-		float FoveatedData0[4];  // x=centerScale, y=centerFeather, z=centerHorizontalScale, w=enabled
-		float FoveatedCenterOffset[4];
 	};
 	STATIC_ASSERT_ALIGNAS_16(StereoSyncCB);
 
@@ -108,29 +105,35 @@ public:
 		Util::LazyShader<ID3D11ComputeShader> left;
 		Util::LazyShader<ID3D11ComputeShader> right;
 	};
-	// Binaries that can run VR retain native plus every supported render-scale
-	// profile. Flat-only builds need only the active variant.
-#ifdef ENABLE_SKYRIM_VR
+	// Retain the native and render-scale variants across profile changes.
 	static constexpr std::size_t kRaymarchShaderVariantCount = 8;
-#else
-	static constexpr std::size_t kRaymarchShaderVariantCount = 1;
-#endif
 	std::array<RaymarchShaderVariant, kRaymarchShaderVariantCount> raymarchShaderVariants{};
 	uint64_t raymarchShaderUseCounter = 0;
 	uint compiledSampleCount = 0;
 
 	Texture2D* screenSpaceShadowsTexture = nullptr;
 	bool shadowTextureCleared = false;
+	// Device/resource failures remain latched across settings changes until resources are recreated.
+	std::atomic<bool> shadowDispatchFailed{ false };
 
 	// VR stereo sync resources
-	Texture2D* stereoSyncCopyTex = nullptr;
+	Texture2D* stereoSyncScratchTexture = nullptr;
+	// The scratch texture is neutral outside this prior raymarch extent; zero means uninitialized.
+	std::array<uint32_t, 2> stereoSyncScratchExtent{};
 	ConstantBuffer* stereoSyncCB = nullptr;
 	Util::LazyShader<ID3D11ComputeShader> stereoSyncCS;
 	bool stereoSyncUsesTerrainBlendingDepth = false;
 	Util::LazyShader<ID3D11ComputeShader> stereoReprojectCS;
 	bool stereoReprojectUsesTerrainBlendingDepth = false;
 
-	ID3D11ComputeShader* GetStereoReprojectCS();
+	struct StereoPass
+	{
+		float2 resolution{};
+		ID3D11ShaderResourceView* depth = nullptr;
+		ID3D11ComputeShader* reproject = nullptr;
+	};
+
+	ID3D11ComputeShader* GetStereoShader(bool a_reproject);
 
 	virtual void SetupResources() override;
 	virtual void SetupRenderTargetResources() override;
@@ -145,12 +148,14 @@ public:
 	/** Uses the native switch without resetting detailed settings. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override { SetEnabled(a_enabled); }
 	virtual bool IsPerformanceCostMeasurementReady() const override;
-	virtual bool IsPerformanceCostMeasurementEnabled() const override { return bendSettings.Enable != 0; }
+	virtual bool IsPerformanceCostMeasurementEnabled() const override { return IsRuntimeEnabled(); }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	virtual json CapturePerformanceCostMeasurementState() const override;
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
-	/** Reports whether the feature is loaded and its current effect switch is on. */
+	/** Reports whether the feature is loaded, enabled and free of a latched render failure. */
 	bool IsRuntimeEnabled() const;
+	/** Reports effective FOV eligibility while preserving the saved request during stereo processing. */
+	bool IsFoveationActive() const;
 	void DrawFoveationSettings();
 
 	virtual void ClearShaderCache() override;
@@ -174,10 +179,12 @@ public:
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 
-	void DrawShadows();
-	void DrawStereoSync();
-
 	virtual void RestoreDefaultSettings() override;
 
-	virtual bool SupportsVR() override { return true; };
+private:
+	/** Pass the admitted stereo inputs directly to the consumer on this render thread. */
+	StereoPass DrawShadows();
+	void DrawStereoSync(const StereoPass& a_pass);
+	/** @brief Validates both ping-pong roles before either eye can rely on stereo output. */
+	bool HasStereoSyncResources(float2 a_resolution) const;
 };

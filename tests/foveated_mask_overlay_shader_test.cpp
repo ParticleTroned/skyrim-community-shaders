@@ -1,6 +1,9 @@
 #include <DirectXMath.h>
+using float2 = DirectX::XMFLOAT2;
 #define NOMINMAX
 #include "Features/Upscaling/FoveatedMaskCalibration.h"
+#include "Features/Upscaling/Foveation/ExteriorBands.h"
+#include "Features/Upscaling/Foveation/ExteriorPolicy.h"
 #include "Features/Upscaling/FoveatedMaskVisualization.h"
 #include "Utils/ShaderInclude.h"
 #include "d3d11_shader_test.h"
@@ -98,7 +101,8 @@ namespace
 		}
 
 		std::vector<Pixel> Draw(ID3D11ComputeShader* shader, ConstantBuffer& cb,
-			ID3D11ShaderResourceView* first = nullptr, ID3D11ShaderResourceView* second = nullptr)
+			ID3D11ShaderResourceView* first = nullptr, ID3D11ShaderResourceView* second = nullptr,
+			UINT groupsX = kWidth / 8, UINT groupsY = kHeight / 8)
 		{
 			context->ClearState();
 			cb.Bind(context.Get());
@@ -109,7 +113,7 @@ namespace
 			context->CSSetShaderResources(0, 2, sources);
 			context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
 			context->CSSetSamplers(0, 1, &sample);
-			context->Dispatch(kWidth / 8, kHeight / 8, 1);
+			context->Dispatch(groupsX, groupsY, 1);
 			context->ClearState();
 			context->CopyResource(staging.Get(), output.Get());
 			D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -127,12 +131,12 @@ namespace
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
 
-		ComputeShader(ID3D11Device* device, const wchar_t* path, bool vr, const char* resourceName)
+		ComputeShader(ID3D11Device* device, const wchar_t* path, const char* resourceName)
 		{
 			ShaderIncludes includes;
 			const D3D_SHADER_MACRO defines[]{ { "VR", "1" }, { nullptr, nullptr } };
 			ComPtr<ID3DBlob> code, errors;
-			const auto result = D3DCompileFromFile(path, vr ? defines : defines + 1, &includes, "main", "cs_5_0",
+			const auto result = D3DCompileFromFile(path, defines, &includes, "main", "cs_5_0",
 				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
 				0, code.GetAddressOf(), errors.GetAddressOf());
 			if (errors)
@@ -144,13 +148,85 @@ namespace
 		}
 	};
 
-	void CheckPreparedSpatialComposite(Fixture& f, bool vr)
+	void CheckExteriorBands(Fixture& f)
 	{
-		ComputeShader periphery(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
+		ComputeShader shader(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
+			"FovExteriorTest::CS");
+		ConstantBuffer cb(f.device.Get(), shader.reflection.Get(), "FoveatedPeripheryCB");
+		Require(cb.bytes.size() == 304 && cb.Offset("ExteriorRects") == 192 && cb.Offset("ExteriorSupport") == 288,
+			"Exterior CPU/HLSL layout mismatch");
+		cb.SetVariable("OutputDim", Pair{ kWidth, kHeight });
+		cb.SetVariable("InvOutputDim", Pair{ 1.0f / kWidth, 1.0f / kHeight });
+		cb.SetVariable("InvSourceDim", Pair{ 1.0f / kWidth, 1.0f / kHeight });
+		cb.SetVariable("SourceScale", Pair{ .5f, .5f });
+		cb.SetVariable("Jitter", Pair{ .375f, -.25f });
+		const Pixel sentinel{ -4, -3, -2, -.5f };
+		for (const auto hole : { FoveatedRegionPlan::Rect{ 81, 43, 439, 313 },
+				 FoveatedRegionPlan::Rect{ 0, 0, 401, 301 }, FoveatedRegionPlan::Rect{ 511, 383, 512, 384 } }) {
+			const auto bands = FoveatedExterior::Bands::Build(kWidth, kHeight, hole);
+			cb.SetVariable("ExteriorRects", bands.rectangles);
+			cb.SetVariable("ExteriorGroupEnds", bands.groupEnds);
+			for (const uint32_t padding : { FoveatedExterior::kOutputSupportPadding,
+					 FoveatedExterior::kOutputSupportPadding + FoveatedExterior::kSharpeningInputPadding }) {
+				const auto protectedOuter = FoveatedRegionPlan::ExpandRect(hole, 19u, kWidth, kHeight);
+				const auto support = FoveatedRegionPlan::ExpandRect(protectedOuter,
+					FoveatedExterior::RectangularSupportPadding(kWidth, kHeight, padding), kWidth, kHeight);
+				cb.SetVariable("ExteriorSupport", std::array<uint32_t, 4>{ support.minX, support.minY, support.maxX, support.maxY });
+				for (const bool discard : { false, true }) {
+					cb.SetVariable("ExteriorDispatch", std::array<uint32_t, 4>{ bands.groupsPerRow, bands.GroupCount(), discard ? 1u : 0u, 0u });
+					f.context->ClearUnorderedAccessViewFloat(f.uav.Get(), sentinel.data());
+					const auto pixels = f.Draw(shader.shader.Get(), cb, nullptr, nullptr, bands.groupsPerRow, bands.rows);
+					for (UINT y = 0; y < kHeight; ++y)
+						for (UINT x = 0; x < kWidth; ++x) {
+							const bool interior = x >= hole.minX && x < hole.maxX && y >= hole.minY && y < hole.maxY;
+							const bool protectedPixel = x >= support.minX && x < support.maxX && y >= support.minY && y < support.maxY;
+							const auto expected = interior ? sentinel : discard && !protectedPixel ? Pixel{} : kScene;
+							for (unsigned c = 0; c < 4; ++c)
+								Require(std::abs(pixels[y * kWidth + x][c] - expected[c]) < 1e-5f,
+									"Batched exterior must preserve interior/guard pixels and define the full exterior");
+						}
+				}
+			}
+		}
+	}
+
+	void CheckProtectedSpatialComposite(Fixture& f, ComputeShader& fused, ConstantBuffer& constants,
+		ID3D11ShaderResourceView* center, const std::vector<Pixel>& baseline, const FoveatedExterior::Mask& mask)
+	{
+		using namespace FoveatedExterior;
+		for (uint32_t padding : { kOutputSupportPadding, kOutputSupportPadding + kSharpeningInputPadding }) {
+			constants.SetVariable("ExteriorPolicy", Pixel{ float(padding) / kWidth, float(padding) / kHeight, 1, 0 });
+			const auto result = f.Draw(fused.shader.Get(), constants, nullptr, center);
+			unsigned protectedPixels = 0, guardPixels = 0, discardedPixels = 0;
+			for (UINT y = 0; y < kHeight; ++y)
+				for (UINT x = 0; x < kWidth; ++x) {
+					const auto index = y * kWidth + x;
+					const bool protectedPixel = !RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, padding);
+					const bool farOutside = RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, padding + 1u);
+					for (unsigned channel = 0; channel < 4; ++channel) {
+						Require(std::isfinite(result[index][channel]), "Exterior discard left nonfinite output");
+						if (protectedPixel)
+							Require(std::abs(result[index][channel] - baseline[index][channel]) < 3e-5f,
+								"Exterior discard changed visible colour, alpha or retained filtering support");
+						if (farOutside)
+							Require(result[index][channel] == 0.0f, "Disposable exterior must have defined transparent black output");
+					}
+					protectedPixels += protectedPixel;
+					guardPixels += protectedPixel && RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, 0u);
+					discardedPixels += farOutside;
+				}
+			Require(protectedPixels && guardPixels && discardedPixels, "Exterior comparison must exercise visible, guard and disposable pixels");
+		}
+		constants.SetVariable("ExteriorPolicy", Pixel{});
+	}
+
+	void CheckPreparedSpatialComposite(Fixture& f)
+	{
+		ComputeShader periphery(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
 			"FovCompositeTest::Periphery CS");
-		ComputeShader blend(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr,
+		ComputeShader blend(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl",
 			"FovCompositeTest::Blend CS");
-		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", vr,
+		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl",
 			"FovCompositeTest::Fused CS");
 		ConstantBuffer peripheryCB(f.device.Get(), periphery.reflection.Get(), "FoveatedPeripheryCB");
 		ConstantBuffer blendCB(f.device.Get(), blend.reflection.Get(), "FoveatedCenterBlendCB");
@@ -227,14 +303,41 @@ namespace
 						peripheryWrites += combined[i] == underlay[i];
 					}
 					Require(centerWrites && peripheryWrites, "Composite comparison did not exercise both sources");
+					CheckProtectedSpatialComposite(f, fused, fusedCB, centerSRV.Get(), combined,
+						{ .3f, feather, 1.1f, { centerOffset[0], centerOffset[1] } });
 				}
 		}
 	}
 
-	void CheckCalibratedBlend(Fixture& f, bool vr)
+	void CheckClippedExteriorSupport(Fixture& f)
+	{
+		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl",
+			"FovExteriorTest::Fused CS");
+		ConstantBuffer constants(f.device.Get(), fused.reflection.Get(), "FoveatedSpatialCompositeCB");
+		std::vector<Pixel> scene(kWidth * kHeight, kScene);
+		f.context->UpdateSubresource(f.input.Get(), 0, nullptr, scene.data(), kWidth * sizeof(Pixel), 0);
+		const Pair dimensions{ float(kWidth), float(kHeight) }, inverse{ 1.f / kWidth, 1.f / kHeight };
+		constants.SetVariable("OutputDim", dimensions);
+		constants.SetVariable("InvOutputDim", inverse);
+		constants.SetVariable("InvPeripherySourceDim", inverse);
+		constants.SetVariable("PeripherySourceScale", Pair{ 1, 1 });
+		constants.SetVariable("CenterRectDim", dimensions);
+		constants.SetVariable("InvCenterSourceDim", inverse);
+		for (const auto& mask : {
+				 FoveatedExterior::Mask{ .6f, 0.f, 1.2f, { -.3f, .3f } },
+				 FoveatedExterior::Mask{ .98f, 0.f, 2.f, { .3f, -.3f } },
+				 FoveatedExterior::Mask{ .25f, .05f, 1.5f, { .14f, -.12f } } }) {
+			constants.SetVariable("Tuning", Pixel{ mask.scale, mask.feather, mask.horizontalScale, 1 });
+			constants.SetVariable("CenterOffset", Pair{ mask.offset.x, mask.offset.y });
+			const auto baseline = f.Draw(fused.shader.Get(), constants, nullptr, f.srv.Get());
+			CheckProtectedSpatialComposite(f, fused, constants, f.srv.Get(), baseline, mask);
+		}
+	}
+
+	void CheckCalibratedBlend(Fixture& f)
 	{
 		using namespace FoveatedMaskCalibration;
-		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr,
+		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl",
 			"FovCalibrationTest::Blend CS");
 		ConstantBuffer cb(f.device.Get(), program.reflection.Get(), "FoveatedCenterBlendCB");
 		cb.SetVariable("InvOutputDim", Pair{ 1.0f / kWidth, 1.0f / kHeight });
@@ -292,12 +395,12 @@ namespace
 		}
 	}
 
-	void CheckPreview(Fixture& f, bool vr)
+	void CheckPreview(Fixture& f)
 	{
-		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
+		ComputeShader program(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl",
 			"FovOverlayTest::CS");
 		ConstantBuffer cb(f.device.Get(), program.reflection.Get(), "FoveatedPeripheryCB");
-		Require(cb.bytes.size() == 192 && cb.Offset("Preview") == 96 && cb.Offset("PreviewClipToOtherEye") == 112 && cb.Offset("PreviewArea") == 176,
+		Require(cb.bytes.size() == 304 && cb.Offset("Preview") == 96 && cb.Offset("PreviewClipToOtherEye") == 112 && cb.Offset("PreviewArea") == 176,
 			"CPU/HLSL preview constant buffer layout mismatch");
 		cb.SetVariable("OutputDim", Pair{ kWidth, kHeight });
 		cb.SetVariable("InvOutputDim", Pair{ 1.0f / kWidth, 1.0f / kHeight });
@@ -544,13 +647,12 @@ int main()
 {
 	try {
 		Fixture fixture;
-		CheckPreview(fixture, false);
-		CheckPreview(fixture, true);
-		CheckCalibratedBlend(fixture, false);
-		CheckCalibratedBlend(fixture, true);
-		CheckPreparedSpatialComposite(fixture, false);
-		CheckPreparedSpatialComposite(fixture, true);
-		std::cout << "PASS: production VR/flat overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds and calibrated blend stability\n";
+		CheckExteriorBands(fixture);
+		CheckPreview(fixture);
+		CheckCalibratedBlend(fixture);
+		CheckPreparedSpatialComposite(fixture);
+		CheckClippedExteriorSupport(fixture);
+		std::cout << "PASS: production VR overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds, calibrated blend stability and protected exterior sampling\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

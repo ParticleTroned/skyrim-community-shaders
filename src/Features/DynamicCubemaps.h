@@ -166,7 +166,7 @@ public:
 	{
 		uint EnabledCreator = false;
 		uint EnabledSSR = true;
-		uint CubemapResolution = REL::Module::IsVR() ? kPerformanceCubemapResolution : kQualityCubemapResolution;
+		uint CubemapResolution = kPerformanceCubemapResolution;
 		uint pad0;
 		float4 CubemapColor{ 1.0f, 1.0f, 1.0f, 0.0f };
 	};
@@ -286,7 +286,6 @@ public:
 	void RequestCaptureRefresh() { captureRefreshRequested.store(true, std::memory_order_release); }
 #endif
 
-	virtual bool SupportsVR() override { return true; };
 	virtual bool IsCore() const override { return true; };
 
 private:

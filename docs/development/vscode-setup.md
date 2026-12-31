@@ -37,7 +37,7 @@ Automatically deploy shaders when you save `.hlsl` or `.hlsli` files.
                     "match": "\\.(hlsl|hlsli)$",
                     "notMatch": "[\\\\\\/](build|extern|dist|Tests)[\\\\\\/]",
                     "isAsync": true,
-                    "cmd": "cmake --build ${workspaceFolder}/build/ALL-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS",
+                    "cmd": "cmake --build ${workspaceFolder}/build/VR-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS",
                     "runIn": "terminal",
                     "runningStatusMessage": "Deploying shaders...",
                     "finishStatusMessage": "Shaders deployed!"
@@ -46,7 +46,7 @@ Automatically deploy shaders when you save `.hlsl` or `.hlsli` files.
         }
     }
     ```
-4. Run `cmake --preset ALL-WITH-AUTO-DEPLOYMENT` once to create the build directory
+4. Run `cmake --preset VR-WITH-AUTO-DEPLOYMENT` once to create the build directory
 5. Save any shader → Auto-deploys in seconds!
 
 **Note:** If the build directory doesn't exist, you'll see an error in the terminal. Just run the preset command and try again.

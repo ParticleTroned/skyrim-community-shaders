@@ -98,7 +98,7 @@ void VolumetricLighting::DrawSettings()
 		Util::AddTooltip("Adds sunbeams and lit haze outdoors. Off removes these outdoor effects. Changes require a restart in VR.");
 		Util::Widgets::Checkbox("Enable in Interiors", &settings.InteriorEnabled);
 		Util::AddTooltip("Adds beams and lit haze in interiors that support them. Off removes these indoor effects. Changes require a restart in VR.");
-		if (globals::game::isVR) {
+		{
 			const auto rainDisabled = Util::DisableGuard(!settings.ExteriorEnabled);
 			Util::Widgets::Checkbox("Disable during rain", &settings.DisableWeatherInteractionDuringRain);
 			Util::AddTooltip("On: hides weather-driven sunbeams and lit haze while it rains, then restores them. Off: lets the weather keep these effects.");
@@ -130,9 +130,6 @@ void VolumetricLighting::DrawPerformanceSettings(bool a_advanced)
 	SanitizeSettings();
 
 	auto drawVRRestartHint = [] {
-		if (!globals::game::isVR) {
-			return;
-		}
 
 		ImGui::SameLine();
 		ImGui::TextDisabled("(VR restart required)");
@@ -175,7 +172,7 @@ void VolumetricLighting::DrawPerformanceSettings(bool a_advanced)
 		drawQuality("Interior Quality", settings.InteriorQuality, settings.InteriorCustomSize, true);
 	}
 
-	if (REL::Module::IsVR()) {
+	{
 		const auto rainDisabled = Util::DisableGuard(!settings.ExteriorEnabled);
 		Util::Widgets::Checkbox("Disable Weather-Driven Volumetric Lighting During Rain", &settings.DisableWeatherInteractionDuringRain);
 	}
@@ -279,9 +276,6 @@ void VolumetricLighting::LoadSettings(json& o_json)
 	}
 
 	settings = o_json;
-	if (!REL::Module::IsVR()) {
-		settings.DisableWeatherInteractionDuringRain = false;
-	}
 
 	SanitizeSettings();
 }
@@ -291,9 +285,6 @@ void VolumetricLighting::SaveSettings(json& o_json)
 	std::scoped_lock lock(settingsMutex);
 	SanitizeSettings();
 	o_json = settings;
-	if (!REL::Module::IsVR()) {
-		o_json.erase("DisableWeatherInteractionDuringRain");
-	}
 }
 
 void VolumetricLighting::RestoreDefaultSettings()
@@ -435,36 +426,34 @@ void VolumetricLighting::PostPostLoad()
 {
 	std::scoped_lock lock(settingsMutex);
 	enabledAtBoot = settings.ExteriorEnabled || settings.InteriorEnabled;
-	if (REL::Module::IsVR()) {
-		if (settings.ExteriorEnabled || settings.InteriorEnabled) {
-			EnableBooleanSettings(hiddenVREnableSettings, GetName());
-			const bool weatherInteractionEnabled = !(settings.DisableWeatherInteractionDuringRain && IsRainTransitionActive());
-			SetBooleanSettings(hiddenVRWeatherUpdateSettings, GetName(), weatherInteractionEnabled);
-		}
-		auto address = REL::RelocationID(100475, 0).address() + 0x45b;  // AE not needed, VR only hook
-		logger::info("[{}] Hooking CopyResource at {:x}", GetName(), address);
-		REL::safe_fill(address, REL::NOP, 7);
-		stl::write_thunk_call<CopyResource>(address);
-
-		// Skip volumetric lighting rendering
-		REL::safe_write(REL::RelocationID(35560, 0).address() + REL::Relocate(0x254, 0), &REL::JMP8, 1);
-		// Move it to render after depth to ensure camera matches rest of scene
-		stl::write_thunk_call<RenderDepth>(REL::RelocationID(35560, 0).address() + REL::Relocate(0x2EE, 0));
+	if (settings.ExteriorEnabled || settings.InteriorEnabled) {
+		EnableBooleanSettings(hiddenVREnableSettings, GetName());
+		const bool weatherInteractionEnabled = !(settings.DisableWeatherInteractionDuringRain && IsRainTransitionActive());
+		SetBooleanSettings(hiddenVRWeatherUpdateSettings, GetName(), weatherInteractionEnabled);
 	}
+	auto address = REL::ID(100475).address() + 0x45b;
+	logger::info("[{}] Hooking CopyResource at {:x}", GetName(), address);
+	REL::safe_fill(address, REL::NOP, 7);
+	stl::write_thunk_call<CopyResource>(address);
 
-	stl::write_thunk_call<ApplyVolumetricLighting_VolumetricLightingDescriptor_Get>(REL::RelocationID(100475, 107193).address() + 0x354);
+	// Skip volumetric lighting rendering
+	REL::safe_write(REL::ID(35560).address() + 0x254, &REL::JMP8, 1);
+	// Move it to render after depth to ensure camera matches rest of scene
+	stl::write_thunk_call<RenderDepth>(REL::ID(35560).address() + 0x2EE);
 
-	gVolumetricLightingSizeLow = reinterpret_cast<TextureSize*>(REL::RelocationID(527970, 414916).address());
-	gVolumetricLightingSizeMedium = reinterpret_cast<TextureSize*>(REL::RelocationID(527973, 414919).address());
-	gVolumetricLightingSizeHigh = reinterpret_cast<TextureSize*>(REL::RelocationID(527976, 414922).address());
+	stl::write_thunk_call<ApplyVolumetricLighting_VolumetricLightingDescriptor_Get>(REL::ID(100475).address() + 0x354);
+
+	gVolumetricLightingSizeLow = reinterpret_cast<TextureSize*>(REL::ID(527970).address());
+	gVolumetricLightingSizeMedium = reinterpret_cast<TextureSize*>(REL::ID(527973).address());
+	gVolumetricLightingSizeHigh = reinterpret_cast<TextureSize*>(REL::ID(527976).address());
 	defaultSizeHigh = *gVolumetricLightingSizeHigh;
 
 	// Ensure the VL raymarch compute shader is only dispatched once, rather than once for every level of depth
 	// The updated raymarch shader iterates through the depth now instead
 	// Skip the first call, the second call has read/write texture setup in the correct order
-	REL::safe_fill(REL::RelocationID(100309, 107023).address() + REL::Relocate(0xA4, 0x406), REL::NOP, 3);
+	REL::safe_fill(REL::ID(100309).address() + 0xA4, REL::NOP, 3);
 	// Exit the loop after the first iteration
-	REL::safe_fill(REL::RelocationID(100309, 107023).address() + REL::Relocate(0x147, 0x4A9), REL::NOP, 6);
+	REL::safe_fill(REL::ID(100309).address() + 0x147, REL::NOP, 6);
 }
 
 void VolumetricLighting::SetupResources()
@@ -497,7 +486,7 @@ void VolumetricLighting::UpdateBlurDimensions()
 
 	const auto fullSize = globals::state->screenSize;
 	const auto renderSize = Util::ConvertToDynamic(fullSize);
-	const float minimumWidth = globals::game::isVR ? 2.0f : 1.0f;
+	const float minimumWidth = 2.0f;
 	const auto validDimension = [](float size, float minimum, float maximum) {
 		return std::isfinite(size) && size >= minimum && size <= maximum;
 	};
@@ -519,8 +508,8 @@ void VolumetricLighting::UpdateBlurDimensions()
 	vlData.screenY = static_cast<int32_t>(renderSize.y);
 	vlData.screenXMin1 = vlData.screenX - 1;
 	vlData.screenYMin1 = vlData.screenY - 1;
-	vlData.eyeWidth = globals::game::isVR ? vlData.screenX / 2 : vlData.screenX;
-	const int32_t maximumEyeWidth = globals::game::isVR ? vlData.screenX - vlData.eyeWidth : vlData.screenX;
+	vlData.eyeWidth = vlData.screenX / 2;
+	const int32_t maximumEyeWidth = vlData.screenX - vlData.eyeWidth;
 	vlData.horizontalGroupsPerEye =
 		(maximumEyeWidth + BlurThreadGroupSizeX - BlurWindow * 2u - 1u) / (BlurThreadGroupSizeX - BlurWindow * 2u);
 	vlData.cameraData = cameraData;
@@ -558,9 +547,9 @@ void VolumetricLighting::EarlyPrepass()
 		requested = settings;
 	}
 	const bool interiorWithSun = globals::features::interiorSun.IsEnabled() && InteriorSun::IsInteriorWithSun(cell);
-	const bool enabled = (!globals::game::isVR || enabledAtBoot) &&
+	const bool enabled = enabledAtBoot &&
 	                     LocationContext::AllowsEnabledLocations(requested.InteriorEnabled && interiorWithSun, requested.ExteriorEnabled, currentlyInInterior);
-	const bool suppressRain = globals::game::isVR && requested.DisableWeatherInteractionDuringRain && !currentlyInInterior && IsRainTransitionActive();
+	const bool suppressRain = requested.DisableWeatherInteractionDuringRain && !currentlyInInterior && IsRainTransitionActive();
 	const int32_t quality = LocationContext::SelectInteriorExterior(currentlyInInterior, requested.InteriorQuality, requested.ExteriorQuality);
 	const auto size = static_cast<Quality>(quality) == Quality::Custom ?
 	                      LocationContext::SelectInteriorExterior(currentlyInInterior, requested.InteriorCustomSize, requested.ExteriorCustomSize) :
@@ -584,12 +573,8 @@ void VolumetricLighting::ApplyRuntimeTarget(const VolumetricLightingRuntime::Tar
 {
 	// The early prepass owns the renderer throughout this engine-state transaction.
 	if (changes.flags) {
-		if (globals::game::isVR) {
-			SetBooleanSettings(hiddenVREnableSettings, GetName(), target.enabled);
-			SetBooleanSettings(hiddenVRWeatherUpdateSettings, GetName(), target.weatherEnabled);
-		} else {
-			*globals::game::bEnableVolumetricLighting = target.enabled;
-		}
+		SetBooleanSettings(hiddenVREnableSettings, GetName(), target.enabled);
+		SetBooleanSettings(hiddenVRWeatherUpdateSettings, GetName(), target.weatherEnabled);
 	}
 	if (changes.quality) {
 		*gVolumetricLightingSizeHigh = { target.highQualitySize[0], target.highQualitySize[1], target.highQualitySize[2] };
@@ -682,21 +667,21 @@ void VolumetricLighting::ClearVolumetricLightingTargets(bool reuseClearedTargets
 VolumetricLighting::VolumetricLightingDescriptor& VolumetricLighting::GetVLDescriptor()
 {
 	using func_t = decltype(&VolumetricLighting::GetVLDescriptor);
-	static REL::Relocation<func_t> func{ REL::RelocationID(100297, 107014) };
+	static REL::Relocation<func_t> func{ REL::ID(100297) };
 	return func();
 }
 
 void VolumetricLighting::SetVLQuality(VolumetricLightingDescriptor& descriptor, const uint32_t quality)
 {
 	using func_t = decltype(&VolumetricLighting::SetVLQuality);
-	static REL::Relocation<func_t> func{ REL::RelocationID(100299, 107016).address() };
+	static REL::Relocation<func_t> func{ REL::ID(100299).address() };
 	func(descriptor, std::clamp<uint32_t>(quality, 0, 2));
 }
 
 void VolumetricLighting::RenderVolumetricLighting(VolumetricLightingDescriptor* descriptor, RE::NiCamera* camera, bool flag)
 {
 	using func_t = decltype(&VolumetricLighting::RenderVolumetricLighting);
-	static REL::Relocation<func_t> func{ REL::RelocationID(100306, 0) };
+	static REL::Relocation<func_t> func{ REL::ID(100306) };
 	func(descriptor, camera, flag);
 }
 
@@ -780,7 +765,7 @@ void VolumetricLighting::SetDimensionsCB() const
 
 void VolumetricLighting::SetGroupCountsHCS(uint32_t& threadGroupCountX, uint32_t& threadGroupCountY) const
 {
-	threadGroupCountX = vlData.horizontalGroupsPerEye * (globals::game::isVR ? 2u : 1u);
+	threadGroupCountX = vlData.horizontalGroupsPerEye * 2u;
 	threadGroupCountY = static_cast<uint32_t>(vlData.screenY);
 }
 

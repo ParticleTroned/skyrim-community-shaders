@@ -9,13 +9,12 @@
 #include <mutex>
 #include <optional>
 
-/** @brief Applies path-selected surface detail to eligible lighting draws on SE, AE and VR. */
+/** @brief Applies path-selected surface detail to eligible lighting draws on Skyrim VR. */
 struct DetailMaps : Feature
 {
 	std::string GetName() override { return "Detail Maps"; }
 	std::string GetShortName() override { return "DetailMaps"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kMaterials; }
-	bool SupportsVR() override { return true; }
 	std::string_view GetShaderCacheAbiVersion() override { return "1"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{

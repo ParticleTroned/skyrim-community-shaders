@@ -14,6 +14,6 @@ add_custom_command(
         tests/extract_source_region.cmake tests/extract_volumetric_lighting_depth.cmake
     VERBATIM
 )
-add_d3d_shader_test(volumetric_lighting_depth_test VolumetricLightingDepth tests/volumetric_lighting_depth_test.cpp)
+add_d3d_test(volumetric_lighting_depth_test VolumetricLightingDepth tests/volumetric_lighting_depth_test.cpp)
 target_sources(volumetric_lighting_depth_test PRIVATE "${_vl_depth_dir}/depth.h")
 target_include_directories(volumetric_lighting_depth_test PRIVATE "${_vl_depth_dir}")

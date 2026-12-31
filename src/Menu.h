@@ -153,7 +153,6 @@ public:
 	/** Accepts persisted format metadata while retaining unrelated unsaved feature values. */
 	void AcceptSavedProfileMetadata(const nlohmann::json& a_settings);
 	/** Persists setup before completing it, preserving unrelated edits and their saved baseline. */
-	bool SaveFirstTimeSetup();
 	/** Copies saved feature values and owned Menu fields in their root-settings shape. */
 	bool CopySavedFeatureSettings(const std::string& a_name, json& a_settings);
 	/** Capture feature-owned shortcuts while retaining their existing Menu storage. */
@@ -308,7 +307,7 @@ public:
 
 		float FontSize = ThemeManager::Constants::DEFAULT_FONT_SIZE;
 		std::string FontName = "Jost/Jost-Regular.ttf";         // Default font file name (legacy)
-		float GlobalScale = REL::Module::IsVR() ? -0.5f : 0.f;  // Legacy theme zoom, used only when menu zoom has not been saved.
+		float GlobalScale = -0.5f;  // Legacy theme zoom, used only when menu zoom has not been saved.
 		std::array<FontRoleSettings, static_cast<size_t>(FontRole::Count)> FontRoles = []() {
 			std::array<FontRoleSettings, static_cast<size_t>(FontRole::Count)> roles{};
 			auto setRole = [&roles](FontRole role, std::string family, std::string style, std::string file, float sizeScale) {
@@ -334,7 +333,6 @@ public:
 		bool UseMonochromeLogo = false;      // whether to use monochrome CSX logo
 		bool ShowFooter = true;              // whether to show the footer with game version/GPU info
 		float TooltipHoverDelay = 0.5f;      // tooltip hover delay in seconds
-		bool BackgroundBlurEnabled = false;  // enable background blur effect
 		MenuUI::SurfaceOpacity SurfaceOpacity;
 		// Scrollbar opacity settings
 		struct ScrollbarOpacitySettings

@@ -450,12 +450,13 @@ bool SnowCover::LoadTextures()
 	constexpr std::array names{ "SnowAlbedo", "SnowNormal", "SnowRmaos", "IceAlbedo", "IceNormal", "IceRmaos" };
 	wsettings.LandscapeSnowColorMask = 0;
 	landscapeSnowColorPaths = {};
-	landscapeSnowColorKeys = {};
+	landscapeSnowColorKeys.reset();
 	views[0] = nullptr;
 	views[suffixes.size()] = nullptr;
 	if (useLandscapeSnowColor) {
 		try {
 			const auto sources = SnowCoverColorSource::Resolve();
+			auto& sourceKeys = landscapeSnowColorKeys.emplace();
 			for (size_t i = 0; i < sources.size(); ++i) {
 				if (sources[i].path.empty())
 					continue;
@@ -466,7 +467,7 @@ bool SnowCover::LoadTextures()
 						auto sourcePath = sources[i].path.generic_string();
 						RE::BSFixedString sourceKey(Util::NormalizeTexturePath(sourcePath));
 						landscapeSnowColorPaths[i] = std::move(sourcePath);
-						landscapeSnowColorKeys[i] = std::move(sourceKey);
+						sourceKeys[i] = std::move(sourceKey);
 						views[index] = std::move(color);
 						wsettings.LandscapeSnowColorMask |= (1u << i) | (sources[i].pbr ? 4u << i : 0u);
 					}
@@ -525,7 +526,7 @@ void SnowCover::ReleaseTextures()
 	texturesLoaded = false;
 	wsettings.LandscapeSnowColorMask = 0;
 	landscapeSnowColorPaths = {};
-	landscapeSnowColorKeys = {};
+	landscapeSnowColorKeys.reset();
 	ID3D11ShaderResourceView* empty[std::tuple_size_v<decltype(views)>]{};
 	if (globals::d3d::context)
 		globals::d3d::context->PSSetShaderResources(FIRST_SRV_SLOT, static_cast<uint32_t>(views.size()), empty);
@@ -669,7 +670,7 @@ void SnowCover::Prepass()
 
 bool SnowCover::MatchesLegacySnowSource(const RE::BSFixedString& normalizedPath) const
 {
-	return SnowSourceColor::MatchesLegacy(normalizedPath, landscapeSnowColorKeys, wsettings.LandscapeSnowColorMask);
+	return landscapeSnowColorKeys && SnowSourceColor::MatchesLegacy(normalizedPath, *landscapeSnowColorKeys, wsettings.LandscapeSnowColorMask);
 }
 
 void SnowCover::LoadSettings(json& o_json)

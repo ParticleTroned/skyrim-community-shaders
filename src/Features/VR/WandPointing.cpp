@@ -844,7 +844,7 @@ bool VR::ShouldShowWandBeam(ControllerDevice a_controller) const
 
 bool VR::ShouldSuppressNativeMenuPointer(const RE::BSGeometry* a_geometry) const
 {
-	if (!globals::game::isVR || !a_geometry || !IsMenuPointerInHeadset() || !ShouldShowWandBeam(activeWandController))
+	if (!a_geometry || !IsMenuPointerInHeadset() || !ShouldShowWandBeam(activeWandController))
 		return false;
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto* nodes = player ? player->GetVRNodeData() : nullptr;

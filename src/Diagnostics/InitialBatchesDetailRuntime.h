@@ -10,7 +10,7 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 	class RootScope
 	{
 	public:
-		RootScope(uint32_t frame, uint32_t first, uint32_t last, uint32_t flags, int group, bool vr) noexcept :
+		RootScope(uint32_t frame, uint32_t first, uint32_t last, uint32_t flags, int group) noexcept :
 			capture(Buffer::Begin(frame)), activation(nullptr), exceptions(std::uncaught_exceptions())
 		{
 			if (!capture)
@@ -19,7 +19,7 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 			capture->lastTechnique = last;
 			capture->renderFlags = flags;
 			capture->geometryGroup = group;
-			capture->batchHookAvailable = vr;
+			capture->batchHookAvailable = true;
 			capture->process = GetCurrentProcessId();
 			capture->thread = GetCurrentThreadId();
 			LARGE_INTEGER frequency{};

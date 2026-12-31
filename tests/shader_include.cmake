@@ -27,7 +27,7 @@ target_include_directories(
     PRIVATE "${_shader_include_test_dir}"
 )
 target_link_libraries(shader_include_test PRIVATE d3dcompiler.lib)
-set_tests_properties(ShaderInclude PROPERTIES TIMEOUT 120)
+mark_shader_compile_tests(ShaderInclude)
 
 include("${PROJECT_SOURCE_DIR}/tests/linear_geometry_upload.cmake")
 
@@ -37,14 +37,12 @@ add_d3d_shader_test(
     tests/adaptive_balance_color_shader_test.cpp
 )
 target_link_libraries(adaptive_balance_color_shader_test PRIVATE nlohmann_json::nlohmann_json)
-set_tests_properties(AdaptiveBalanceColorShader PROPERTIES TIMEOUT 180)
 
 add_d3d_shader_test(
     prepared_point_light_colour_test
     PreparedPointLightColour
     tests/prepared_point_light_colour_test.cpp
 )
-set_tests_properties(PreparedPointLightColour PROPERTIES TIMEOUT 180)
 set(_zero_attenuation_dir
     "${CMAKE_CURRENT_BINARY_DIR}/generated/zero-attenuation"
 )
@@ -76,17 +74,7 @@ target_compile_definitions(
     adaptive_balance_color_shader_test
     PRIVATE ZERO_ATTENUATION_TEST_SHADER=L"${_zero_attenuation_shader}"
 )
-add_test(
-    NAME ZeroAttenuation
-    COMMAND adaptive_balance_color_shader_test --zero-attenuation
-)
-set_tests_properties(
-    ZeroAttenuation
-    PROPERTIES
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-        TIMEOUT 180
-        LABELS ControllerTests
-)
+add_d3d_shader_variant(adaptive_balance_color_shader_test ZeroAttenuation --zero-attenuation)
 
 set(_cluster_scheduling_dir
     "${CMAKE_CURRENT_BINARY_DIR}/generated/cluster-scheduling"
@@ -116,6 +104,9 @@ target_include_directories(
     cluster_scheduling_test
     PRIVATE "${_cluster_scheduling_dir}"
 )
+add_controller_test(
+    contact_shadow_foveation_test ContactShadowFoveation tests/contact_shadow_foveation_test.cpp
+)
 
 set(_mapped_emission_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/mapped-emission")
 set(_mapped_emission_shader "${_mapped_emission_dir}/mapped_emission.hlsl")
@@ -132,9 +123,9 @@ set_source_files_properties("${_mapped_emission_shader}" PROPERTIES HEADER_FILE_
 target_sources(adaptive_balance_color_shader_test PRIVATE "${_mapped_emission_shader}")
 target_compile_definitions(adaptive_balance_color_shader_test
     PRIVATE MAPPED_EMISSION_TEST_SHADER=L"${_mapped_emission_shader}")
-add_test(NAME MappedEmissionComposition COMMAND adaptive_balance_color_shader_test --mapped-emission)
-set_tests_properties(MappedEmissionComposition PROPERTIES
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS ControllerTests)
+add_d3d_shader_variant(
+    adaptive_balance_color_shader_test MappedEmissionComposition --mapped-emission
+)
 
 set(_forward_composition_dir
     "${CMAKE_CURRENT_BINARY_DIR}/generated/forward-reflection-composition"
@@ -168,27 +159,13 @@ target_compile_definitions(
     adaptive_balance_color_shader_test
     PRIVATE FORWARD_COMPOSITION_TEST_SHADER=L"${_forward_composition_shader}"
 )
-add_test(
-    NAME ForwardReflectionComposition
-    COMMAND adaptive_balance_color_shader_test --reflections
+add_d3d_shader_variant(
+    adaptive_balance_color_shader_test ForwardReflectionComposition --reflections
 )
+add_d3d_shader_variant(adaptive_balance_color_shader_test ForwardFogComposition --fog)
 set_tests_properties(
-    ForwardReflectionComposition
-    PROPERTIES
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-        TIMEOUT 60
-        LABELS ControllerTests
-)
-add_test(
-    NAME ForwardFogComposition
-    COMMAND adaptive_balance_color_shader_test --fog
-)
-set_tests_properties(
-    ForwardFogComposition
-    PROPERTIES
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-        TIMEOUT 60
-        LABELS ControllerTests
+    ZeroAttenuation MappedEmissionComposition ForwardReflectionComposition ForwardFogComposition
+    PROPERTIES LABELS ControllerTests
 )
 
 add_d3d_shader_test(

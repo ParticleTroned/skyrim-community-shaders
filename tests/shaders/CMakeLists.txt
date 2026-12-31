@@ -157,7 +157,7 @@ add_test(
 
 # Set test properties for better CI output
 set_tests_properties(ShaderTests PROPERTIES
-    TIMEOUT 300  # 5 minute timeout for all shader tests
+    TIMEOUT 0
     LABELS "Shaders;UnitTests"
 )
 

@@ -80,8 +80,8 @@ jobs:
             matrix:
                 compiler:
                     - name: vs2026
-                      cmake-preset: ${{ inputs.package-nr && 'Package-nr' || 'ALL' }}
-                      build-dir: build/${{ inputs.package-nr && 'Package-nr' || 'ALL' }}
+                      cmake-preset: ${{ inputs.package-nr && 'Package-nr' || 'VR' }}
+                      build-dir: build/${{ inputs.package-nr && 'Package-nr' || 'VR' }}
             fail-fast: false
         steps:
             - name: Checkout code
@@ -216,20 +216,10 @@ jobs:
 
     shader-validation:
         if: inputs.run-shader-validation
-        name: Validate shader compilation (${{ matrix.config.name }})
+        name: Validate shader compilation (VR)
         runs-on: windows-2025
         permissions:
             contents: read
-        strategy:
-            matrix:
-                config:
-                    - name: "Flatrim"
-                      file: ".github/configs/shader-validation.yaml"
-                      runtime_file: ".github/configs/runtime-upscaling-compute-shaders.yaml"
-                    - name: "VR"
-                      file: ".github/configs/shader-validation-vr.yaml"
-                      runtime_file: ".github/configs/runtime-foveated-compute-shaders-vr.yaml"
-            fail-fast: false
         steps:
             - name: Checkout code
               uses: actions/checkout@v6
@@ -249,7 +239,7 @@ jobs:
               if: steps.check-hlsl.outputs.skip != 'true'
               uses: ./.github/actions/setup-build-environment
               with:
-                  cache-key-suffix: "validation-${{ matrix.config.name }}${{ inputs.cache-key-suffix }}"
+                  cache-key-suffix: "validation-VR${{ inputs.cache-key-suffix }}"
             - name: Prepare shaders
               if: steps.check-hlsl.outputs.skip != 'true'
               uses: ./.github/actions/prepare-shaders
@@ -295,12 +285,12 @@ jobs:
               shell: pwsh
               run: python tests/shader_config_generation_test.py
 
-            - name: Validate shader compilation (${{ matrix.config.name }})
+            - name: Validate shader compilation (VR)
               if: steps.check-hlsl.outputs.skip != 'true'
               shell: bash
               env:
                   CHANGED_FILES_JSON: ${{ inputs.changed-files-json }}
-                  RUNTIME_CONFIG: ${{ matrix.config.runtime_file }}
+                  RUNTIME_CONFIG: .github/configs/runtime-foveated-compute-shaders-vr.yaml
               run: |
                   if [ -z "${{ steps.find_fxc.outputs.fxc_path }}" ]; then
                     echo "fxc.exe not found - shader validation requires fxc.exe. Set --fxc to a valid path or ensure fxc.exe is in PATH." >&2
@@ -321,21 +311,24 @@ jobs:
                   cat changed_files.txt || true
                   mkdir -p build/ShaderCache
                   python tools/validate_changed_shaders.py --changed-list-file changed_files.txt -- \
-                    hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config ${{ matrix.config.file }} --max-warnings 0 --suppress-warnings X1519 --dedupe --dedupe-verify 2.0 --timing-report "build/shader-compile-timing-${{ matrix.config.name }}.json"
+                    hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/VR/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml --max-warnings 0 --suppress-warnings X1519 --dedupe --dedupe-verify 2.0 --timing-report "build/shader-compile-timing-VR.json"
                   if [ "${{ inputs.optimized-lighting-validation }}" = "true" ]; then
-                    python tools/shader_compile_policy.py --optimized-validation-config "${{ matrix.config.file }}" \
-                      --output-config "build/lighting-o3-${{ matrix.config.name }}.yaml"
+                    python tools/shader_compile_policy.py --optimized-validation-config ".github/configs/shader-validation-vr.yaml" \
+                      --output-config "build/lighting-o3-VR.yaml"
                     python tools/validate_changed_shaders.py --changed-list-file changed_files.txt -- \
                       hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" \
-                      --shader-dir build/ALL/aio/Shaders --output-dir build/OptimizedLightingValidation \
-                      --config "build/lighting-o3-${{ matrix.config.name }}.yaml" \
+                      --shader-dir build/VR/aio/Shaders --output-dir build/OptimizedLightingValidation \
+                      --config "build/lighting-o3-VR.yaml" \
                       --optimization-level 3 --strip-debug-defines --max-warnings 0 --suppress-warnings X1519 --dedupe
                   fi
                   if [ -n "$RUNTIME_CONFIG" ]; then
+                    # The pinned compiler only resolves basenames within its input directory.
+                    python tools/shader_compile_policy.py --stage-runtime-inputs "$RUNTIME_CONFIG" \
+                      build/VR/aio/Shaders/Upscaling build/RuntimeShaderInputs
                     hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" \
-                      --shader-dir build/ALL/aio/Shaders/Upscaling \
+                      --shader-dir build/RuntimeShaderInputs \
                       --output-dir build/RuntimeShaderValidation \
-                      --extra-includes build/ALL/aio/Shaders \
+                      --extra-includes build/VR/aio/Shaders \
                       --config "$RUNTIME_CONFIG" --optimization-level 3 \
                       --max-warnings 0 --suppress-warnings X1519
                   fi
@@ -344,7 +337,7 @@ jobs:
               if: failure() && steps.check-hlsl.outputs.skip != 'true'
               uses: actions/upload-artifact@v7
               with:
-                  name: shader-validation-logs-${{ matrix.config.name }}
+                  name: shader-validation-logs-VR
                   path: |
                       build/ShaderCache/new_issues.log
                       build/ShaderCache/*.log
@@ -359,8 +352,8 @@ jobs:
               if: always() && steps.check-hlsl.outputs.skip != 'true'
               uses: actions/upload-artifact@v7
               with:
-                  name: shader-compile-timing-${{ matrix.config.name }}
-                  path: build/shader-compile-timing-${{ matrix.config.name }}.json
+                  name: shader-compile-timing-VR
+                  path: build/shader-compile-timing-VR.json
                   retention-days: 30
                   if-no-files-found: ignore
 
@@ -390,22 +383,22 @@ jobs:
               uses: ./.github/actions/setup-build-environment
               with:
                   cache-key-suffix: "tests${{ inputs.cache-key-suffix }}"
-                  cmake-preset: "ALL"
-                  build-dir: "build/ALL"
+                  cmake-preset: "VR"
+                  build-dir: "build/VR"
 
             - name: Build shader tests
               if: steps.check-hlsl.outputs.skip != 'true'
               uses: lukka/run-cmake@v10
               with:
-                  configurePreset: ALL
+                  configurePreset: VR
                   configurePresetAdditionalArgs: "['-DBUILD_SHADER_TESTS=ON']"
-                  buildPreset: ALL
+                  buildPreset: VR
                   buildPresetAdditionalArgs: "['--target shader_tests']"
 
             - name: Run shader unit tests
               if: steps.check-hlsl.outputs.skip != 'true'
               run: |
-                  ctest --test-dir build/ALL -C Release --output-on-failure -R ShaderTests --timeout 300
+                  ctest --test-dir build/VR -C Release --output-on-failure --no-tests=error -R "^ShaderTests$"
 
             - name: Upload test results on failure
               if: failure() && steps.check-hlsl.outputs.skip != 'true'
@@ -413,6 +406,6 @@ jobs:
               with:
                   name: shader-test-results
                   path: |
-                      build/ALL/Testing/**
+                      build/VR/Testing/**
                   retention-days: 7
                   if-no-files-found: ignore

@@ -29,8 +29,8 @@ public:
 		uint EnableCharacterLighting = false;
 		float CharacterLightingStrength = 1.0f;
 		int SSMode = 1;
-		DiffusionProfile BaseProfile{ REL::Module::IsVR() ? 0.5f : 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 0.56f, 0.56f, 0.56f } };
-		DiffusionProfile HumanProfile{ REL::Module::IsVR() ? 0.5f : 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 1.0f, 0.37f, 0.3f } };
+		DiffusionProfile BaseProfile{ 0.5f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 0.56f, 0.56f, 0.56f } };
+		DiffusionProfile HumanProfile{ 0.5f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 1.0f, 0.37f, 0.3f } };
 		uint BurleySamples = 16;
 		float4 MeanFreePathBase = { 0.56f, 0.56f, 0.56f, 2.67f };
 		float4 MeanFreePathHuman = { 1.0f, 0.37f, 0.3f, 2.67f };
@@ -67,17 +67,20 @@ public:
 		float4 MeanFreePathBase;
 		float4 MeanFreePathHuman;
 		uint BufferDim[2];
-		uint pad[2];
+		uint ReceiverY0[2];
 		SSS::Regions DispatchRects;
 		uint DispatchSplit;
-		uint dispatchPad[3];
+		uint ReceiverY1[2];
+		uint dispatchPad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(BlurCB);
 	static_assert(sizeof(BlurCB) == 816);
 	static_assert(offsetof(BlurCB, ActiveDim) == 712);
 	static_assert(offsetof(BlurCB, BufferDim) == 752);
+	static_assert(offsetof(BlurCB, ReceiverY0) == 760);
 	static_assert(offsetof(BlurCB, DispatchRects) == 768);
 	static_assert(offsetof(BlurCB, DispatchSplit) == 800);
+	static_assert(offsetof(BlurCB, ReceiverY1) == 804);
 
 	ConstantBuffer* blurCB = nullptr;
 	BlurCB blurCBData{};
@@ -100,8 +103,8 @@ public:
 		void Add(RE::BSGeometry* a_geometry);
 	} skinBounds;
 
-	/** Conservative skin/hair regions including separable intermediate samples. */
-	SSS::Regions GetDispatchRegions() const;
+	/** Conservative skin/hair receivers and their separable intermediate support. */
+	SSS::DispatchPlan GetDispatchPlan() const;
 
 	Texture2D* blurHorizontalTemp = nullptr;
 
@@ -188,5 +191,4 @@ public:
 		}
 	};
 
-	virtual bool SupportsVR() override { return true; };
 };

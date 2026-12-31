@@ -26,10 +26,6 @@
 #if defined(FFX_UPSCALER)
 #include "../../upscalers/include/ffx_upscale.h"
 #endif //#if defined(FFX_UPSCALER)
-#if defined(FFX_FRAMEGENERATION)
-#include "../../framegeneration/include/ffx_framegeneration.h"
-#include "../../framegeneration/include/dx12/ffx_api_framegeneration_dx12.h"
-#endif //#if defined(FFX_FRAMEGENERATION)
 
 
 #include "ffx_provider.h"
@@ -97,28 +93,6 @@ ffxReturnCode_t ffxQueryFallback(ffxContext* context, ffxQueryDescHeader* header
                     desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0u;
                 }
             }
-#endif //#if defined(FFX_UPSCALER)
-#if defined(FFX_FRAMEGENERATION)
-            else if (header->type == FFX_API_QUERY_DESC_TYPE_FRAMEGENERATION_GPU_MEMORY_USAGE)
-            {
-                auto desc = reinterpret_cast<ffxQueryDescFrameGenerationGetGPUMemoryUsage*>(header);
-                if (desc->gpuMemoryUsageFrameGeneration != nullptr)
-                {
-                    desc->gpuMemoryUsageFrameGeneration->totalUsageInBytes = 0u;
-                    desc->gpuMemoryUsageFrameGeneration->aliasableUsageInBytes = 0u;
-                }
-            }
-            else if (header->type == FFX_API_QUERY_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_GPU_MEMORY_USAGE_DX12)
-            {
-                auto desc = reinterpret_cast<ffxQueryFrameGenerationSwapChainGetGPUMemoryUsageDX12*>(header);
-                if (desc->gpuMemoryUsageFrameGenerationSwapchain != nullptr)
-                {
-                    desc->gpuMemoryUsageFrameGenerationSwapchain->totalUsageInBytes = 0u;
-                    desc->gpuMemoryUsageFrameGenerationSwapchain->aliasableUsageInBytes = 0u;
-                    retCode = FFX_API_RETURN_PROVIDER_NO_SUPPORT_NEW_DESCTYPE;                }
-            }
-#endif  // defined(FFX_FRAMEGENERATION)
-#if defined(FFX_UPSCALER)
             // Fixup retCode for new DESCTYPE that are not supported by oldest FSR driver provider (Adrenaline 25.3.1)
             else if (header->type == FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS)
             {
@@ -138,26 +112,6 @@ ffxReturnCode_t ffxQueryFallback(ffxContext* context, ffxQueryDescHeader* header
                     retCode = FFX_API_RETURN_PROVIDER_NO_SUPPORT_NEW_DESCTYPE;                }
             }
 #endif // defined(FFX_UPSCALER)
-#if defined(FFX_FRAMEGENERATION)
-            else if (header->type == FFX_API_QUERY_DESC_TYPE_FRAMEGENERATION_GPU_MEMORY_USAGE_V2)
-            {
-                auto desc = reinterpret_cast<ffxQueryDescFrameGenerationGetGPUMemoryUsageV2*>(header);
-                if (desc->gpuMemoryUsageFrameGeneration != nullptr)
-                {
-                    desc->gpuMemoryUsageFrameGeneration->totalUsageInBytes = 0u;
-                    desc->gpuMemoryUsageFrameGeneration->aliasableUsageInBytes = 0u;
-                    retCode = FFX_API_RETURN_PROVIDER_NO_SUPPORT_NEW_DESCTYPE;                }
-            }
-            else if (header->type == FFX_API_QUERY_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_GPU_MEMORY_USAGE_DX12_V2)
-            {
-                auto desc = reinterpret_cast<ffxQueryFrameGenerationSwapChainGetGPUMemoryUsageDX12V2*>(header);
-                if (desc->gpuMemoryUsageFrameGenerationSwapchain != nullptr)
-                {
-                    desc->gpuMemoryUsageFrameGenerationSwapchain->totalUsageInBytes = 0u;
-                    desc->gpuMemoryUsageFrameGenerationSwapchain->aliasableUsageInBytes = 0u;
-                    retCode = FFX_API_RETURN_PROVIDER_NO_SUPPORT_NEW_DESCTYPE;                }
-            }
-#endif  // defined(FFX_FRAMEGENERATION)
         }
     }
     else

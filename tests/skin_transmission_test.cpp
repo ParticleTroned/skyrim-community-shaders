@@ -51,12 +51,11 @@ namespace
 		ComPtr<ID3D11Texture2D> output, staging;
 		ComPtr<ID3D11UnorderedAccessView> view;
 
-		Fixture(ID3D11Device* device, bool vr, UINT flags)
+		Fixture(ID3D11Device* device, UINT flags)
 		{
 			auto includes = PackageIncludes::AllFeatures(".");
 			std::vector<D3D_SHADER_MACRO> active{ { "PSHADER", "1" }, { "SNOW_COVER", "1" }, { "SKIN", "1" }, { "CS_SKIN", "1" } };
-			if (vr)
-				active.push_back({ "VR", "1" });
+			active.push_back({ "VR", "1" });
 			active.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> code, errors;
 			const auto result = D3DCompileFromFile(L"tests/skin_transmission.hlsl", active.data(), &includes, "main", "cs_5_0",
@@ -108,9 +107,9 @@ namespace
 		}
 	};
 
-	void Run(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, UINT flags)
+	void Run(ID3D11Device* device, ID3D11DeviceContext* context, UINT flags)
 	{
-		Fixture fixture(device, vr, flags);
+		Fixture fixture(device, flags);
 		ConstantBuffer feature(device, fixture.reflection.Get(), "SharedData::FeatureData");
 		ConstantBuffer geometry(device, fixture.reflection.Get(), "Skin::SkinPerGeometry");
 		Skin skin;
@@ -184,10 +183,9 @@ int main()
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-		for (bool vr : { false, true })
-			for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
-				Run(device.Get(), context.Get(), vr, flags);
-		std::cout << "Skin packing, cache refresh, map selection and WARP profile parity passed (SE/AE, VR, four release flag policies)\n";
+		for (UINT flags : { 0u, UINT(D3DCOMPILE_PARTIAL_PRECISION), UINT(D3DCOMPILE_AVOID_FLOW_CONTROL), UINT(D3DCOMPILE_PARTIAL_PRECISION | D3DCOMPILE_AVOID_FLOW_CONTROL) })
+			Run(device.Get(), context.Get(), flags);
+		std::cout << "Skin packing, cache refresh, map selection and WARP profile parity passed (VR, four release flag policies)\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

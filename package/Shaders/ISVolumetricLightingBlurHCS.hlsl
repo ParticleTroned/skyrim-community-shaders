@@ -26,26 +26,18 @@ cbuffer CBSize : register(b0)
 	int x = groupId.x * (TG_DIM - WINDOW * 2) + base;
 	int y = groupId.y;
 
-#if defined(VR)
 	int eyeIndex = int(min(groupId.x / horizontalGroupsPerEye, 1u));
 	int eyeGroup = int(groupId.x) - eyeIndex * int(horizontalGroupsPerEye);
 	int eyeStart = eyeIndex * eyeWidth;
 	int eyeEnd = eyeIndex == 0 ? eyeWidth : screenSize.x;
 	x = eyeStart + eyeGroup * (TG_DIM - WINDOW * 2) + base;
 	int2 pix = int2(clamp(x, eyeStart, eyeEnd - 1), clamp(y, 0, screenSizeMin1.y));
-#else
-	int2 pix = clamp(int2(x, y), 0, screenSizeMin1.xy);
-#endif
 	vl[idx] = InVLTexture[pix];
 	depth[idx] = VolumetricLightingBlur::GetLinearDepth(DepthTexture[pix]);
 
 	GroupMemoryBarrierWithGroupSync();
 
-#if defined(VR)
 	if (base >= 0 && base < TG_DIM - WINDOW * 2 && x < eyeEnd && y <= screenSizeMin1.y) {
-#else
-	if (base >= 0 && base < TG_DIM - WINDOW * 2 && all(int2(x, y) <= screenSizeMin1.xy)) {
-#endif
 		OutVLTexture[int2(x, y)] = VolumetricLightingBlur::Filter(idx);
 	}
 }

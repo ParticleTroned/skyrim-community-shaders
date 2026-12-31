@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "ShaderCache.h"
+#include <optional>
 
 struct InteriorSun : Feature
 {
@@ -38,7 +39,6 @@ public:
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
-	virtual bool SupportsVR() override { return true; }
 	virtual void PostPostLoad() override;
 	virtual void EarlyPrepass() override;
 
@@ -66,9 +66,12 @@ public:
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	using ShadowNodes = RE::BSTArray<RE::NiPointer<RE::NiAVObject>>;
+	using ShadowJobs = RE::BSTArray<ShadowNodes>;
+
 	struct DirShadowLightCulling
 	{
-		static void thunk(RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays, RE::BSTArray<RE::NiPointer<RE::NiAVObject>>& nodes);
+		static void thunk(RE::BSShadowDirectionalLight* dirLight, ShadowJobs& jobArrays, ShadowNodes& nodes);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
@@ -137,9 +140,14 @@ private:
 	const RE::TESObjectCELL* currentCell = nullptr;
 	RE::NiPointer<RE::BSPortalGraph> currentPortalGraph;
 
+	struct CullingArrays
+	{
+		ShadowNodes roomsAndPortals;
+		ShadowJobs jobs;
+	};
 	bool arraysCleared = true;
-	RE::BSTArray<RE::NiPointer<RE::NiAVObject>> currentCellRoomsAndPortals = {};
-	RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>> replacementJobArrays = {};
+	// Empty BSTArray destructors still need the game heap. Only the installed hook owns these arrays.
+	std::optional<CullingArrays> cullingArrays;
 	eastl::hash_set<RE::NiAVObject*> addedSet = {};
 
 	static RE::TESWorldSpace* enableInteriorSun;
@@ -153,7 +161,7 @@ private:
 
 	bool IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE::NiAVObject>& object, const RE::NiPoint3& lightDir, const RE::NiPoint3& playerPos) const;
 
-	void PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
+	void PopulateReplacementJobArrays(const RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, const ShadowJobs& jobArrays, const RE::NiPoint3& playerPos);
 
 	bool ShouldForceSingleShadowCascade() const;
 	float GetInteriorShadowDistance() const;

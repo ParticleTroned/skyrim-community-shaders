@@ -42,7 +42,7 @@ int RunTest()
 		ServiceFoundation captureService({ "csx.screenshot", 1, 0, 1 });
 		json host = { { "action", "burst" }, { "requestId", "host-burst" }, { "prefix", "frame" },
 			{ "outputDir", Util::PathToUtf8(std::filesystem::current_path()) }, { "count", 3 } };
-		const auto burst = CSX::Screenshot::ProviderBurstCommand(host, true);
+		const auto burst = CSX::Screenshot::ProviderBurstCommand(host);
 		int admissions = 0;
 		json retained = { { "requestId", "api-sequence" }, { "state", "running" } };
 		auto admit = [&](const json& command) {
@@ -61,7 +61,7 @@ int RunTest()
 			"provider retry duplicated a capture or lost API cancellation");
 		Check(firstBurst.at("result").at("requestId") == replayBurst.at("result").at("requestId"), "provider retry changed the API request");
 		host["count"] = 4;
-		const auto changed = captureService.Dispatch(CSX::Screenshot::ProviderBurstCommand(host, true), admit);
+		const auto changed = captureService.Dispatch(CSX::Screenshot::ProviderBurstCommand(host), admit);
 		Check(changed.at("error").at("code") == "idempotency_conflict" && admissions == 1, "provider reuse admitted changed parameters");
 	}
 

@@ -1,4 +1,4 @@
-#include "Features/Upscaling/VRPresentationStretchTelemetryPolicy.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/VR/InSceneOverlaySubmitPolicy.h"
 
 #include <array>
@@ -9,32 +9,26 @@
 
 struct Upscaling
 {
-	enum class UpscaleMethod
-	{
-		kNONE,
-		kTAA,
-		kFSR,
-		kDLSS
-	};
-	enum class VRRenderScaleBackendKind : uint8_t
-	{
-		None,
-		FSRHost,
-		FSRRuntime,
-		FSR4Runtime,
-		DLSS
-	};
-#include "vr_stable_menu_path_under_test.h"
-#include "vr_stable_menu_snapshots_under_test.h"
+	using UpscaleMethod = UpscalingContracts::UpscaleMethod;
+	using VRRenderScaleBackendKind = UpscalingContracts::VRRenderScaleBackendKind;
+	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
+	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
+	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
+	using VRRenderScalePresentationSnapshot = UpscalingContracts::VRRenderScalePresentationSnapshot;
 
-	struct VRRenderScaleProfileSnapshot
+	struct VRRenderScaleProfileSnapshot : UpscalingContracts::VRRenderScaleProfileSnapshot
 	{
-		bool valid = true, active = true;
-		uint64_t transitionEpoch = 1;
-		uint32_t contractGeneration = 7;
-		UpscaleMethod method = UpscaleMethod::kFSR;
-		uint32_t renderEyeWidth = 1200, renderEyeHeight = 1300;
-		uint32_t displayEyeWidth = 1800, displayEyeHeight = 1950;
+		VRRenderScaleProfileSnapshot()
+		{
+			valid = active = true;
+			transitionEpoch = 1;
+			contractGeneration = 7;
+			method = UpscaleMethod::kFSR;
+			renderEyeWidth = 1200;
+			renderEyeHeight = 1300;
+			displayEyeWidth = 1800;
+			displayEyeHeight = 1950;
+		}
 	};
 };
 

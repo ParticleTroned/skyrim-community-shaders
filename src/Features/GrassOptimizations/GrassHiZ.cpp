@@ -197,7 +197,7 @@ bool GrassHiZ::Build(ID3D11DeviceContext1* context, uint32_t frame, uint64_t can
 	D3D11_VIEWPORT viewport{};
 	UINT count = 1;
 	context->RSGetViewports(&count, &viewport);
-	const UINT eyes = globals::game::isVR ? 2 : 1;
+	const UINT eyes = 2;
 	if (desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || sourceView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
 		sourceView.Texture2D.MostDetailedMip != 0)
 		GRASS_HIZ_FAIL(SourceLayout);
@@ -246,7 +246,7 @@ bool GrassHiZ::Build(ID3D11DeviceContext1* context, uint32_t frame, uint64_t can
 	CS_GPU_PASS("GrassOptimizations::BuildHiZ");
 #endif
 	OutputState restoreOutputs(context);
-	if (!pyramid.Build(context, source, desc.Width, desc.Height, currentWidth, currentHeight, eyes, GrassHiZPolicy::kBaseReduction, globals::game::isVR && globals::features::reverseZ.IsActive()))
+	if (!pyramid.Build(context, source, desc.Width, desc.Height, currentWidth, currentHeight, eyes, GrassHiZPolicy::kBaseReduction, globals::features::reverseZ.IsActive()))
 		GRASS_HIZ_FAIL(Resources);
 
 	scale = { float(currentWidth) / (width * GrassHiZPolicy::kBaseReduction), float(currentHeight) / (height * GrassHiZPolicy::kBaseReduction), 0, 0 };

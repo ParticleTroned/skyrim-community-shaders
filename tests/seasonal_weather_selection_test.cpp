@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <future>
@@ -87,10 +88,14 @@ constexpr int NO_ERROR = 0;
 int hookCalls = 0;
 namespace REL
 {
-	struct RelocationID
+	struct ID
 	{
-		RelocationID(int, int) {}
-		uintptr_t address() const { return 1; }
+		std::uint64_t value;
+		std::uintptr_t address() const
+		{
+			assert(value == 16203);
+			return 1;
+		}
 	};
 }
 namespace Util

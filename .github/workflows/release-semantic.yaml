@@ -17,7 +17,7 @@ on:
                 required: false
                 default: false
             expected_version:
-                description: "Required next patch or minor version for main-VR, e.g. 3.21.3."
+                description: "Required next patch or minor version for main-VR, e.g. 3.22.0."
                 type: string
                 required: false
                 default: ""
@@ -190,4 +190,4 @@ jobs:
                     --verify-tag --draft --title "CSX $RELEASE_VERSION" \
                     --notes-file "$RUNNER_TEMP/csx-release-notes.md"
                   gh workflow run release-build.yaml --repo "${{ github.repository }}" \
-                    --ref "$RELEASE_TAG" -f build-cpp=true -f validate-shaders=true -f include-se-ae=true
+                    --ref "$RELEASE_TAG" -f build-cpp=true -f validate-shaders=true

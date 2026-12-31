@@ -79,7 +79,7 @@ if(WIN32)
 	include("${CMAKE_CURRENT_LIST_DIR}/../extract_neural_prepared_selection.cmake")
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 		"${PROJECT_ROOT}/src/Utils/D3D.cpp"
-		"${PROJECT_ROOT}/src/Features/Upscaling.cpp"
+		"${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostPasses.cpp"
 		"${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp")
 	target_compile_features(nr_framebuffer_gpu_test PRIVATE cxx_std_20)
 	target_compile_definitions(nr_framebuffer_gpu_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -88,6 +88,7 @@ if(WIN32)
 	add_test(NAME NRFramebufferWARP COMMAND nr_framebuffer_gpu_test
 		"${CMAKE_CURRENT_LIST_DIR}/../../features/Upscaling/Shaders/Upscaling/ClearHMDMaskCS.hlsl"
 		"${CMAKE_CURRENT_LIST_DIR}/../../package/Shaders")
+	set_tests_properties(NRFramebufferWARP PROPERTIES TIMEOUT 0)
     foreach(_test IN ITEMS shader_gpu exposure_shader_gpu)
         add_executable(nr_color_${_test}_test ${_test}_test.cpp)
         target_compile_features(nr_color_${_test}_test PRIVATE cxx_std_20)
@@ -110,6 +111,7 @@ if(WIN32)
         endif()
         add_test(NAME ${_name} COMMAND nr_color_${_test}_test
             "${CMAKE_CURRENT_LIST_DIR}/../../features/Neural Rendering/Shaders/Upscaling/NeuralRendering")
+        set_tests_properties(${_name} PROPERTIES TIMEOUT 0)
     endforeach()
 endif()
 

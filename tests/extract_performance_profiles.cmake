@@ -26,14 +26,54 @@ extract_between("${source}" "bool PerformanceTuningRenderer::ApplyFeatureSetting
 
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.h" ssgi_header)
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.cpp" ssgi_source)
-extract_between("${ssgi_header}" "\tstatic constexpr int kResourceProfileFullGI" "\n\tint activeResourceProfile" "ssgi_preset_fields.h")
-extract_between("${ssgi_source}" "\tvoid DisableGIEffects(" "\tvoid ClampSampleCounts(" "ssgi_preset_functions.h")
+extract_between("${ssgi_source}" "\tbool ApproximatelyEqual(" "\tvoid ClampSampleCounts(" "ssgi_preset_functions.h")
 extract_between("${ssgi_source}" "std::vector<std::string> ScreenSpaceGI::GetPerformancePresetNames()" "void ScreenSpaceGI::SetGIEnabled(" "ssgi_preset_methods.h")
-file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_methods.h" methods)
-file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_fields.h" fields)
-file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_functions.h" functions)
+file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_methods.h" preset_methods)
+file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_functions.h" preset_functions)
+include("${PROJECT_ROOT}/tests/extract_ssgi_settings_reload.cmake")
 file(WRITE "${OUTPUT_DIRECTORY}/ssgi_presets_under_test.h"
-    "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; namespace REL { struct Module { static inline bool vr = false; static bool IsVR() { return vr; } }; } struct ScreenSpaceGI { ${fields} bool recompileFlag = false; std::vector<std::string> GetPerformancePresetNames() const; std::string GetPerformancePresetName() const; bool ApplyPerformancePreset(std::string_view); std::string_view ResolveAutomaticPerformancePreset(std::string_view) const; }; ${functions} ${methods} }\n")
+    "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; using json = nlohmann::json;
+struct ScreenSpaceGI : ::Feature {
+    ScreenSpaceGI() : Feature(\"ScreenSpaceGI\") {}
+#include \"ssgi_settings.h\"
+    Util::RuntimeToggle runtimeToggle{ false };
+    bool recompileFlag = false;
+    std::atomic_bool queuedResetHistory{ false };
+    bool IsEnabledRequested() const { return runtimeToggle.Get(); }
+    void SetEnabled(bool value) { runtimeToggle.Set(value); }
+    bool IsPerformanceToggleEnabled() const override { return IsEnabledRequested(); }
+    void SetPerformanceToggleEnabled(bool value) override { SetEnabled(value); }
+    void SaveBaseSettings(json& value) override { SaveSettings(value); }
+    void LoadSettings(json&) override;
+    void SaveSettings(json&) override;
+    void SetGIEnabled(bool);
+    void SetGIResourcesRequested(bool);
+    void SetFoveationEnabled(bool);
+    void SetPerformanceCostMeasurementEnabled(bool);
+    json CapturePerformanceCostMeasurementState() const override;
+    void RestorePerformanceCostMeasurementState(const json&);
+    std::vector<std::string> GetPerformancePresetNames() const override;
+    std::string GetPerformancePresetName() const override;
+    bool ApplyPerformancePreset(std::string_view) override;
+    std::string_view ResolveAutomaticPerformancePreset(std::string_view) const override;
+};
+#include \"ssgi_settings_json.h\"
+namespace globals::features { struct Upscaling {
+    bool loaded = true, maskActive = true;
+    struct ActiveUpscalingFoveatedProfile {
+        bool available;
+        float sharedVisibleScale = .8f, sharedVisibleFeather = 0.0f, centerHorizontalScale = 1.0f;
+        std::array<float2, 2> centerOffsets{};
+    };
+    ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const { return { maskActive }; }
+} upscaling; }
+using Upscaling = globals::features::Upscaling;
+void ClearScreenSpaceGIProfilerTimersIfDisabled(bool, const ScreenSpaceGI::Settings&) {}
+#include \"ssgi_settings_reload.h\"
+${preset_functions}\n${preset_methods}\n}\n")
+
+file(READ "${PROJECT_ROOT}/src/Features/VR.cpp" vr_source)
+extract_between("${vr_source}" "bool VR::IsPerformanceToggleEnabled() const" "bool VR::IsPerformanceCostMeasurementEnabled() const" "vr_profile_toggle_under_test.h")
 
 file(READ "${PROJECT_ROOT}/src/Menu/FeaturePresets.cpp" preset_source)
 string(FIND "${preset_source}" "namespace MenuUI::FeaturePresets" preset_start)

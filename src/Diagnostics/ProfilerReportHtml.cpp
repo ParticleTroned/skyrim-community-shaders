@@ -48,10 +48,9 @@ namespace CSX::ProfilerRecording::Report
 			return text + "</tbody></table></div>";
 		}
 
-		std::array<std::string, kSources> Names(const Model& model)
+		std::array<std::string, kSources> Names()
 		{
-			const bool vr = Flag(Field(model.header, "vr"));
-			return { "CSX passes CPU", "CSX passes GPU", vr ? "OpenVR CPU" : "Present interval CPU", vr ? "OpenVR GPU" : "Present interval GPU", "Engine update CPU" };
+			return { "CSX passes CPU", "CSX passes GPU", "OpenVR CPU", "OpenVR GPU", "Engine update CPU" };
 		}
 		std::string Reasons(const Incident& incident, size_t source)
 		{
@@ -75,7 +74,7 @@ namespace CSX::ProfilerRecording::Report
 		std::string Timeline(const Model& model)
 		{
 			std::string text = "<section class=\"run\"><h2>When did timings rise?</h2><p class=\"muted\">Time starts at the first saved observation. Only incident windows and their surrounding context are saved. Charts show eligible observations; loading, menu and unclassified intervals are excluded. Dots do not imply continuous coverage. Hover a dot for its value and source ID. Each row has its own vertical scale.</p>";
-			const auto names = Names(model);
+			const auto names = Names();
 			const double duration = std::max(1.0, model.last - model.first);
 			for (size_t source = 0; source < kSources; ++source) {
 				const auto& points = model.timeline[source];
@@ -94,11 +93,11 @@ namespace CSX::ProfilerRecording::Report
 					text += "<small>Peak envelope: one maximum per up to " + std::to_string(model.bucketWidth[source]) + " observations; incident comparisons below retain the largest increases separately.</small>";
 				text += "</div>";
 			}
-			return text + "<p class=\"muted\">Outlined dots crossed a timing jump or cap. OpenVR and Present points use the associated CSX frame-boundary time, not an inferred display time. Engine updates use their own end time. Source IDs are independent; nearby dots are not proof of the same frame.</p></section>";
+			return text + "<p class=\"muted\">Outlined dots crossed a timing jump or cap. OpenVR points use the associated CSX frame-boundary time, not an inferred display time. Engine updates use their own end time. Source IDs are independent; nearby dots are not proof of the same frame.</p></section>";
 		}
 		std::string Sources(const Model& model, const Incident& incident)
 		{
-			const auto names = Names(model);
+			const auto names = Names();
 			std::string text = "<h3>Which timing source increased?</h3><p class=\"muted\">Each source uses its own recent median baseline. Shown: its largest increase among samples that triggered this source; if none triggered, its largest observed increase on incident trigger frames. If those samples have no baseline, the highest timing is shown. Trigger labels summarize the entire incident; maximum timing may come from a different sample. Bars share a scale within this incident. Gray = baseline; color = observed.</p><div class=\"scroll\"><table><thead><tr><th>Source / trigger</th><th>Baseline → observed</th><th>Baseline</th><th>Observed</th><th>Increase</th><th>Maximum timing</th><th>Time / source reference</th></tr></thead><tbody>";
 			double maximum = 1;
 			for (const auto& sample : incident.worst)
@@ -145,12 +144,10 @@ namespace CSX::ProfilerRecording::Report
 		}
 		std::string Thresholds(const Model& model)
 		{
-			const auto names = Names(model);
+			const auto names = Names();
 			constexpr std::array keys{ "csxCpuJumpMs", "csxGpuJumpMs", "frameCpuJumpMs", "frameGpuJumpMs", "engineCpuJumpMs" };
 			std::string text = "<div class=\"scroll\"><table><thead><tr><th>Source</th><th>Jump above its baseline</th><th>Absolute cap</th></tr></thead><tbody>";
 			for (size_t i = 0; i < kSources; ++i) {
-				if (i == 4 && !Flag(Field(model.header, "vr")))
-					continue;
 				const auto* domain = i == 1 || i == 3 ? "gpu" : "cpu";
 				const auto& threshold = Field(model.header, keys[i]);
 				const auto& shared = Field(model.header, domain == std::string_view("gpu") ? "gpuJumpMs" : "cpuJumpMs");
@@ -324,14 +321,13 @@ namespace CSX::ProfilerRecording::Report
 			if (rejected)
 				text += "<p class=\"comparison-notice\">Storage stopped the recording; " + std::to_string(rejected) + " tail records were not saved.</p>";
 		}
-		text += "<p class=\"muted\">" + Value(Field(model.header, "started")) + " · " + (Flag(Field(model.header, "vr")) ? "Skyrim VR" : "Skyrim SE / AE") + " · finished: " + Value(Field(model.footer, "reason")) + "</p><div class=\"summary-grid\">";
+		text += "<p class=\"muted\">" + Value(Field(model.header, "started")) + " · Skyrim VR · finished: " + Value(Field(model.footer, "reason")) + "</p><div class=\"summary-grid\">";
 		for (const auto& [value, label] : std::array<std::pair<Json, const char*>, 4>{ { { Field(model.footer, "incidents"), "Detected incidents" }, { model.triggeredFrames, "Saved trigger frames" }, { model.savedFrames, "Saved context + trigger frames" }, { Field(model.footer, "frames"), "Processed engine frames" } } })
 			text += "<div class=\"stat\"><strong>" + Value(value) + "</strong><small>" + label + "</small></div>";
-		text += "</div><details><summary>Detection settings, coverage and recording health</summary>" + Thresholds(model) + "<p class=\"source-info\">CSX CPU/GPU totals cover instrumented pass self times. OpenVR CPU covers render/submission and compositor CPU; OpenVR GPU uses its reported render GPU time. Engine update covers the main update call including waits, not every game thread. SE/AE Present CPU excludes the Present call; Present GPU covers the D3D11 timestamp interval. These sources overlap and must not be added. Recording adds profiling overhead.</p><p>Missing or incomplete samples are not zero. Only finalized JSONL data is used; intervals retained as unclassified at stop: " + std::to_string(model.unclassifiedUpdates) + ". The JSONL is the complete export; HTML retains at most 128 incidents, 32 pass increases per domain and 1,024 timeline points per source.</p><div class=\"metadata\"><details open><summary>Settings and source definitions</summary><pre>" + Escape(model.header.dump(2)) + "</pre></details><details open><summary>Final counters and data gaps</summary><pre>" + Escape(model.footer.dump(2)) + "</pre></details></div></details>";
+		text += "</div><details><summary>Detection settings, coverage and recording health</summary>" + Thresholds(model) + "<p class=\"source-info\">CSX CPU/GPU totals cover instrumented pass self times. OpenVR CPU covers render/submission and compositor CPU; OpenVR GPU uses its reported render GPU time. Engine update covers the main update call including waits, not every game thread. These sources overlap and must not be added. Recording adds profiling overhead.</p><p>Missing or incomplete samples are not zero. Only finalized JSONL data is used; intervals retained as unclassified at stop: " + std::to_string(model.unclassifiedUpdates) + ". The JSONL is the complete export; HTML retains at most 128 incidents, 32 pass increases per domain and 1,024 timeline points per source.</p><div class=\"metadata\"><details open><summary>Settings and source definitions</summary><pre>" + Escape(model.header.dump(2)) + "</pre></details><details open><summary>Final counters and data gaps</summary><pre>" + Escape(model.footer.dump(2)) + "</pre></details></div></details>";
 		std::string gaps;
-		for (const auto& [key, label] : std::array<std::pair<const char*, const char*>, 13>{ { { "externalGpuDropped", "dropped external GPU contributions" }, { "droppedPackets", "dropped packets" }, { "unmatchedTimingPackets", "unmatched timing packets" },
+		for (const auto& [key, label] : std::array<std::pair<const char*, const char*>, 11>{ { { "externalGpuDropped", "dropped external GPU contributions" }, { "droppedPackets", "dropped packets" }, { "unmatchedTimingPackets", "unmatched timing packets" },
 				 { "incompleteCpuFrames", "incomplete CPU frames" }, { "incompleteGpuFrames", "incomplete GPU frames" },
-				 { "incompleteFlatCpuFrames", "incomplete Present CPU frames" }, { "incompleteFlatGpuFrames", "incomplete Present GPU frames" },
 				 { "nativeFrameIndexGaps", "missing OpenVR frame IDs" }, { "nativeUnavailableFrames", "frames without OpenVR history" },
 				 { "engineUpdateLost", "lost engine updates" }, { "engineEligibilityUnknown", "unclassified engine updates" },
 				 { "worldDetailSkippedScopes", "skipped detail scopes" }, { "engineUpdateUndrained", "engine updates retained only in JSONL" } } }) {
@@ -357,14 +353,14 @@ namespace CSX::ProfilerRecording::Report
 		else {
 			text += Timeline(model);
 			text += "<section class=\"run incident-index\"><h2>Recorded incidents</h2><p class=\"muted\">Times span first to last trigger frame, not continuous hitch duration. Closely spaced triggers can belong to one incident.</p><div class=\"scroll\"><table><thead><tr><th>Incident</th><th>Trigger window</th><th>Trigger frames</th><th>Timing triggers</th><th>OpenVR events</th></tr></thead><tbody>";
-			const auto names = Names(model);
+			const auto names = Names();
 			for (const auto& incident : model.incidents) {
 				const auto id = std::to_string(incident.id);
 				text += "<tr><td><a href=\"#incident-" + id + "\">Incident " + id + " ↓</a></td><td>" + Seconds(model, incident.first) + " – " + Seconds(model, incident.last) + "</td><td>" + std::to_string(incident.frames) + "</td><td>";
 				for (size_t i = 0; i < kSources; ++i)
 					if (incident.jumps[i] || incident.caps[i])
 						text += names[i] + ": " + Reasons(incident, i) + "<br>";
-				text += "</td><td>" + (Flag(Field(model.header, "vr")) ? std::to_string(incident.drops) + " dropped; " + std::to_string(incident.mispresentations) + " mispresentation increases" : "Not applicable") + "</td></tr>";
+				text += "</td><td>" + std::to_string(incident.drops) + " dropped; " + std::to_string(incident.mispresentations) + " mispresentation increases</td></tr>";
 			}
 			text += "</tbody></table></div></section>";
 			for (const auto& incident : model.incidents) {

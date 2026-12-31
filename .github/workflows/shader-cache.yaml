@@ -8,16 +8,6 @@ on:
                 type: string
                 required: false
                 default: ""
-            runtime:
-                description: "Runtime(s) to build"
-                type: string
-                required: false
-                default: "both"
-            plugin_version_se:
-                description: "Optional SE plugin version override for Info.ini"
-                type: string
-                required: false
-                default: ""
             plugin_version_vr:
                 description: "Optional VR plugin version override for Info.ini"
                 type: string
@@ -27,19 +17,6 @@ on:
         inputs:
             target_ref:
                 description: "Git ref, tag, or commit to build caches from (blank = current workflow commit)"
-                required: false
-                default: ""
-            runtime:
-                description: "Runtime(s) to build"
-                type: choice
-                required: true
-                default: "both"
-                options:
-                    - "both"
-                    - "SE"
-                    - "VR"
-            plugin_version_se:
-                description: "Optional SE plugin version override for Info.ini"
                 required: false
                 default: ""
             plugin_version_vr:
@@ -52,12 +29,8 @@ permissions:
 
 jobs:
     build:
-        name: Build shader cache (${{ matrix.runtime }})
+        name: Build shader cache (VR)
         runs-on: windows-2025
-        strategy:
-            matrix:
-                runtime: ${{ fromJSON(inputs.runtime == 'both' && '["SE","VR"]' || inputs.runtime == 'SE' && '["SE"]' || inputs.runtime == 'VR' && '["VR"]' || '["INVALID"]') }}
-            fail-fast: false
         steps:
             - name: Resolve target ref
               id: resolve
@@ -139,19 +112,12 @@ jobs:
             - name: Build, validate, and package shader cache
               shell: pwsh
               env:
-                  PLUGIN_VERSION_SE: ${{ inputs.plugin_version_se }}
                   PLUGIN_VERSION_VR: ${{ inputs.plugin_version_vr }}
               run: |
-                  $pluginVersion = ''
-                  if ('${{ matrix.runtime }}' -eq 'SE') {
-                    $pluginVersion = $env:PLUGIN_VERSION_SE
-                  } else {
-                    $pluginVersion = $env:PLUGIN_VERSION_VR
-                  }
-
+                  $pluginVersion = $env:PLUGIN_VERSION_VR
                   $args = @(
                     'tools/build-shader-cache.py',
-                    '--runtime', '${{ matrix.runtime }}',
+                    '--runtime', 'VR',
                     '--both-depth-conventions',
                     '--out', 'dist/shader-cache',
                     '--jobs', '4',
@@ -171,7 +137,7 @@ jobs:
             - name: Upload shader cache artifact
               uses: actions/upload-artifact@v7
               with:
-                  name: ShaderCache-${{ matrix.runtime }}
-                  path: dist/shader-cache/ShaderCache-${{ matrix.runtime }}-${{ steps.resolve.outputs.artifact_label }}.7z
+                  name: ShaderCache-VR
+                  path: dist/shader-cache/ShaderCache-VR-${{ steps.resolve.outputs.artifact_label }}.7z
                   if-no-files-found: error
                   retention-days: 30

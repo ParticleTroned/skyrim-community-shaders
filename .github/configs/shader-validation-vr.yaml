@@ -173,6 +173,7 @@ file_common_defines:
             - UNIFIED_WATER
             - VOLUMETRIC_SHADOWS
             - WATER_EFFECTS
+            - WETTERNESS
         VSHADER: *id004
     Sky.hlsl:
         CSHADER: *id001
@@ -14594,6 +14595,7 @@ shaders:
                   - VOLUMETRIC_SHADOWS
                   - VR
                   - WATER_EFFECTS
+                  - WETTERNESS
                   - SNOW_COVER
                   - ADAPTIVE_BALANCE
                   - PBR_GRASS=1
@@ -14642,6 +14644,7 @@ shaders:
                   - VR
                   - VSHADER
                   - WATER_EFFECTS
+                  - WETTERNESS
                   - SNOW_COVER
                   - ADAPTIVE_BALANCE
                   - PBR_GRASS=1

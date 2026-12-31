@@ -944,8 +944,8 @@ void RenderDoc::ApplyAutomaticCommentsToNewCaptures()
 std::string RenderDoc::GetOverlayWarningMessage() const
 {
 	return IsUpscalingCompatible() ?
-	           "RenderDoc is active and affects performance. VR upscaling capture is enabled; Frame Generation is disabled." :
-	           "RenderDoc is active and affects performance. The compatible VR upscaling path is unavailable; Upscaling and Frame Generation are disabled.";
+	           "RenderDoc is active and affects performance. VR upscaling capture is enabled." :
+	           "RenderDoc is active and affects performance. The compatible VR upscaling path is unavailable.";
 }
 
 void RenderDoc::ClearFailedDeletions()

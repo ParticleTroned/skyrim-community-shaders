@@ -1,3 +1,7 @@
+#define NOMINMAX
+#include "Diagnostics/EngineUpdateSampler.h"
+#include "Diagnostics/ThreadCpuSnapshotRuntime.h"
+
 #include <array>
 #include <atomic>
 #include <barrier>
@@ -12,16 +16,7 @@ static std::atomic<unsigned> offThreadNativeAccesses = 0;
 static unsigned originalGameUpdates = 0;
 static unsigned settingLookups = 0;
 static unsigned retiredSettingReads = 0;
-static unsigned wrongRuntimeAccesses = 0;
 static unsigned cameraLayoutAccesses = 0;
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace RE
 {
 	enum CameraState : unsigned
@@ -35,10 +30,6 @@ namespace RE
 		kPCTransition,
 		kTween,
 		kAnimated,
-		kThirdPerson,
-		kMount,
-		kBleedout,
-		kDragon,
 		kVR = 9,
 		kVRThirdPerson,
 		kVRMount,
@@ -128,8 +119,8 @@ namespace RE
 					if (state)
 						state->DecRef();
 			}
-		} flat, vr;
-		BSTSmartPointer<TESCameraState> currentState{ flat.cameraStates[kFirstPerson] };
+		} vr;
+		BSTSmartPointer<TESCameraState> currentState{ vr.cameraStates[kFirstPerson] };
 		unsigned vanityEntries = 0;
 		bool rejectStateChanges = false;
 		std::function<void()> onSetState;
@@ -146,19 +137,11 @@ namespace RE
 			return singleton;
 		}
 		Runtime& GetRuntimeData2() { return runtime; }
-		CameraRuntime& GetRuntimeData()
-		{
-			++cameraLayoutAccesses;
-			wrongRuntimeAccesses += REL::Module::IsVR();
-			return flat;
-		}
 		CameraRuntime* GetVRRuntimeData()
 		{
 			++cameraLayoutAccesses;
-			wrongRuntimeAccesses += !REL::Module::IsVR();
 			return &vr;
 		}
-		CameraRuntime& ActiveRuntime() { return REL::Module::IsVR() ? vr : flat; }
 		void SetState(TESCameraState* state)
 		{
 			if (!onGameThread)
@@ -170,7 +153,7 @@ namespace RE
 		}
 		void EnterVanity()
 		{
-			auto& data = ActiveRuntime();
+			auto& data = vr;
 			data.tempReturnStates.push_back(currentState.get());
 			currentState->IncRef();
 			currentState = data.cameraStates[kAutoVanity];
@@ -203,6 +186,15 @@ namespace REL
 	template <class Signature>
 	using Relocation = std::function<Signature>;
 }
+namespace globals
+{
+	struct FrameState
+	{
+		std::atomic_uint32_t frameCountAtomic{ 1 };
+	} frameState;
+	auto* state = &frameState;
+}
+
 namespace globals::features
 {
 	struct Upscaling
@@ -218,7 +210,11 @@ namespace globals::features
 		}
 	} upscaling;
 }
+struct Main_Update
+{
+	static void InvokeUpdate(RE::Main* main, float seconds) { func(main, seconds); }
 #include "menu_game_update_under_test.h"
+};
 
 static unsigned gameUpdates = 0;
 static void GameUpdate(float seconds = 0.0f)
@@ -251,11 +247,10 @@ static bool CheckOrbitTransitions()
 	bool passed = true;
 	auto* originalCamera = RE::PlayerCamera::singleton;
 	using Status = Util::VanityCameraSuppressionLease::Status;
-	for (bool isVR : { false, true }) {
-		REL::Module::vr = isVR;
+	{
 		RE::PlayerCamera camera;
 		RE::PlayerCamera::singleton = &camera;
-		auto& data = camera.ActiveRuntime();
+		auto& data = camera.vr;
 		camera.currentState = data.cameraStates[RE::kFirstPerson];
 		const float delay = RE::setting.GetFloat();
 		Util::VanityCameraSuppressionLease lease;
@@ -263,7 +258,7 @@ static bool CheckOrbitTransitions()
 		lease.Request();
 		GameUpdate(0.01f);
 		passed &= Check(lease.IsActive() && camera.vanityEntries == 0,
-			"opening just before the idle deadline prevents orbit entry in flat and VR layouts");
+			"opening just before the idle deadline prevents orbit entry in the VR layout");
 		lease.Release();
 		GameUpdate(0.01f);
 		passed &= Check(camera.vanityEntries == 0 && camera.runtime.idleTimer == 0.01f,
@@ -276,7 +271,7 @@ static bool CheckOrbitTransitions()
 		passed &= Check(lease.IsActive() && camera.currentState.get() == data.cameraStates[RE::kFirstPerson].get() && data.tempReturnStates.empty(),
 			"opening during an orbit restores the saved first-person state and consumes its return entry");
 
-		for (auto state : { isVR ? RE::kVRThirdPerson : RE::kThirdPerson, RE::kFree, RE::kFurniture, RE::kAnimated }) {
+		for (auto state : { RE::kVRThirdPerson, RE::kFree, RE::kFurniture, RE::kAnimated }) {
 			camera.currentState = data.cameraStates[state];
 			GameUpdate();
 			passed &= Check(camera.currentState.get() == data.cameraStates[state].get(),
@@ -320,7 +315,6 @@ static bool CheckOrbitTransitions()
 		lease.Release();
 		GameUpdate();
 	}
-	REL::Module::vr = false;
 	RE::PlayerCamera::singleton = originalCamera;
 	return passed;
 }
@@ -330,11 +324,10 @@ static bool CheckCameraCallbacks()
 	bool passed = true;
 	auto* originalCamera = RE::PlayerCamera::singleton;
 	using Status = Util::VanityCameraSuppressionLease::Status;
-	for (bool isVR : { false, true }) {
-		REL::Module::vr = isVR;
+	{
 		RE::PlayerCamera camera;
 		RE::PlayerCamera::singleton = &camera;
-		auto& data = camera.ActiveRuntime();
+		auto& data = camera.vr;
 		camera.currentState = data.cameraStates[RE::kFirstPerson];
 		const float originalDelay = RE::setting.GetFloat();
 		Util::VanityCameraSuppressionLease lease;
@@ -416,7 +409,6 @@ static bool CheckCameraCallbacks()
 		lease.Release();
 		GameUpdate();
 	}
-	REL::Module::vr = false;
 	RE::PlayerCamera::singleton = originalCamera;
 	return passed;
 }
@@ -647,7 +639,6 @@ int main()
 		"the production main hook publishes combat state on every game update");
 	passed &= Check(globals::features::upscaling.afterGameUpdate,
 		"combat publication follows the completed engine update");
-	passed &= Check(wrongRuntimeAccesses == 0, "camera restoration selects the correct flat or VR runtime layout");
 	if (passed)
 		std::puts("Menu session stability checks passed");
 	return passed ? 0 : 1;

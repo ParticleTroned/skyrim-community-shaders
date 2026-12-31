@@ -411,10 +411,11 @@ void SubsurfaceScattering::SkinBounds::Add(RE::BSGeometry* a_geometry)
 	spheres[count++] = bound;
 }
 
-SSS::Regions SubsurfaceScattering::GetDispatchRegions() const
+SSS::DispatchPlan SubsurfaceScattering::GetDispatchPlan() const
 {
 	const auto width = blurCBData.ActiveDim[0], height = blurCBData.ActiveDim[1];
-	const SSS::Regions full{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
+	const SSS::Regions fullRegions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
+	const SSS::DispatchPlan full{ fullRegions, fullRegions };
 	if (skinBounds.fullScreen || !globals::state || !globals::state->inWorld)
 		return full;
 
@@ -442,8 +443,8 @@ SSS::Regions SubsurfaceScattering::GetDispatchRegions() const
 			return full;
 	}
 
-	SSS::Regions regions{};
-	const uint32_t eyeCount = globals::game::isVR ? 2 : 1;
+	SSS::DispatchPlan plan{};
+	const uint32_t eyeCount = 2;
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 		const uint32_t offset = eye ? width / 2 : 0;
 		const uint32_t eyeWidth = eyeCount == 1 ? width : eye ? width - offset :
@@ -484,15 +485,21 @@ SSS::Regions SubsurfaceScattering::GetDispatchRegions() const
 		}
 		if (combined.IsValid()) {
 			const auto pad = static_cast<uint32_t>(std::min(verticalPadding, static_cast<double>(height)));
-			regions[eye] = {
+			plan.producers[eye] = {
 				offset + (combined.minX > 0 ? combined.minX - 1 : 0),
 				combined.minY > pad ? combined.minY - pad : 0,
 				offset + std::min(combined.maxX + 1, eyeWidth),
 				std::min(combined.maxY + pad, height)
 			};
+			plan.receivers[eye] = {
+				plan.producers[eye].left,
+				combined.minY > 0 ? combined.minY - 1 : 0,
+				plan.producers[eye].right,
+				std::min(combined.maxY + 1, height)
+			};
 		}
 	}
-	return regions;
+	return plan;
 }
 
 SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTargetData& a_main, bool a_deferCopy)
@@ -560,14 +567,15 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 		// Clamp the active viewport to the allocation before packing either eye.
 		blurCBData.ActiveDim[0] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.x, 1.0f, static_cast<float>(blurCBData.BufferDim[0]), 1.0f)));
 		blurCBData.ActiveDim[1] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.y, 1.0f, static_cast<float>(blurCBData.BufferDim[1]), 1.0f)));
-		if (globals::game::isVR && blurCBData.ActiveDim[0] < 2)
+		if (blurCBData.ActiveDim[0] < 2)
 			return {};
 
 		blurCBData.MeanFreePathBase = settings.MeanFreePathBase;
 		blurCBData.MeanFreePathHuman = settings.MeanFreePathHuman;
 	}
 
-	blurCBData.DispatchRects = GetDispatchRegions();
+	const auto regionPlan = GetDispatchPlan();
+	blurCBData.DispatchRects = regionPlan.producers;
 	skinBounds.Clear();
 	SSS::Dispatch dispatchCount(blurCBData.DispatchRects);
 	const SSS::Regions full{ SSS::Rect{ 0, 0, blurCBData.ActiveDim[0], blurCBData.ActiveDim[1] }, SSS::Rect{} };
@@ -578,6 +586,19 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 	}
 	if (!dispatchCount.x || !dispatchCount.y)
 		return {};
+
+	auto receiverRows = blurCBData.DispatchRects;
+	uint32_t receiverGroupsY = dispatchCount.y;
+	if (settings.SSMode == 0) {
+		receiverRows = SSS::SelectReceiverRows(blurCBData.DispatchRects, regionPlan.receivers);
+		receiverGroupsY = SSS::Dispatch(receiverRows).y;
+	}
+	if (!receiverGroupsY)
+		return {};
+	blurCBData.ReceiverY0[0] = receiverRows[0].top;
+	blurCBData.ReceiverY0[1] = receiverRows[0].bottom;
+	blurCBData.ReceiverY1[0] = receiverRows[1].top;
+	blurCBData.ReceiverY1[1] = receiverRows[1].bottom;
 	blurCBData.DispatchSplit = dispatchCount.split;
 	blurCB->Update(blurCBData);
 
@@ -627,7 +648,7 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 
 				{
 					CS_GPU_PASS("SubsurfaceScattering::VerticalBlur");
-					context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
+					context->Dispatch(dispatchCount.x, receiverGroupsY, 1);
 				}
 			}
 		} else if (settings.SSMode == 1) {

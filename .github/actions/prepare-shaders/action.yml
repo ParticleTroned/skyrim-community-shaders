@@ -5,7 +5,7 @@ inputs:
     cmake-preset:
         description: "The CMake configure/build preset to use."
         required: false
-        default: "ALL"
+        default: "VR"
 
 runs:
     using: "composite"
@@ -14,7 +14,7 @@ runs:
           uses: lukka/run-cmake@v10
           with:
               configurePreset: ${{ inputs.cmake-preset }}
-              configurePresetAdditionalArgs: "['-DBUILD_SHADER_TESTS=OFF', '-DSHADER_VALIDATION_INCLUDE_NON_SHIPPED_FEATURES=ON']"
+              configurePresetAdditionalArgs: "['-DBUILD_SHADER_TESTS=OFF']"
               buildPreset: ${{ inputs.cmake-preset }}
               buildPresetAdditionalArgs: "['--target prepare_shaders']"
 

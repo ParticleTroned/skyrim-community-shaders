@@ -77,7 +77,6 @@ private:
 	static void RenderShaderCompilationStatus(const std::function<const char*(std::vector<InputCombo>)>& keyIdToString, bool showShaderStatus);
 	static void RenderShaderBlockingStatus();
 	static void RenderVRLoadingStatus();
-	static void RenderFirstTimeSetupOverlay();
 	static void RenderFeatureOverlays(const std::vector<OverlayFeature*>& overlays, bool topStatusOnly);
 	static void HandleABTesting();
 	static void FinalizeImGuiFrame(const std::vector<OverlayFeature*>& overlays);

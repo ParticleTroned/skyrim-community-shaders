@@ -11,11 +11,7 @@ namespace WaterRefraction
 	bool TryGetUVBounds(float2 refractionRenderSize, float2 depthRenderSize, uint eyeIndex, out float2 minUV, out float2 maxUV)
 	{
 		minUV = maxUV = 0.0;
-#ifdef VR
 		const float2 minimumSize = float2(2, 1);
-#else
-		const float2 minimumSize = float2(1, 1);
-#endif
 		if (!all(isfinite(refractionRenderSize)) || !all(isfinite(depthRenderSize)) ||
 			any(refractionRenderSize < minimumSize) || any(depthRenderSize < minimumSize))
 			return false;

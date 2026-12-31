@@ -59,12 +59,12 @@ namespace
 	{
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
-		Shader(ID3D11Device* device, const wchar_t* path, bool vr)
+		Shader(ID3D11Device* device, const wchar_t* path)
 		{
 			Includes includes;
 			const D3D_SHADER_MACRO defines[]{ { "VR", "1" }, { nullptr, nullptr } };
 			ComPtr<ID3DBlob> code, errors;
-			const auto result = D3DCompileFromFile(path, vr ? defines : defines + 1, &includes, "main", "cs_5_0",
+			const auto result = D3DCompileFromFile(path, defines, &includes, "main", "cs_5_0",
 				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
 				0, &code, &errors);
 			if (errors)
@@ -76,8 +76,7 @@ namespace
 		}
 	};
 
-	void Run(ID3D11Device* device, ID3D11DeviceContext* context, bool vr,
-		const NeuralRendering::CharacterSettings& settings)
+	void Run(ID3D11Device* device, ID3D11DeviceContext* context, const NeuralRendering::CharacterSettings& settings)
 	{
 		std::array<std::uint8_t, width * height> weights{};
 		weights.fill(255);
@@ -94,7 +93,7 @@ namespace
 				                                               255;
 		Texture mask(device, DXGI_FORMAT_R8_UNORM, weights.data(), 1);
 		Texture protection(device, DXGI_FORMAT_R8_UNORM, nullptr, 1);
-		Shader alpha(device, L"package/Shaders/DLSS5ActorProtectionCS.hlsl", vr);
+		Shader alpha(device, L"package/Shaders/DLSS5ActorProtectionCS.hlsl");
 		ConstantBuffer alphaCB(device, alpha.reflection.Get(), "ActorProtection");
 		alphaCB.SetVariable("EvaluationRect", scene ? std::array<UINT, 4>{ 0, 0, width, height } : std::array<UINT, 4>{ 3, 2, 9, 5 });
 		alphaCB.SetVariable("SelectionRect", scene ? std::array<UINT, 4>{ 0, 0, width, height } : std::array<UINT, 4>{ 5, 3, 3, 3 });
@@ -132,7 +131,7 @@ namespace
 		Texture baseline(device, DXGI_FORMAT_R32G32B32A32_FLOAT, original.data(), sizeof(Pixel));
 		Texture model(device, DXGI_FORMAT_R32G32B32A32_FLOAT, neural.data(), sizeof(Pixel));
 		Texture composite(device, DXGI_FORMAT_R32G32B32A32_FLOAT, nullptr, sizeof(Pixel));
-		Shader blend(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr);
+		Shader blend(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl");
 		ConstantBuffer blendCB(device, blend.reflection.Get(), "FoveatedCenterBlendCB");
 		blendCB.SetVariable("InvOutputDim", std::array{ 1.0f / width, 1.0f / height });
 		blendCB.SetVariable("InvSourceDim", std::array{ 1.0f / width, 1.0f / height });
@@ -179,7 +178,7 @@ int main()
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-		for (bool vr : { false, true }) {
+		{
 			for (unsigned selection = 0; selection < 4; ++selection) {
 				for (float strength : { 0.0f, 0.375f, 1.0f }) {
 					NeuralRendering::CharacterSettings settings;
@@ -187,13 +186,13 @@ int main()
 					settings.weapons = (selection & 2u) != 0;
 					settings.armorStrength = strength;
 					settings.weaponsStrength = 1.0f - strength;
-					Run(device.Get(), context.Get(), vr, settings);
+					Run(device.Get(), context.Get(), settings);
 					settings.sceneStrengthsEnabled = true;
-					Run(device.Get(), context.Get(), vr, settings);
+					Run(device.Get(), context.Get(), settings);
 				}
 			}
 		}
-		std::cout << "PASS: scene and actor strengths, UIAlpha protection, crop bounds and both composite paths (48 flat/VR cases; provider output simulated)\n";
+		std::cout << "PASS: scene and actor strengths, UIAlpha protection, crop bounds and both composite paths (24 VR cases; provider output simulated)\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

@@ -35,8 +35,8 @@ only appends ``--changed-files`` to it, or runs it unchanged for a full run.
 Example:
 
     python tools/validate_changed_shaders.py --changed-list-file changed.txt -- \
-        hlslkit-compile --fxc fxc.exe --shader-dir build/ALL/aio/Shaders \
-        --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml \
+        hlslkit-compile --fxc fxc.exe --shader-dir build/VR/aio/Shaders \
+        --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml \
         --max-warnings 0 --suppress-warnings X1519
 """
 

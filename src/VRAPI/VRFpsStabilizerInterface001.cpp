@@ -4,8 +4,6 @@ namespace VRFpsStabilizerPluginApi
 {
 	IVRFpsStabilizerInterface001* GetInterface()
 	{
-		if (!REL::Module::IsVR())
-			return nullptr;
 		const auto* messaging = SKSE::GetMessagingInterface();
 		if (!messaging)
 			return nullptr;

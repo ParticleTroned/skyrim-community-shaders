@@ -28,10 +28,10 @@ void Require(bool condition, const char* message)
 		throw std::runtime_error(message);
 }
 
-ComPtr<ID3DBlob> Compile(const wchar_t* source, const char* stage, bool stereo, bool haze = false)
+ComPtr<ID3DBlob> Compile(const wchar_t* source, const char* stage, bool haze = false)
 {
 	const auto segments = std::to_string(WaterHorizon::HazeSegments);
-	D3D_SHADER_MACRO macros[] = { { stage, "1" }, { stereo ? "VR" : "FLAT", "1" }, { haze ? "HORIZON_HAZE" : "NO_HAZE", "1" }, { "HORIZON_HAZE_SEGMENTS", segments.c_str() }, { nullptr, nullptr } };
+	D3D_SHADER_MACRO macros[] = { { stage, "1" }, { "VR", "1" }, { haze ? "HORIZON_HAZE" : "NO_HAZE", "1" }, { "HORIZON_HAZE_SEGMENTS", segments.c_str() }, { nullptr, nullptr } };
 	ComPtr<ID3DBlob> code, errors;
 	const auto result = D3DCompileFromFile(source, macros, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main",
 		stage[0] == 'V' ? "vs_5_0" : "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0, &code, &errors);
@@ -149,34 +149,34 @@ std::array<float, 3> ExpectedColour(Appearance appearance)
 	}
 }
 
-std::vector<float> Camera(bool stereo, bool reversed, bool rightUnderwater, int history, float submergedHeight)
+std::vector<float> Camera(bool reversed, bool rightUnderwater, int history, float submergedHeight)
 {
-	std::vector<float> result(stereo ? 348 : 180, 0.0f);
+	std::vector<float> result(348, 0.0f);
 	const float a = reversed ? -1.0f / 999.0f : 1000.0f / 999.0f;
 	const float b = reversed ? 1000.0f / 999.0f : -1000.0f / 999.0f;
 	const std::array<float, 16> inverse{ 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1 / b, -a / b };
 	const std::array<float, 16> projection{ 1, 0, 0, 0, 0, 0, 1, 0, 0, a, 0, b, 0, 1, 0, 0 };
 	const std::array<float, 16> inverseProjection{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1 / b, -a / b };
 	const std::array<float, 16> identity{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-	for (unsigned eye = 0; eye < (stereo ? 2u : 1u); ++eye) {
-		std::copy(inverse.begin(), inverse.end(), result.begin() + (stereo ? 256 : 128) + 16 * eye);
-		std::copy(inverseProjection.begin(), inverseProjection.end(), result.begin() + (stereo ? 288 : 144) + 16 * eye);
-		std::copy(identity.begin(), identity.end(), result.begin() + (stereo ? 224 : 112) + 16 * eye);
-		std::copy(projection.begin(), projection.end(), result.begin() + (stereo ? 64 : 32) + 16 * eye);
-		std::copy(projection.begin(), projection.end(), result.begin() + (stereo ? 96 : 48) + 16 * eye);
-		std::copy(projection.begin(), projection.end(), result.begin() + (stereo ? 128 : 64) + 16 * eye);
-		result[(stereo ? 320 : 160) + 4 * eye + 2] = rightUnderwater && eye == 1 ? submergedHeight : 100.0f;
-		result[(stereo ? 328 : 164) + 4 * eye + 2] = result[(stereo ? 320 : 160) + 4 * eye + 2];
-		result[(stereo ? 328 : 164) + 4 * eye] = history == 1 ? -10.0f * (eye + 1) : 0;
+	for (unsigned eye = 0; eye < 2u; ++eye) {
+		std::copy(inverse.begin(), inverse.end(), result.begin() + 256 + 16 * eye);
+		std::copy(inverseProjection.begin(), inverseProjection.end(), result.begin() + 288 + 16 * eye);
+		std::copy(identity.begin(), identity.end(), result.begin() + 224 + 16 * eye);
+		std::copy(projection.begin(), projection.end(), result.begin() + 64 + 16 * eye);
+		std::copy(projection.begin(), projection.end(), result.begin() + 96 + 16 * eye);
+		std::copy(projection.begin(), projection.end(), result.begin() + 128 + 16 * eye);
+		result[320 + 4 * eye + 2] = rightUnderwater && eye == 1 ? submergedHeight : 100.0f;
+		result[328 + 4 * eye + 2] = result[320 + 4 * eye + 2];
+		result[328 + 4 * eye] = history == 1 ? -10.0f * (eye + 1) : 0;
 		if (history == 2)
-			std::fill_n(result.begin() + (stereo ? 128 : 64) + 16 * eye, 16, 0.0f);
+			std::fill_n(result.begin() + 128 + 16 * eye, 16, 0.0f);
 	}
 	return result;
 }
 
 struct Condition
 {
-	bool stereo, reversed, occluded, rightUnderwater;
+	bool reversed, occluded, rightUnderwater;
 	float scale;
 	bool farOccluder;
 	Appearance appearance;
@@ -190,7 +190,7 @@ struct Condition
 // A finite native-water surface ends at 526..667 units, short of the 1000-unit far plane.
 bool NativeWaterAt(unsigned x, unsigned y, unsigned width, const Condition& condition)
 {
-	const float eyeWidth = (condition.stereo ? width / 2 : width) * condition.scale;
+	const float eyeWidth = (width / 2) * condition.scale;
 	const float ndcY = 1 - (y + 0.5f) * 2 / (64 * condition.scale);
 	const float edge = 0.15f + 0.04f * std::fmod(x + 0.5f, eyeWidth) / eyeWidth;
 	return condition.nativeWater && !condition.occluded && !condition.farOccluder &&
@@ -209,7 +209,7 @@ void VerifyOutput(ID3D11Device* device, ID3D11DeviceContext* context,
 	const std::array<ComPtr<ID3D11Texture2D>, 3>& colours, ID3D11Texture2D* depth,
 	const Condition& condition, float sceneDepth)
 {
-	const auto& [stereo, reversed, occluded, rightUnderwater, scale, farOccluder, appearance, history, hazeDegrees, nativeWater, nativeAtClearDepth, d24] = condition;
+	const auto& [reversed, occluded, rightUnderwater, scale, farOccluder, appearance, history, hazeDegrees, nativeWater, nativeAtClearDepth, d24] = condition;
 	D3D11_TEXTURE2D_DESC texture{};
 	depth->GetDesc(&texture);
 	const auto width = texture.Width;
@@ -235,7 +235,7 @@ void VerifyOutput(ID3D11Device* device, ID3D11DeviceContext* context,
 			const auto expectedColour = ExpectedColour(appearance);
 			float hazeAlpha = 0;
 			if (condition.hazeDegrees > 0 && !occluded && inViewport && visibleEye) {
-				const float eyeWidth = (stereo ? width / 2 : width) * scale;
+				const float eyeWidth = (width / 2) * scale;
 				const float ndcX = 2 * (std::fmod(static_cast<float>(x) + 0.5f, eyeWidth) / eyeWidth) - 1;
 				const float fade = std::clamp(std::abs(ndcY) / (std::sqrt(ndcX * ndcX + 1) * std::tan(condition.hazeDegrees * 3.14159265358979323846f / 180)), 0.0f, 1.0f);
 				hazeAlpha = 1 - fade * fade * (3 - 2 * fade);
@@ -250,7 +250,7 @@ void VerifyOutput(ID3D11Device* device, ID3D11DeviceContext* context,
 				                     fogColour * hazeAlpha;
 				if (std::abs(row[x * 4 + channel] - colour) >= colourTolerance)
 					std::cerr << "Colour mismatch at " << x << ',' << y << " channel " << channel << ": actual=" << row[x * 4 + channel]
-							  << " expected=" << colour << " stereo=" << stereo << " reversed=" << reversed << " haze=" << hazeDegrees << '\n';
+							  << " expected=" << colour << " reversed=" << reversed << " haze=" << hazeDegrees << '\n';
 				Require(std::abs(row[x * 4 + channel] - colour) < colourTolerance,
 					"Horizon water or fog-coloured haze differs from expected blending");
 			}
@@ -276,17 +276,17 @@ void VerifyOutput(ID3D11Device* device, ID3D11DeviceContext* context,
 				const bool visible = !occluded && !farOccluder && x < width * scale && y < 64 * scale &&
 				                     (!rightUnderwater || x < width * scale / 2) && ndcY < 0;
 				if (target == 1) {
-					const unsigned eye = stereo && x >= width * scale / 2 ? 1 : 0;
+					const unsigned eye = x >= width * scale / 2 ? 1 : 0;
 					const float velocity = history == 1 && visible ? -0.05f * ndcY * (eye + 1) : 0;
 					Require(std::abs(row[x * 4] - velocity) < 1e-5f && std::abs(row[x * 4 + 1]) < 1e-5f, "Incorrect per-eye horizon velocity");
 				} else {
-					const float eyeWidth = (stereo ? width / 2 : width) * scale;
+					const float eyeWidth = (width / 2) * scale;
 					const float ndcX = 2 * (std::fmod(static_cast<float>(x) + 0.5f, eyeWidth) / eyeWidth) - 1;
 					// Subpixel clipping perturbs the interpolated normal at this small test resolution.
 					const float coverage = visible ? -ndcY / std::sqrt(ndcX * ndcX + ndcY * ndcY + 1) : 0;
 					if (std::abs(row[x * 4 + 2] - coverage) >= 2e-4f)
 						std::cerr << "Coverage mismatch at " << x << ',' << y << ": actual=" << row[x * 4 + 2] << " expected=" << coverage
-								  << " stereo=" << stereo << " reversed=" << reversed << " haze=" << hazeDegrees << '\n';
+								  << " reversed=" << reversed << " haze=" << hazeDegrees << '\n';
 					Require(row[x * 4] == 0 && row[x * 4 + 1] == 0 && row[x * 4 + 3] == 0 &&
 								std::abs(row[x * 4 + 2] - coverage) < 2e-4f,
 						"Haze or horizon changed surface coverage outside water");
@@ -322,14 +322,14 @@ void VerifyOutput(ID3D11Device* device, ID3D11DeviceContext* context,
 
 unsigned passedRenderConditions = 0;
 
-void Render(bool stereo, bool reversed, bool occluded, bool rightUnderwater, float scale, bool farOccluder = false, Appearance appearance = Appearance::Default, int history = 0, float hazeDegrees = 0, bool nativeWater = false, bool nativeAtClearDepth = false, bool d24 = false, float submergedHeight = -100.0f)
+void Render(bool reversed, bool occluded, bool rightUnderwater, float scale, bool farOccluder = false, Appearance appearance = Appearance::Default, int history = 0, float hazeDegrees = 0, bool nativeWater = false, bool nativeAtClearDepth = false, bool d24 = false, float submergedHeight = -100.0f)
 {
-	const Condition condition{ stereo, reversed, occluded, rightUnderwater, scale, farOccluder, appearance, history, hazeDegrees, nativeWater, nativeAtClearDepth, d24 };
+	const Condition condition{ reversed, occluded, rightUnderwater, scale, farOccluder, appearance, history, hazeDegrees, nativeWater, nativeAtClearDepth, d24 };
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-	const auto vsCode = Compile(L"WaterHorizon.hlsl", "VSHADER", stereo);
-	const auto psCode = Compile(L"WaterHorizon.hlsl", "PSHADER", stereo);
+	const auto vsCode = Compile(L"WaterHorizon.hlsl", "VSHADER");
+	const auto psCode = Compile(L"WaterHorizon.hlsl", "PSHADER");
 	ComPtr<ID3D11VertexShader> vs;
 	ComPtr<ID3D11PixelShader> ps;
 	Check(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, &vs));
@@ -358,7 +358,7 @@ void Render(bool stereo, bool reversed, bool occluded, bool rightUnderwater, flo
 	SetField(reflection.Get(), featureValues, "adaptiveBalanceSettings", "appearance.fogTint", 1, false, 3);
 	ConfigureAppearance(appearance, psCode.Get(), horizon, featureValues);
 	auto cb = ConstantBuffer(device.Get(), horizon);
-	auto frame = ConstantBuffer(device.Get(), Camera(stereo, reversed, rightUnderwater, history, submergedHeight));
+	auto frame = ConstantBuffer(device.Get(), Camera(reversed, rightUnderwater, history, submergedHeight));
 	auto shared = ConstantBuffer(device.Get(), featureValues);
 	std::vector<float> sceneValues(16384, 0.0f);
 	sceneValues[12 * 4 + 3] = -1e10f;
@@ -401,7 +401,7 @@ void Render(bool stereo, bool reversed, bool occluded, bool rightUnderwater, flo
 		context->PSSetSamplers(0, 1, &samplingState);
 	}
 
-	const unsigned width = stereo ? 128 : 64;
+	const unsigned width = 128;
 	D3D11_TEXTURE2D_DESC texture{};
 	texture.Width = width;
 	texture.Height = 64;
@@ -477,10 +477,10 @@ void Render(bool stereo, bool reversed, bool occluded, bool rightUnderwater, flo
 	context->RSSetState(raster.Get());
 	const D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(width) * scale, 64.0f * scale, 0, 1 };
 	context->RSSetViewports(1, &viewport);
-	context->DrawInstanced(3, stereo ? 2 : 1, 0, 0);
+	context->DrawInstanced(3, 2, 0, 0);
 	if (hazeDegrees > 0) {
-		const auto hazeVSCode = Compile(L"WaterHorizon.hlsl", "VSHADER", stereo, true);
-		const auto hazePSCode = Compile(L"WaterHorizon.hlsl", "PSHADER", stereo, true);
+		const auto hazeVSCode = Compile(L"WaterHorizon.hlsl", "VSHADER", true);
+		const auto hazePSCode = Compile(L"WaterHorizon.hlsl", "PSHADER", true);
 		ComPtr<ID3D11VertexShader> hazeVS;
 		ComPtr<ID3D11PixelShader> hazePS;
 		Check(device->CreateVertexShader(hazeVSCode->GetBufferPointer(), hazeVSCode->GetBufferSize(), nullptr, &hazeVS));
@@ -507,7 +507,7 @@ void Render(bool stereo, bool reversed, bool occluded, bool rightUnderwater, flo
 		context->OMSetRenderTargets(1, rawViews.data(), depthView.Get());
 		ID3D11ShaderResourceView* empty[] = { nullptr, nullptr };
 		context->PSSetShaderResources(0, 2, empty);
-		context->DrawInstanced(WaterHorizon::HazeVertexCount, stereo ? 2 : 1, 0, 0);
+		context->DrawInstanced(WaterHorizon::HazeVertexCount, 2, 0, 0);
 	}
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 
@@ -593,47 +593,42 @@ int main(int argc, char** argv)
 		Require(argc == 2, "Expected the shader directory");
 		std::filesystem::current_path(argv[1]);
 		VerifyVisibilityPolicy();
-		for (const bool stereo : { false, true })
-			for (const bool reversed : { false, true })
-				for (const float scale : { 1.0f, 0.5f })
-					for (const bool atClearDepth : { false, true })
-						for (const bool d24 : { false, true })
-							Render(stereo, reversed, false, false, scale, false, Appearance::Default, 1, 0, true, atClearDepth, d24);
 		for (const bool reversed : { false, true })
-			Render(true, reversed, false, true, 0.5f, false, Appearance::Default, 1, 0, true, true);
-		for (const bool stereo : { false, true })
-			for (const bool reversed : { false, true })
-				for (const bool occluded : { false, true })
-					for (const float scale : { 1.0f, 0.5f })
-						Render(stereo, reversed, occluded, false, scale);
-		Render(true, false, false, true, 1);
-		Render(true, true, false, true, 1);
-		Render(true, false, false, false, 1, true);
-		Render(true, true, false, false, 1, true);
-		for (bool stereo : { false, true }) {
+			for (const float scale : { 1.0f, 0.5f })
+				for (const bool atClearDepth : { false, true })
+					for (const bool d24 : { false, true })
+						Render(reversed, false, false, scale, false, Appearance::Default, 1, 0, true, atClearDepth, d24);
+		for (const bool reversed : { false, true })
+			Render(reversed, false, true, 0.5f, false, Appearance::Default, 1, 0, true, true);
+		for (const bool reversed : { false, true })
+			for (const bool occluded : { false, true })
+				for (const float scale : { 1.0f, 0.5f })
+					Render(reversed, occluded, false, scale);
+		Render(false, false, true, 1);
+		Render(true, false, true, 1);
+		Render(false, false, false, 1, true);
+		Render(true, false, false, 1, true);
+		{
 			for (const auto appearance : { Appearance::Dark, Appearance::Tint, Appearance::TintDisabled,
 					 Appearance::AuthoredFresnel, Appearance::Environment, Appearance::ReflectionOff, Appearance::ReflectionHalf })
-				Render(stereo, false, false, false, 1, false, appearance);
-			Render(stereo, false, false, false, 1, false, Appearance::Default, true);
-			Render(stereo, true, false, false, 1, false, Appearance::Default, true);
+				Render(false, false, false, 1, false, appearance);
+			Render(false, false, false, 1, false, Appearance::Default, true);
+			Render(true, false, false, 1, false, Appearance::Default, true);
 		}
-		for (bool stereo : { false, true })
-			for (bool reversed : { false, true })
-				Render(stereo, reversed, false, false, 1, false, Appearance::Default, 2);
-		for (bool stereo : { false, true })
-			for (bool reversed : { false, true })
-				for (float haze : { 0.25f, 2.0f, 5.0f }) {
-					Render(stereo, reversed, false, false, 1, false, Appearance::Default, 0, haze);
-					Render(stereo, reversed, true, false, 1, false, Appearance::Default, 0, haze);
-					Render(stereo, reversed, false, false, 1, true, Appearance::Default, 0, haze);
-				}
 		for (bool reversed : { false, true })
-			Render(true, reversed, false, true, 0.5f, false, Appearance::Default, 0, 5);
+			Render(reversed, false, false, 1, false, Appearance::Default, 2);
 		for (bool reversed : { false, true })
-			Render(true, reversed, false, true, 0.5f, false, Appearance::Default, 0, 5, false, false, false, 0);
-		for (bool stereo : { false, true })
-			for (const auto appearance : { Appearance::Dark, Appearance::Tint })
-				Render(stereo, true, false, false, 1, false, appearance, 0, 5);
+			for (float haze : { 0.25f, 2.0f, 5.0f }) {
+				Render(reversed, false, false, 1, false, Appearance::Default, 0, haze);
+				Render(reversed, true, false, 1, false, Appearance::Default, 0, haze);
+				Render(reversed, false, false, 1, true, Appearance::Default, 0, haze);
+			}
+		for (bool reversed : { false, true })
+			Render(reversed, false, true, 0.5f, false, Appearance::Default, 0, 5);
+		for (bool reversed : { false, true })
+			Render(reversed, false, true, 0.5f, false, Appearance::Default, 0, 5, false, false, false, 0);
+		for (const auto appearance : { Appearance::Dark, Appearance::Tint })
+			Render(true, false, false, 1, false, appearance, 0, 5);
 		std::cout << passedRenderConditions << " WARP horizon/haze conditions and visibility policy passed\n";
 		return 0;
 	} catch (const std::exception& error) {

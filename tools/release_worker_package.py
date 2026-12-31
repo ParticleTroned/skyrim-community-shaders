@@ -2,27 +2,24 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 from pathlib import Path
 import subprocess
 import uuid
 
 from build_provenance import sha256_file
-from release_worker_support import (checked_path, file_inventory, package_cache_sources,
-                                    package_selection, release_archive_path)
+from release_worker_support import cache_selection, checked_path, file_inventory, release_archive_path
 from shader_compile_checkpoints import atomic_json
 
 
 def package_inputs(config: dict) -> dict:
     """Bind package reuse to exact core, cache, installer and archive inputs."""
     source = Path(config["repository"])
-    selection = package_selection(config)
     return {
         "schema": 1, "settings": config["package"],
         "core": file_inventory(Path(config["core"])),
-        "selection": selection,
-        "caches": {runtime: file_inventory(path) for runtime, path in package_cache_sources(config).items()},
+        "selection": cache_selection(config),
+        "caches": {"VR": file_inventory(Path(config["output"]) / "VR")},
         "fomodBuilder": sha256_file(source / "tools/build-fomod-package.py"),
         "archiver": sha256_file(Path(config["package"]["sevenZip"])),
     }
@@ -42,59 +39,38 @@ def completed_package(marker: Path, archive: Path, inputs: dict) -> bool:
         return False
 
 
-def package_runtime_options(selection: dict, fomod) -> dict:
-    """Keep older frozen assemblers usable for their supported runtime sets."""
-    options = {"include_se_ae": "SE" in selection["runtimes"]}
-    if "VR" not in selection["runtimes"]:
-        if "include_vr" not in inspect.signature(fomod.stage_package).parameters:
-            raise ValueError("The frozen FOMOD assembler cannot package an SE/AE-only cache")
-        options["include_vr"] = False
-    return options
-
-
 def finish_package(config: dict, fomod) -> Path:
     """Publish only after canonical validation and an exact extraction comparison."""
     state = Path(config["state"])
-    caches = package_cache_sources(config)
     settings = config["package"]
     archive = release_archive_path(config)
     marker = state / "package-complete-v2.json"
     inputs = package_inputs(config)
-    selection = inputs["selection"]
-    include_se = "SE" in selection["runtimes"]
-    include_vr = "VR" in selection["runtimes"]
-    runtime_options = package_runtime_options(selection, fomod)
-    variants = fomod.selected_cache_variants(**runtime_options)
     if completed_package(marker, archive, inputs):
         print(f"Previously extracted AIO verified: {archive}", flush=True)
         return archive
     attempt = state / ("package-" + uuid.uuid4().hex)
     attempt.mkdir()
     stage = attempt / "fomod"
-    fomod.stage_package(Path(config["core"]), caches.get("SE") if include_se else None,
-                        caches.get("VR") if include_vr else None, stage, settings["version"],
-                        **runtime_options)
+    fomod.stage_package(Path(config["core"]), Path(config["output"]) / "VR", stage, settings["version"])
     expected = file_inventory(stage)
     if file_inventory(stage / "Core") != inputs["core"]:
         raise RuntimeError("Staged core differs from the preserved production core")
-    for variant in variants:
-        runtime = "SE" if variant.runtime == fomod.RUNTIME_SE_AE else variant.runtime
-        if file_inventory(stage / variant.staging_directory) != inputs["caches"][runtime]:
-            raise RuntimeError(f"Staged {runtime} cache differs from validated inputs")
+    if file_inventory(stage / fomod.CACHE_ROOT) != inputs["caches"]["VR"]:
+        raise RuntimeError("Staged VR cache differs from validated inputs")
     pending = attempt / settings["archiveName"]
 
     def run(arguments, **kwargs):
         subprocess.run(arguments, check=True, **kwargs)
 
     run([settings["sevenZip"], "a", "-t7z", "-mx=5", "-mmt=8", "-bsp0", str(pending),
-         "Core", *(variant.staging_directory for variant in variants), "fomod"], cwd=stage)
+         "Core", fomod.CACHE_ROOT, "fomod"], cwd=stage)
     run([settings["sevenZip"], "t", str(pending), "-bsp0"])
     extracted = attempt / "extracted"
     extracted.mkdir()
     run([settings["pwsh"], "-NoProfile", "-File", str(Path(config["repository"]) / "tools/cmake.ps1"),
          "-E", "tar", "xf", str(pending)], cwd=extracted)
-    fomod.validate_staged_package(extracted, settings["version"],
-                                  **runtime_options)
+    fomod.validate_staged_package(extracted, settings["version"])
     if file_inventory(extracted) != expected or package_inputs(config) != inputs:
         raise RuntimeError("Extracted AIO or build inputs differ from the validated package stage")
     receipt = {"inputs": inputs, "sha256": sha256_file(pending), "size": pending.stat().st_size}

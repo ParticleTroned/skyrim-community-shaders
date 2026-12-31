@@ -3,7 +3,8 @@ if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Utils/MenuLookup.h" _lookup)
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuNames.h" _names)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 string(FIND "${_lookup}" "namespace Util\n" _start)
 if(_start EQUAL -1)
@@ -12,15 +13,15 @@ endif()
 string(SUBSTRING "${_lookup}" ${_start} -1 _body)
 file(WRITE "${OUTPUT_DIRECTORY}/menu_lookup_under_test.h" "${_body}")
 extract_between(
-    "${_upscaling}"
-    "constexpr std::string_view kSkyrimPresentationMenuNames[] = {"
-    "\n\tconstexpr const char* kFoveatedUpscalingMethodAvailabilityText"
+    "${_names}"
+    "inline constexpr std::string_view kSkyrimPresentationMenuNames[] = {"
+    "\n}"
     "menu_lookup_names_under_test.h"
 )
 extract_between(
     "${_upscaling}"
-    "bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui)\n\t{"
-    "\n\tbool IsKnownGameMenuContextActive()"
+    "bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui, bool a_ignoreDialogue)\n\t{"
+    "\n\tbool IsKnownGameMenuContextActive("
     "menu_lookup_presentation_under_test.h"
 )
 extract_between(

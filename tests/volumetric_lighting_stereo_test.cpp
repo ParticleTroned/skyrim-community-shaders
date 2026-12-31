@@ -23,11 +23,10 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(bool vr, bool reverse)
+	ComPtr<ID3DBlob> Compile(bool reverse)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -93,10 +92,10 @@ namespace
 		ComPtr<ID3D11ShaderResourceView> repartitionView, volumeView;
 		std::unique_ptr<ConstantBuffer> geometry, frame, shared;
 
-		Fixture(ID3D11Device* a_device, ID3D11DeviceContext* a_context, bool vr, bool reverse, bool linear) :
+		Fixture(ID3D11Device* a_device, ID3D11DeviceContext* a_context, bool reverse, bool linear) :
 			device(a_device), context(a_context)
 		{
-			auto code = Compile(vr, reverse);
+			auto code = Compile(reverse);
 			Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &pixel));
 			Util::SetResourceName(pixel.Get(), "VolumetricStereoTest::ApplyPS");
 			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
@@ -130,7 +129,7 @@ namespace
 			cube.Height = cube.Depth = cube.MipLevels = 1;
 			cube.Format = DXGI_FORMAT_R32_FLOAT;
 			cube.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const std::array<float, 4> density{ 0.1f, 0.1f, vr ? 0.2f : 0.1f, vr ? 0.2f : 0.1f };
+			const std::array<float, 4> density{ 0.1f, 0.1f, 0.2f, 0.2f };
 			data = { density.data(), sizeof(density), sizeof(density) };
 			Check(device->CreateTexture3D(&cube, &data, &volume));
 			Util::SetResourceName(volume.Get(), "VolumetricStereoTest::Volume");
@@ -138,7 +137,7 @@ namespace
 			Util::SetResourceName(volumeView.Get(), "VolumetricStereoTest::Volume SRV");
 		}
 
-		void Run(bool vr, bool reverse, UINT width, UINT activeWidth, UINT height, UINT activeHeight, UINT noiseMips)
+		void Run(bool reverse, UINT width, UINT activeWidth, UINT height, UINT activeHeight, UINT noiseMips)
 		{
 			Texture output(device, width, height, D3D11_BIND_RENDER_TARGET);
 			Texture readback(device, width, height, 0);
@@ -178,14 +177,14 @@ namespace
 			for (UINT y = 0; y < activeHeight; ++y) {
 				const auto* row = reinterpret_cast<const float*>(static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch);
 				for (UINT x = 0; x < activeWidth; ++x) {
-					const UINT localX = vr ? x % (activeWidth / 2) : x;
-					const float density = vr && x >= activeWidth / 2 ? 0.2f : 0.1f;
+					const UINT localX = x % (activeWidth / 2);
+					const float density = x >= activeWidth / 2 ? 0.2f : 0.1f;
 					const float expected = density + 0.03125f * noiseValues[(y % 8) * 8 + localX % 8] - 1.0f / 128;
 					const bool pixelMatches = std::isfinite(row[x]) && std::abs(row[x] - expected) < 1e-6f;
 					if (!pixelMatches && matches) {
 						D3D11_SAMPLER_DESC sampling{};
 						sampler->GetDesc(&sampling);
-						std::cerr << "VR=" << vr << " reverse=" << reverse << " filter=" << sampling.Filter
+						std::cerr << "reverse=" << reverse << " filter=" << sampling.Filter
 								  << " size=" << width << 'x' << height << " active=" << activeWidth << 'x' << activeHeight
 								  << " noiseMips=" << noiseMips << " pixel=" << x << ',' << y
 								  << " expected=" << expected << " actual=" << row[x] << '\n';
@@ -194,7 +193,7 @@ namespace
 				}
 			}
 			context->Unmap(readback.texture.Get(), 0);
-			Require(matches, vr ? "Volumetric dither differs between stereo eyes" : "Flat volumetric dither changed");
+			Require(matches, "Volumetric dither differs between stereo eyes");
 			context->ClearState();
 		}
 	};
@@ -208,19 +207,18 @@ int main()
 		D3D_FEATURE_LEVEL level;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, &level, &context));
 		unsigned cases = 0;
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true })
-				for (bool linear : { false, true }) {
-					Fixture fixture(device.Get(), context.Get(), vr, reverse, linear);
-					for (UINT noiseMips : { 1u, 4u })
-						for (const auto sizes : { std::array<UINT, 4>{ 16, 16, 8, 8 }, { 14, 14, 8, 8 }, { 24, 18, 8, 8 }, { 26, 14, 8, 8 },
-								 { 3024, 3024, 8, 8 }, { 3024, 1754, 8, 8 }, { 3840, 3840, 8, 8 }, { 3840, 2228, 8, 8 },
-								 { 26, 14, 18, 10 }, { 3024, 1754, 42, 24 } }) {
-							fixture.Run(vr, reverse, sizes[0], sizes[1], sizes[2], sizes[3], noiseMips);
-							++cases;
-						}
-				}
-		std::cout << cases << " WARP volumetric apply cases passed: flat/VR, standard/reverse depth, native/scaled viewports, point/linear sampling, single/multiple noise mips\n";
+		for (bool reverse : { false, true })
+			for (bool linear : { false, true }) {
+				Fixture fixture(device.Get(), context.Get(), reverse, linear);
+				for (UINT noiseMips : { 1u, 4u })
+					for (const auto sizes : { std::array<UINT, 4>{ 16, 16, 8, 8 }, { 14, 14, 8, 8 }, { 24, 18, 8, 8 }, { 26, 14, 8, 8 },
+							 { 3024, 3024, 8, 8 }, { 3024, 1754, 8, 8 }, { 3840, 3840, 8, 8 }, { 3840, 2228, 8, 8 },
+							 { 26, 14, 18, 10 }, { 3024, 1754, 42, 24 } }) {
+						fixture.Run(reverse, sizes[0], sizes[1], sizes[2], sizes[3], noiseMips);
+						++cases;
+					}
+			}
+		std::cout << cases << " WARP volumetric apply cases passed: VR, standard/reverse depth, native/scaled viewports, point/linear sampling, single/multiple noise mips\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

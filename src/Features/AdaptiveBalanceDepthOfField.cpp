@@ -52,17 +52,17 @@ namespace
 		float defaultValue;
 		float minValue;
 		float maxValue;
-		REL::VariantOffset valueOffset;
+		REL::Offset valueOffset;
 	};
 
 	const std::array<DofAutoFocusSettingDefinition, 7> kDofAutoFocusSettingDefinitions{ {
-		{ "fDynamicDOFNearDist:Display", &DofAutoFocusSettings::nearDistance, 0.0f, kDofDistanceMin, kDofAutoFocusDepthMax, REL::VariantOffset(0x323369c, 0x338cacc, 0x3485cd8) },
-		{ "fDynamicDOFFarDist:Display", &DofAutoFocusSettings::farDistance, 0.0f, kDofDistanceMin, kDofAutoFocusDepthMax, REL::VariantOffset(0x32336a0, 0x338cad0, 0x3485cdc) },
-		{ "fDynamicDOFNearRange:Display", &DofAutoFocusSettings::nearRange, 0.0f, kDofRangeMin, kDofAutoFocusDepthMax, REL::VariantOffset(0x32336a4, 0x338cad4, 0x3485ce0) },
-		{ "fDynamicDOFFarRange:Display", &DofAutoFocusSettings::farRange, 0.0f, kDofRangeMin, kDofAutoFocusDepthMax, REL::VariantOffset(0x32336a8, 0x338cad8, 0x3485ce4) },
-		{ "fDynamicDOFNearBlur:Display", &DofAutoFocusSettings::nearBlur, 0.0f, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, REL::VariantOffset(0x32336ac, 0x338cadc, 0x3485ce8) },
-		{ "fDynamicDOFFarBlur:Display", &DofAutoFocusSettings::farBlur, 0.0f, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, REL::VariantOffset(0x32336b0, 0x338cae0, 0x3485cec) },
-		{ "fDynamicDOFBlurMultiplier:Display", &DofAutoFocusSettings::blurMultiplier, 1.0f, kDofAutoFocusBlurMultiplierMin, kDofAutoFocusBlurMultiplierMax, REL::VariantOffset(0x32336b4, 0x338cae4, 0x3485cf0) },
+		{ "fDynamicDOFNearDist:Display", &DofAutoFocusSettings::nearDistance, 0.0f, kDofDistanceMin, kDofAutoFocusDepthMax, REL::Offset(0x3485cd8) },
+		{ "fDynamicDOFFarDist:Display", &DofAutoFocusSettings::farDistance, 0.0f, kDofDistanceMin, kDofAutoFocusDepthMax, REL::Offset(0x3485cdc) },
+		{ "fDynamicDOFNearRange:Display", &DofAutoFocusSettings::nearRange, 0.0f, kDofRangeMin, kDofAutoFocusDepthMax, REL::Offset(0x3485ce0) },
+		{ "fDynamicDOFFarRange:Display", &DofAutoFocusSettings::farRange, 0.0f, kDofRangeMin, kDofAutoFocusDepthMax, REL::Offset(0x3485ce4) },
+		{ "fDynamicDOFNearBlur:Display", &DofAutoFocusSettings::nearBlur, 0.0f, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, REL::Offset(0x3485ce8) },
+		{ "fDynamicDOFFarBlur:Display", &DofAutoFocusSettings::farBlur, 0.0f, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, REL::Offset(0x3485cec) },
+		{ "fDynamicDOFBlurMultiplier:Display", &DofAutoFocusSettings::blurMultiplier, 1.0f, kDofAutoFocusBlurMultiplierMin, kDofAutoFocusBlurMultiplierMax, REL::Offset(0x3485cf0) },
 	} };
 
 	constexpr std::array<uint16_t, 8> kSkyBlurRadiusValues{

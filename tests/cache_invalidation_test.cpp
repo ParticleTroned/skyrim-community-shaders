@@ -1,3 +1,7 @@
+#ifdef NDEBUG
+#	undef NDEBUG
+#endif
+
 #include "Utils/CacheInvalidation.h"
 
 #include <cassert>
@@ -37,6 +41,47 @@ namespace
 		assert(stream.is_open());
 		stream << a_contents;
 		assert(stream.good());
+	}
+
+	void TestCacheInfoLoadFailure()
+	{
+		using namespace Util::CacheInvalidation;
+		TempDirectory temp;
+		const auto cache = temp.path / "ShaderCache";
+		assert(ClassifyCacheInfoFailure(cache) == CacheInfoFailure::ColdStart);
+		assert(!std::filesystem::exists(cache));
+
+		std::filesystem::create_directory(cache);
+		assert(ClassifyCacheInfoFailure(cache) == CacheInfoFailure::ColdStart);
+		Write(cache / "Lighting/1.pso", "blob");
+		assert(ClassifyCacheInfoFailure(cache) == CacheInfoFailure::MissingMetadata);
+
+		// A failed open of an existing file must not authorize deletion.
+		Write(cache / "Info.ini", "[Cache]\nShaderCacheABI=valid\n");
+		assert(ClassifyCacheInfoFailure(cache) == CacheInfoFailure::Unreadable);
+		assert(ClassifyCacheInfoFailure(cache / "Info.ini") == CacheInfoFailure::Unreadable);
+		assert(std::filesystem::exists(cache / "Lighting/1.pso"));
+
+		const auto invalid = temp.path / "Invalid";
+		std::filesystem::create_directories(invalid / "Info.ini");
+		assert(ClassifyCacheInfoFailure(invalid) == CacheInfoFailure::Unreadable);
+	}
+
+	void TestMissingContract()
+	{
+		using namespace Util::CacheInvalidation;
+		const std::vector<FeatureState> features{
+			{ "VR", "VR", true, "1", "VR", "" },
+			{ "Water", "Water", true, "1", "WATER", "" }
+		};
+		for (const auto& abi : { std::optional<std::string>{}, std::optional<std::string>{ "" } }) {
+			const auto missing = ClassifyMismatches("current", std::nullopt, "abi", abi, "compiler", std::nullopt, features, {});
+			assert(missing.size() == 1 && missing.front().kind == CacheMismatch::Kind::ShaderAbi);
+		}
+		const auto changes = ClassifyMismatches("current", std::nullopt, "abi", "abi", "compiler", std::nullopt, features, {});
+		assert(changes.size() == features.size());
+		for (const auto& change : changes)
+			assert(change.kind == CacheMismatch::Kind::EnabledFlip && change.nowPresent);
 	}
 
 	void TestResolvedImageSpaceTechnique()
@@ -79,6 +124,8 @@ namespace
 
 int main()
 {
+	TestCacheInfoLoadFailure();
+	TestMissingContract();
 	TestResolvedImageSpaceTechnique();
 	TestUnresolvedImageSpaceTechnique();
 	return 0;

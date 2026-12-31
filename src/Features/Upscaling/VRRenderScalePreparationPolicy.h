@@ -6,7 +6,6 @@ namespace VRRenderScalePreparationPolicy
 {
 	struct Key
 	{
-		bool vrRuntime = false;
 		uint64_t requestID = 0;
 		uint64_t transitionEpoch = 0;
 		uint64_t optionsGeneration = 0;
@@ -26,8 +25,7 @@ namespace VRRenderScalePreparationPolicy
 
 		[[nodiscard]] constexpr bool Valid() const noexcept
 		{
-			return vrRuntime &&
-			       requestID != 0 &&
+			return requestID != 0 &&
 			       transitionEpoch != 0 &&
 			       optionsGeneration != 0 &&
 			       deviceIdentity != 0 &&
@@ -41,7 +39,6 @@ namespace VRRenderScalePreparationPolicy
 	enum class CompletionDisposition : uint8_t
 	{
 		Publish,
-		NotApplicable,
 		Cancelled,
 		Superseded,
 		DeviceChanged,
@@ -69,8 +66,6 @@ namespace VRRenderScalePreparationPolicy
 	[[nodiscard]] constexpr CompletionDisposition SelectCompletionDisposition(
 		const CompletionFacts& a_facts) noexcept
 	{
-		if (!a_facts.candidate.vrRuntime)
-			return CompletionDisposition::NotApplicable;
 		if (a_facts.cancelled)
 			return CompletionDisposition::Cancelled;
 		if (!a_facts.candidate.Valid())
@@ -101,7 +96,6 @@ namespace VRRenderScalePreparationPolicy
 	[[nodiscard]] constexpr bool RetainsProtectedFallback(
 		CompletionDisposition a_disposition) noexcept
 	{
-		return a_disposition != CompletionDisposition::Publish &&
-		       a_disposition != CompletionDisposition::NotApplicable;
+		return a_disposition != CompletionDisposition::Publish;
 	}
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Presets/PerformancePolicy.h"
+#include "SettingsMigrations.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,11 +14,6 @@
 namespace PerformanceProfiles
 {
 	inline constexpr std::array<std::string_view, 5> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance", PerformancePresets::Automatic };
-	/** A saved profile inherits exactly one concrete tier, without resolving hardware. */
-	inline bool IsBaseTier(std::string_view name)
-	{
-		return std::ranges::find(Util::Hardware::TierNames, name) != Util::Hardware::TierNames.end();
-	}
 
 	/** Bound portable feature documents before passing them to native settings loaders. */
 	inline bool ValidateSettings(const nlohmann::json& value, unsigned depth = 0)
@@ -92,12 +88,12 @@ namespace PerformanceProfiles
 	}
 
 	/** Performance tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
-	inline nlohmann::json BuiltIn(std::string_view a_name, bool isVR, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
+	inline nlohmann::json BuiltIn(std::string_view a_name, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
 	{
 		const bool automatic = a_name == "Automatic";
 		if (automatic)
 			a_name = Util::Hardware::TierNames[static_cast<unsigned>(rendering)];
-		if (!IsBaseTier(a_name))
+		if (!PerformancePresets::IsBaseTier(a_name))
 			return nullptr;
 		const bool performance = a_name == Names[0];
 		const unsigned qualityMode = performance ? 4 : a_name == Names[1] ? 3 :
@@ -108,7 +104,7 @@ namespace PerformanceProfiles
 			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", false } } },
 			{ "presets", { { "Skylighting", automatic ? "Automatic" : a_name }, { "Wetterness", automatic ? "Automatic" : a_name },
 							 { "TextureStreaming", automatic ? "Automatic" : a_name },
-							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name, isVR) } } }
+							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name) } } }
 		};
 	}
 
@@ -119,9 +115,9 @@ namespace PerformanceProfiles
 		nlohmann::json settings = nlohmann::json::object();
 
 		/** Resolve the base afresh, then replace only explicitly saved selections. */
-		nlohmann::json Resolve(bool isVR) const
+		nlohmann::json Resolve() const
 		{
-			auto result = BuiltIn(base, isVR);
+			auto result = BuiltIn(base);
 			for (const auto& [category, values] : choices.items())
 				for (const auto& [key, value] : values.items())
 					result[category][key] = value;
@@ -135,7 +131,7 @@ namespace PerformanceProfiles
 				a_document.size() != (a_document["version"] == 1 ? 3 : 4) ||
 				(a_document["version"] == 2 && !a_document.contains("settings")) ||
 				!a_document.contains("base") || !a_document["base"].is_string() ||
-				!IsBaseTier(a_document["base"].get_ref<const std::string&>()) ||
+				!PerformancePresets::IsBaseTier(a_document["base"].get_ref<const std::string&>()) ||
 				!a_document.contains("choices") || !ValidateChoices(a_document["choices"]))
 				return false;
 			const auto snapshot = a_document.find("settings");
@@ -149,8 +145,10 @@ namespace PerformanceProfiles
 			UserProfile candidate;
 			candidate.base = a_document["base"].get<std::string>();
 			candidate.choices = a_document["choices"];
-			if (const auto snapshot = a_document.find("settings"); snapshot != a_document.end())
+			if (const auto snapshot = a_document.find("settings"); snapshot != a_document.end()) {
 				candidate.settings = *snapshot;
+				SettingsMigrations::MigrateWetternessRootLayer(candidate.settings);
+			}
 			*this = std::move(candidate);
 			return true;
 		}

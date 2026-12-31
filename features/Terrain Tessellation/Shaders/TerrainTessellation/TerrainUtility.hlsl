@@ -27,9 +27,7 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 #ifdef VC
 	result.Color = input.Color;
 #endif
-#ifdef VR
 	result.InstanceID = input.InstanceID;
-#endif
 	return result;
 }
 
@@ -53,8 +51,6 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 #ifdef VC
 	input.Color = samplePosition.Color;
 #endif
-#ifdef VR
 	input.InstanceID = samplePosition.InstanceID;
-#endif
 	return TerrainNativeVertex(input);
 }

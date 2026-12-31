@@ -22,11 +22,13 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <wrl/client.h>
 
 #include "Feature.h"
 #include "FeatureConstraints.h"
 #include "FeatureIssues.h"
+#include "FeatureSettingsScope.h"
 #include "Features/AdaptiveBrightness.h"
 #include "Features/CSEditor.h"
 #include "Features/LightLimitFix/ParticleLights.h"
@@ -37,7 +39,6 @@
 #include "Features/UnifiedWater.h"
 #include "Features/VR.h"
 #include "Features/WaterHorizonRenderer.h"
-#include "Features/Wetterness.h"
 #include "Fonts.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -744,8 +745,7 @@ namespace
 std::vector<Feature*> FeatureListRenderer::GetMenuFeatures()
 {
 	auto features = Feature::GetFeatureList();
-	if (REL::Module::IsVR())
-		features.push_back(&MenuUI::StabilizerPage::Get());
+	features.push_back(&MenuUI::StabilizerPage::Get());
 	return features;
 }
 
@@ -1351,13 +1351,11 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 		bool sceneControlled = !external && sceneManager->HasActiveSettingsForFeature(featureName) && !sceneManager->IsFeaturePaused(featureName);
 
 		// Render feature header with integrated action buttons
-		auto* water = &globals::features::unifiedWater;
-		auto* horizon = &globals::features::waterHorizon;
-		std::array<std::pair<Feature*, json>, 3> editedSettings{
-			std::pair<Feature*, json>{ feat, {} },
-			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && water->loaded ? water : nullptr, {} },
-			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && horizon->loaded ? horizon : nullptr, {} }
-		};
+		const auto settingsOwner = feat->GetName();
+		std::vector<std::pair<Feature*, json>> editedSettings{ { feat, {} } };
+		for (auto* related : Feature::GetFeatureList())
+			if (related != feat && related->loaded && FeatureSettingsScope::Includes(settingsOwner, related->GetName()))
+				editedSettings.emplace_back(related, json{});
 		for (auto& [edited, before] : editedSettings)
 			if (edited)
 				edited->SaveSettings(before);
@@ -1459,8 +1457,6 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 	auto status = feat->GetSettingsHeaderStatus();
 	if (!feat->failedLoadedMessage.empty() && feat->DrawFailLoadMessage() && !FeatureIssues::IsObsoleteFeature(featureName))
 		status = { "Unavailable", true, feat->failedLoadedMessage };
-	else if (isDisabled && featureName == "WetnessEffects" && globals::features::wetterness.loaded)
-		status = { "Conflict", true, "Wetness Effects cannot run with Wetterness and is automatically disabled while Wetterness is active." };
 	else if (isDisabled)
 		status = isLoaded ? Feature::SettingsHeaderStatus{ "Restart pending", true, "Save settings and restart the game to unload this feature.", true } :
 		                    Feature::SettingsHeaderStatus{ "Off", true, "Enable this feature in Settings > Startup, save settings and restart the game." };

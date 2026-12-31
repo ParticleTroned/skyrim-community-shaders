@@ -1,5 +1,6 @@
-"""Engine Lighting policy shared by offline compilation and cache identities."""
+"""Shader validation inputs and Lighting optimization policy."""
 
+import shutil
 from pathlib import Path
 from copy import deepcopy
 
@@ -37,14 +38,41 @@ def optimized_validation_config(config: dict) -> dict:
     return selected
 
 
+def stage_runtime_inputs(config: dict, source: Path, destination: Path) -> None:
+    """Resolve each configured basename once, including nested sharpening shaders."""
+    names = {shader["file"] for shader in config["shaders"]}
+    if not names:
+        raise ValueError("Empty runtime shader inventory")
+    inputs = {}
+    for path in source.rglob("*.hlsl"):
+        if path.name in names:
+            if path.name in inputs or not path.resolve().is_relative_to(source.resolve()):
+                raise ValueError(f"Ambiguous or escaped runtime shader: {path.name}")
+            inputs[path.name] = path
+    missing = names - inputs.keys()
+    if missing:
+        raise ValueError(f"Missing runtime shaders: {sorted(missing)}")
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, path in inputs.items():
+        shutil.copyfile(path, destination / name)
+
+
 if __name__ == "__main__":
     import argparse
     import yaml
 
-    parser = argparse.ArgumentParser(description="Prepare strict optimized validation for /Od runtime stages.")
-    parser.add_argument("--optimized-validation-config", required=True, type=Path)
-    parser.add_argument("--output-config", required=True, type=Path)
+    parser = argparse.ArgumentParser(description="Prepare shader validation inputs.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--optimized-validation-config", type=Path)
+    mode.add_argument("--stage-runtime-inputs", nargs=3, type=Path, metavar=("CONFIG", "SOURCE", "DESTINATION"))
+    parser.add_argument("--output-config", type=Path)
     args = parser.parse_args()
-    config = yaml.safe_load(args.optimized_validation_config.read_text(encoding="utf-8"))
-    args.output_config.parent.mkdir(parents=True, exist_ok=True)
-    args.output_config.write_text(yaml.safe_dump(optimized_validation_config(config), sort_keys=False), encoding="utf-8")
+    if args.stage_runtime_inputs:
+        config_path, source, destination = args.stage_runtime_inputs
+        stage_runtime_inputs(yaml.safe_load(config_path.read_text(encoding="utf-8")), source, destination)
+    else:
+        if not args.output_config:
+            parser.error("--optimized-validation-config requires --output-config")
+        config = yaml.safe_load(args.optimized_validation_config.read_text(encoding="utf-8"))
+        args.output_config.parent.mkdir(parents=True, exist_ok=True)
+        args.output_config.write_text(yaml.safe_dump(optimized_validation_config(config), sort_keys=False), encoding="utf-8")

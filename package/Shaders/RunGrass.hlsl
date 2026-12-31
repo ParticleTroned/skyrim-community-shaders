@@ -37,9 +37,7 @@ struct VS_INPUT
 	float4 InstanceData2: TEXCOORD5;
 	float4 InstanceData3: TEXCOORD6;
 	float4 InstanceData4: TEXCOORD7;
-#	if defined(VR) || defined(GRASS_OPTIMIZATIONS)
 	uint InstanceID: SV_INSTANCEID;
-#	endif  // VR
 };
 #endif
 
@@ -54,27 +52,17 @@ struct VS_OUTPUT
 #	endif
 	float3 TexCoord: TEXCOORD0;
 	float3 ViewSpacePosition:
-#	if !defined(VR)
-		TEXCOORD1;
-#	else
 		TEXCOORD2;
-#	endif
 #	if defined(RENDER_DEPTH)
 	float2 Depth:
-#		if !defined(VR)
-		TEXCOORD2;
-#		else
 		TEXCOORD3;
-#		endif
 #	endif  // RENDER_DEPTH
 	float4 WorldPosition: POSITION1;
 	float4 PreviousWorldPosition: POSITION2;
 	float4 VertexNormal: POSITION4;
 	float4 ClumpNormal: POSITION5;
-#	ifdef VR
 	float ClipDistance: SV_ClipDistance0;
 	float CullDistance: SV_CullDistance0;
-#	endif  // VR
 };
 #else
 struct VS_OUTPUT
@@ -93,14 +81,12 @@ struct VS_OUTPUT
 #	endif  // RENDER_DEPTH
 	float4 WorldPosition: POSITION1;
 	float4 PreviousWorldPosition: POSITION2;
-#	ifdef VR
 	float ClipDistance: SV_ClipDistance0;
 	float CullDistance: SV_CullDistance0;
-#	endif  // VR
 };
 #endif
 
-// Constant Buffers (Flat and VR)
+// Constant Buffers
 cbuffer PerGeometry : register(
 #ifdef VSHADER
 						  b2
@@ -109,23 +95,6 @@ cbuffer PerGeometry : register(
 #endif
 					  )
 {
-#if !defined(VR)
-	row_major float4x4 WorldViewProj[1] : packoffset(c0);
-	row_major float4x4 WorldView[1] : packoffset(c4);
-	row_major float4x4 World[1] : packoffset(c8);
-	row_major float4x4 PreviousWorld[1] : packoffset(c12);
-	float4 FogNearColor : packoffset(c16);
-	float3 WindVector : packoffset(c17);
-	float WindTimer : packoffset(c17.w);
-	float3 DirLightDirection : packoffset(c18);
-	float PreviousWindTimer : packoffset(c18.w);
-	float3 DirLightColor : packoffset(c19);
-	float AlphaParam1 : packoffset(c19.w);
-	float3 AmbientColor : packoffset(c20);
-	float AlphaParam2 : packoffset(c20.w);
-	float3 ScaleMask : packoffset(c21);
-	float ShadowClampValue : packoffset(c21.w);
-#else
 	row_major float4x4 WorldViewProj[2] : packoffset(c0);
 	row_major float4x4 WorldView[2] : packoffset(c8);
 	row_major float4x4 World[2] : packoffset(c16);
@@ -141,7 +110,6 @@ cbuffer PerGeometry : register(
 	float AlphaParam2 : packoffset(c36.w);
 	float3 ScaleMask : packoffset(c37);
 	float ShadowClampValue : packoffset(c37.w);
-#endif  // !VR
 }
 
 #ifdef VSHADER
@@ -260,9 +228,7 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#		if defined(VR)
 		input.InstanceID
-#		endif  // VR
 	);
 #		ifdef GRASS_OPTIMIZATIONS
 	if (GrassBatchEnabled)
@@ -303,9 +269,6 @@ VS_OUTPUT main(VS_INPUT input)
 #		endif
 
 	float4 projSpacePosition = mul(WorldViewProj[eyeIndex], msPosition);
-#		if !defined(VR)
-	vsout.HPosition = projSpacePosition;
-#		endif  // !VR
 
 #		if defined(RENDER_DEPTH)
 	vsout.Depth = projSpacePosition.zw;
@@ -313,11 +276,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float perInstanceFade = GetPerInstanceFade(input);
 
-#		if defined(VR)
 	float distanceFade = 1 - saturate((length(mul(World[0], msPosition).xyz) - AlphaParam1) / AlphaParam2);
-#		else
-	float distanceFade = 1 - saturate((length(projSpacePosition.xyz) - AlphaParam1) / AlphaParam2);
-#		endif
 
 	// Note: input.Color.w is used for wind speed
 	vsout.Color.xyz = input.Color.xyz;
@@ -345,12 +304,10 @@ VS_OUTPUT main(VS_INPUT input)
 #		if !defined(RENDER_DEPTH)
 	vsout.PreviousWorldPosition = mul(PreviousWorld[eyeIndex], previousMsPosition);
 #		endif
-#		if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(projSpacePosition, eyeIndex);
 	vsout.HPosition = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#		endif  // !VR
 
 #		if !defined(RENDER_DEPTH)
 	// FeatureData is bound to the pixel shader only. The runtime toggle is
@@ -398,9 +355,7 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
-#		if defined(VR)
 		input.InstanceID
-#		endif  // VR
 	);
 #		ifdef GRASS_OPTIMIZATIONS
 	if (GrassBatchEnabled)
@@ -440,9 +395,6 @@ VS_OUTPUT main(VS_INPUT input)
 #		endif
 
 	float4 projSpacePosition = mul(WorldViewProj[eyeIndex], msPosition);
-#		if !defined(VR)
-	vsout.HPosition = projSpacePosition;
-#		endif  // !VR	vsout.HPosition = projSpacePosition;
 
 #		if defined(RENDER_DEPTH)
 	vsout.Depth = projSpacePosition.zw;
@@ -454,11 +406,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float perInstanceFade = GetPerInstanceFade(input);
 
-#		if defined(VR)
 	float distanceFade = 1 - saturate((length(mul(World[0], msPosition).xyz) - AlphaParam1) / AlphaParam2);
-#		else
-	float distanceFade = 1 - saturate((length(projSpacePosition.xyz) - AlphaParam1) / AlphaParam2);
-#		endif
 
 	vsout.Color.xyz = input.Color.xyz;
 	vsout.Color.w = distanceFade * perInstanceFade;
@@ -496,12 +444,10 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.WorldPosition = mul(World[eyeIndex], msPosition);
 #		endif
 
-#		if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(projSpacePosition, eyeIndex);
 	vsout.HPosition = VRout.VRPosition;
 	vsout.ClipDistance.x = VRout.ClipDistance;
 	vsout.CullDistance.x = VRout.CullDistance;
-#		endif  // !VR
 
 #		if !defined(RENDER_DEPTH)
 	vsout.PreviousWorldPosition = mul(PreviousWorld[eyeIndex], previousMsPosition);
@@ -564,19 +510,24 @@ cbuffer PerFrame : register(b0)
 	float4 cb0_2[7] : packoffset(c3);
 }
 
-#	if !defined(VR)
-cbuffer AlphaTestRefCB : register(b11)
-{
-	float AlphaTestRefRS : packoffset(c0);
-}
-#	endif  // !VR
-
 #	if defined(SCREEN_SPACE_SHADOWS)
 #		include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 #	endif
 
 #	if defined(LIGHT_LIMIT_FIX)
+#		define LLF_PREPARED_POINT_LIGHT_COLOUR
 #		include "LightLimitFix/LightLimitFix.hlsli"
+
+bool UsePreparedGrassPointLightColour()
+{
+#		if defined(TRUE_PBR)
+	// Grass's legacy color function is included before its PBR material define.
+	return false;
+#		else
+	const bool inReflection = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection) != 0;
+	return LightLimitFix::UsePreparedPointLightColour(inReflection);
+#		endif
+}
 #	endif
 
 #	if defined(ISL) && defined(LIGHT_LIMIT_FIX)
@@ -774,6 +725,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 #		if defined(LIGHT_LIMIT_FIX)
 	uint clusterIndex = 0;
 	uint lightCount = 0;
+	const bool usePreparedColour = UsePreparedGrassPointLightColour();
 
 	if (GRASS_DETAILED(LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))) {
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
@@ -800,8 +752,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
 #			endif
 
-				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-				float3 lightColor = Color::PointLight(light.color.xyz, isPointLightLinear, light.lightFlags) * intensityMultiplier * light.fade;
+				float3 lightColor = LightLimitFix::GetPointLightColour(light, clusteredLightIndex, usePreparedColour) * intensityMultiplier * light.fade;
 
 				float lightShadow = 1.0;
 
@@ -826,11 +777,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 	float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
 
 #		if defined(SKYLIGHTING)
-#			if defined(VR)
 	float3 positionMSSkylight = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#			else
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#			endif
 	float skylightingDiffuse = Skylighting::GetVertexSkylightingDiffuse(positionMSSkylight, ambientNormal, vertexAO);
 #		endif  // SKYLIGHTING
 
@@ -1072,11 +1019,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
 
 #			if defined(SKYLIGHTING)
-#				if defined(VR)
 	float3 positionMSSkylight = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#				else
-	float3 positionMSSkylight = input.WorldPosition.xyz;
-#				endif
 	Skylighting::ShadowedSample skylightingSample = Skylighting::SampleWithShadow(positionMSSkylight, normal);
 	sh2 skylightingSH = skylightingSample.Probe;
 	float skylightingShadowVisibility = skylightingSample.Visibility;
@@ -1127,6 +1070,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(LIGHT_LIMIT_FIX)
 	uint clusterIndex = 0;
 	uint lightCount = 0;
+	const bool usePreparedColour = UsePreparedGrassPointLightColour();
 
 	if (GRASS_DETAILED(LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))) {
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
@@ -1153,8 +1097,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
 #				endif
 
-				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-				float3 lightColor = Color::PointLight(light.color.xyz, isPointLightLinear, light.lightFlags) * intensityMultiplier * light.fade;
+				float3 lightColor = LightLimitFix::GetPointLightColour(light, clusteredLightIndex, usePreparedColour) * intensityMultiplier * light.fade;
 				float lightShadow = 1.0;
 
 				float shadowComponent = 1.0;

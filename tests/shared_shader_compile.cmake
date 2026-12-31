@@ -33,7 +33,7 @@ target_sources(shared_shader_compile_test PRIVATE ${_shared_compile_headers} src
 target_include_directories(shared_shader_compile_test PRIVATE "${_shared_compile_dir}")
 target_link_libraries(shared_shader_compile_test PRIVATE xxHash::xxhash spdlog::spdlog d3dcompiler.lib)
 target_compile_definitions(shared_shader_compile_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-set_tests_properties(SharedShaderCompile PROPERTIES TIMEOUT 30)
+mark_shader_compile_tests(SharedShaderCompile)
 foreach(_target IN ITEMS compile_dedupe_test shared_shader_compile_test)
     if(MSVC)
         target_compile_options(${_target} PRIVATE /UNDEBUG /utf-8)

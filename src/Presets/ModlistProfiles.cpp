@@ -13,6 +13,7 @@
 #include "Utils/StringUtils.h"
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace Presets
 {
@@ -34,12 +35,10 @@ namespace Presets
 			}
 			return wrapped;
 		}
-		Json ResolveInterface(Json baseline, const Json& edits, const Json& settings, const Json& schema)
+		Json ResolveInterface(Json baseline, Json edits, const Json& settings, const Json& schema)
 		{
 			std::string error;
-			if (!ModlistSettings::ValidateInterface(edits, schema, error))
-				throw std::runtime_error(error);
-			Overlay(baseline, edits);
+			Overlay(baseline, ModlistSettings::ReadInterface(std::move(edits), schema));
 			Overlay(baseline, ModlistSettings::SelectInterface(settings));
 			if (!ModlistSettings::ValidateInterface(baseline, schema, error))
 				throw std::runtime_error(error);

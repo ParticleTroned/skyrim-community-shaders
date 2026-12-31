@@ -25,11 +25,10 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(bool vr, bool hdr, bool reverse, const std::filesystem::path& source = "package/Shaders/ISTemporalAA.hlsl")
+	ComPtr<ID3DBlob> Compile(bool hdr, bool reverse, const std::filesystem::path& source = "package/Shaders/ISTemporalAA.hlsl")
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (hdr)
 			defines.push_back({ "HDR_OUTPUT", "1" });
 		if (reverse)
@@ -111,10 +110,10 @@ namespace
 		return (pq[0] * .25 + pq[1] * .5 + pq[2] * .25) * .75;
 	}
 
-	void Run(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool hdr, bool reverse, const std::filesystem::path& baseline)
+	void Run(ID3D11Device* device, ID3D11DeviceContext* context, bool hdr, bool reverse, const std::filesystem::path& baseline)
 	{
 		context->ClearState();
-		auto code = Compile(vr, hdr, reverse);
+		auto code = Compile(hdr, reverse);
 		ComPtr<ID3D11PixelShader> shader;
 		Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
 		Util::SetResourceName(shader.Get(), "TerrainTAATest::PS");
@@ -218,7 +217,7 @@ Output main(uint id : SV_VertexID) {
 			Require(historyUsed, "Clearing reset must resume the normal temporal path");
 			if (!baseline.empty()) {
 				const auto normalColor = colorOutput.Read(device, context);
-				auto baselineCode = Compile(vr, hdr, reverse, baseline);
+				auto baselineCode = Compile(hdr, reverse, baseline);
 				ComPtr<ID3D11PixelShader> baselineShader;
 				Check(device->CreatePixelShader(baselineCode->GetBufferPointer(), baselineCode->GetBufferSize(), nullptr, &baselineShader));
 				Util::SetResourceName(baselineShader.Get(), "TerrainTAATest::BaselinePS");
@@ -245,11 +244,10 @@ int main(int argc, char** argv)
 		ComPtr<ID3D11DeviceContext> context;
 		D3D_FEATURE_LEVEL level;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, &level, &context));
-		for (bool vr : { false, true })
-			for (bool hdr : { false, true })
-				for (bool reverse : { false, true })
-					Run(device.Get(), context.Get(), vr, hdr, reverse, argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
-		std::cout << "Terrain native TAA reset: 8 shader permutations and 32 GPU reset conditions passed\n";
+		for (bool hdr : { false, true })
+			for (bool reverse : { false, true })
+				Run(device.Get(), context.Get(), hdr, reverse, argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+		std::cout << "Terrain native TAA reset: 4 shader permutations and 16 GPU reset conditions passed\n";
 		if (argc > 1)
 			std::cout << "Disabled-reset GPU color and feedback match the supplied baseline in all 16 opaque/transparent conditions\n";
 		return 0;

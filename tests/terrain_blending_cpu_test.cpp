@@ -135,7 +135,6 @@ namespace RE
 }
 namespace REL
 {
-	uint32_t Relocate(uint32_t, uint32_t, uint32_t vr) { return vr; }
 	struct Module
 	{
 		static Module get() { return {}; }
@@ -153,10 +152,6 @@ namespace globals
 	{
 		FakeDevice* device = nullptr;
 		FakeContext* context = nullptr;
-	}
-	namespace game
-	{
-		bool isVR = true;
 	}
 	namespace features
 	{
@@ -277,7 +272,6 @@ namespace
 			globals::testState = {};
 			globals::state->currentShader = &shader;
 			globals::state->currentPixelDescriptor = kShadowmaskDepthDescriptor1;
-			globals::game::isVR = true;
 			globals::features::vr.culling = true;
 			globals::features::vr.gDepthBufferCulling = &globals::features::vr.culling;
 			FrameAnnotations::shadowmasks = true;
@@ -398,13 +392,10 @@ namespace
 		f.terrain.OnShadowmaskPhaseEnd();
 		f.CheckRestored();
 
-		for (unsigned gate = 0; gate < 6; ++gate) {
+		for (unsigned gate = 1; gate < 6; ++gate) {
 			f.Begin();
 			f.CheckForced(37);
 			switch (gate) {
-			case 0:
-				globals::game::isVR = false;
-				break;
 			case 1:
 				f.terrain.loaded = false;
 				break;
@@ -428,7 +419,7 @@ namespace
 			f.terrain.OnShaderPropertySetupGeometry(nullptr, nullptr, true, kCallerRvaSlot2AndDepthOverrideA);
 			f.terrain.OnSetDirtyStates(false, kCallerRvaSlot2AndDepthOverrideA);
 			Require(f.context.depthBinds == binds, "inactive gate still applied an override");
-			globals::game::isVR = f.terrain.loaded = f.terrain.settings.Enabled = globals::features::vr.culling = FrameAnnotations::shadowmasks = true;
+			f.terrain.loaded = f.terrain.settings.Enabled = globals::features::vr.culling = FrameAnnotations::shadowmasks = true;
 			f.shader.shaderType.value = RE::BSShader::Type::Utility;
 		}
 		f.Begin();

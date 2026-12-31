@@ -21,7 +21,7 @@ namespace Util::Higgs
 	{
 		static Interface001* higgs = nullptr;
 		static bool fetched = false;
-		if (fetched || !globals::game::isVR)
+		if (fetched)
 			return higgs;
 		fetched = true;
 

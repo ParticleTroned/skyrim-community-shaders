@@ -185,13 +185,11 @@ namespace
 		return result;
 	}
 
-	ComPtr<ID3DBlob> Compile(const char* method, bool vr, bool depthOutput, bool reversed = false)
+	ComPtr<ID3DBlob> Compile(const char* method, bool reversed)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { method, "1" }, { "COMPUTESHADER", "1" }, { "DX11", "1" }, { "WINPC", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
-		if (depthOutput)
-			defines.push_back({ "DEPTH_OUTPUT", "1" });
+		defines.push_back({ "VR", "1" });
+		defines.push_back({ "DEPTH_OUTPUT", "1" });
 		if (reversed)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -235,7 +233,7 @@ namespace
 		output.uav = std::move(savedUAV);
 	}
 
-	void VerifyShader(ID3D11Device* device, ID3D11DeviceContext* context, const char* method, bool vr, bool reversed)
+	void VerifyShader(ID3D11Device* device, ID3D11DeviceContext* context, const char* method, bool reversed)
 	{
 		const bool dlss = std::string_view(method) == "DLSS";
 		const EncodeInputs fixture(reversed);
@@ -260,7 +258,7 @@ namespace
 				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, "GuideOutput");
 		CheckGuards(source, outputs[3]);
 
-		auto code = Compile(method, vr, true, reversed);
+		auto code = Compile(method, reversed);
 		ComPtr<ID3D11ComputeShader> shader;
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put()));
@@ -301,7 +299,7 @@ namespace
 		const auto verifyCase = [&](UINT eye, UINT mode, bool hardening, UINT cameraIndex) {
 			context->ClearState();
 			auto restoreState = ScopeExit([&] { context->ClearState(); });
-			const UINT fullWidth = vr ? eyeWidth : sourceWidth;
+			const UINT fullWidth = eyeWidth;
 			const UINT x = mode == 3 ? fullWidth - 1 : (mode == 4 ? 4u : (mode ? 3u : 0u));
 			const UINT y = mode == 3 ? sourceHeight - 1 : (mode == 4 ? 1u : (mode ? 2u : 0u));
 			const UINT width = mode >= 3 ? 1u : (mode ? 7u : fullWidth);
@@ -356,7 +354,7 @@ namespace
 				}
 			}
 		};
-		for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
+		for (UINT eye = 0; eye < 2u; ++eye)
 			for (UINT mode : { 0u, 1u, 2u, 3u, 4u })
 				for (const bool hardening : { false, true })
 					for (UINT cameraIndex = 0; cameraIndex < (dlss ? cameras.size() : 1u); ++cameraIndex)
@@ -481,17 +479,11 @@ int main()
 			D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
 		VerifySourceDescriptions(device.get());
 		VerifyBorrowedInputs(device.get(), context.get());
-		for (const bool vr : { false, true })
-			for (const bool reversed : { false, true }) {
-				VerifyShader(device.get(), context.get(), "DLSS", vr, reversed);
-				VerifyShader(device.get(), context.get(), "FSR", vr, reversed);
-			}
-		auto flatDLSS = Compile("DLSS", false, false);
-		ComPtr<ID3D11ShaderReflection> reflection;
-		Check(D3DReflect(flatDLSS->GetBufferPointer(), flatDLSS->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
-		D3D11_SHADER_INPUT_BIND_DESC binding{};
-		Require(FAILED(reflection->GetResourceBindingDescByName("DepthOutput", &binding)), "Flat DLSS gained a depth UAV requirement");
-		std::cout << "DLSS/FSR depth, motion donors, ties, crop halos, partial groups, hardening and output guards passed (flat/VR, standard/reversed depth).\n";
+		for (const bool reversed : { false, true }) {
+			VerifyShader(device.get(), context.get(), "DLSS", reversed);
+			VerifyShader(device.get(), context.get(), "FSR", reversed);
+		}
+		std::cout << "DLSS/FSR depth, motion donors, ties, crop halos, partial groups, hardening and output guards passed (VR, standard/reversed depth).\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

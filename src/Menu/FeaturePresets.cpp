@@ -24,7 +24,7 @@ namespace MenuUI::FeaturePresets
 		{
 			if (name != PerformancePresets::Automatic)
 				return name;
-			const auto resolved = PerformancePresets::Resolve(feature.GetShortName(), name, *PerformancePresets::Hardware(), REL::Module::IsVR());
+			const auto resolved = PerformancePresets::Resolve(feature.GetShortName(), name, *PerformancePresets::Hardware());
 			return feature.ResolveAutomaticPerformancePreset(resolved);
 		}
 

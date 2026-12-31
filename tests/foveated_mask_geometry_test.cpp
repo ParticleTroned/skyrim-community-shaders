@@ -13,11 +13,6 @@ struct float2
 	float x, y;
 };
 
-namespace globals::game
-{
-	bool isVR = true;
-}
-
 struct Upscaling
 {
 	struct Settings
@@ -30,11 +25,10 @@ struct Upscaling
 		float foveatedRightEyeMaskOffsetX = 0.0f;
 		float foveatedRightEyeMaskOffsetY = 0.0f;
 		float foveatedOuterBlendFeather = 0.05f, periphery_taa_outer_scale = 0.8f, periphery_taa_center_blend_feather = 0.05f;
-		bool foveatedDisableOuterFeather = false;
+		bool foveatedDisableOuterFeather = true;
 		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 	} settings;
 
-	float2 GetDefaultFoveatedMaskCenterOffset(uint32_t eyeIndex) const;
 	float2 GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool usePeripheryTAAProfile = false) const;
 	std::array<float2, 2> GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile = false) const;
 	struct ActiveProfile
@@ -82,8 +76,8 @@ namespace
 int main()
 {
 	Upscaling upscaling;
-	for (const bool vr : { false, true }) {
-		globals::game::isVR = vr;
+	{
+
 		for (const auto mode : { NeuralRendering::RenderingMode::FullResolution,
 				 NeuralRendering::RenderingMode::Foveated, NeuralRendering::RenderingMode::ReducedResolution }) {
 			upscaling.mode = mode;
@@ -136,16 +130,12 @@ int main()
 	const auto legacy = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
 	Require(Near(legacy[0].x, -0.005f) && Near(legacy[1].x, -0.005f));
 	Require(Near(legacy[0].y, -0.02f) && Near(legacy[1].y, 0.03f));
-	upscaling.settings.periphery_taa_outer_scale = 0.7f;
+	upscaling.settings.periphery_taa_outer_scale = upscaling.settings.foveatedCenterArea;
 	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, true);
 	Require(FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings));
 	const auto shared = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
 	Require(Near(shared[0].x, offsets[0].x) && Near(shared[1].x, offsets[1].x));
 	upscaling.settings.foveatedMaskSetup = {};
-	globals::game::isVR = false;
-	const auto flat = upscaling.GetResolvedFoveatedMaskCenterOffsets();
-	Require(Near(flat[0].x, before[0].x) && Near(flat[1].x, before[1].x));
-	globals::game::isVR = true;
 	upscaling.settings.foveatedCenterHorizontalScale = 2.0f;
 	upscaling.settings.foveatedLeftEyeMaskOffsetX = -0.3f;
 	upscaling.settings.foveatedRightEyeMaskOffsetX = 0.3f;

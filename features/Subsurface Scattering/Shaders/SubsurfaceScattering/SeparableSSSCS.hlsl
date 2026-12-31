@@ -19,10 +19,11 @@ cbuffer PerFrameSSS : register(b1)
 	float4 MeanFreePathBase;
 	float4 MeanFreePathHuman;
 	uint2 SSSBufferDim;
-	uint2 pad;
+	uint2 SSSReceiverY0;
 	uint4 SSSDispatchRects[2];
 	uint SSSDispatchSplit;
-	uint3 dispatchPad;
+	uint2 SSSReceiverY1;
+	uint dispatchPad;
 };
 
 #include "Common/Color.hlsli"
@@ -39,6 +40,11 @@ cbuffer PerFrameSSS : register(b1)
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
 	uint region = DTid.x >= SSSDispatchSplit ? 1 : 0;
 	uint4 rect = SSSDispatchRects[region];
+#if !defined(BURLEY) && !defined(HORIZONTAL)
+	// Horizontal intermediates include donor rows that have no final skin receivers.
+	uint2 receiverY = region ? SSSReceiverY1 : SSSReceiverY0;
+	rect.yw = receiverY;
+#endif
 	DTid.x -= region ? SSSDispatchSplit : 0;
 	DTid.xy += rect.xy;
 	// Rounded groups must never read or write outside their produced region.

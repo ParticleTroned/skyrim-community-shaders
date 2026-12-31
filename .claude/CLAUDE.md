@@ -25,17 +25,12 @@ powershell.exe -Command "./BuildRelease.bat [PRESET_NAME]"
 
 **Available Presets** (from CMakePresets.json):
 
--   `ALL` (default) - Builds universal binary supporting SE/AE/VR runtime detection
--   `SE` - Skyrim Special Edition only (compile-time targeting)
--   `AE` - Anniversary Edition only (compile-time targeting)
--   `VR` - Skyrim VR only (compile-time targeting)
--   `PRE-AE` - SE + VR (excludes AE)
--   `FLATRIM` - SE + AE (excludes VR)
--   `ALL-TRACY` - Universal binary with Tracy support and capture/viewer tools from the same pinned source; see [the build instructions](../README.md#tracy_support)
+-   `VR` (default) - Skyrim VR 1.4.15
+-   `VR-TRACY` - VR binary with Tracy support and capture/viewer tools from the same pinned source; see [the build instructions](../README.md#tracy_support)
 
 **User Preset Template**:
 
--   `ALL-WITH-AUTO-DEPLOYMENT` - Extends `ALL` with `AUTO_PLUGIN_DEPLOYMENT=ON` (copy template to use)
+-   `VR-WITH-AUTO-DEPLOYMENT` - Extends `VR` with `AUTO_PLUGIN_DEPLOYMENT=ON` (copy template to use)
 
 ### Development Setup
 
@@ -56,7 +51,7 @@ powershell.exe -Command "./BuildRelease.bat [PRESET_NAME]"
 Set `CommunityShadersOutputDir` environment variable to semicolon-separated Skyrim Data directories:
 
 ```
-CommunityShadersOutputDir=<CSX-mod-directory>;<Skyrim-VR-installation>/Data;<Skyrim-SE-installation>/Data
+CommunityShadersOutputDir=<CSX-mod-directory>;<Skyrim-VR-installation>/Data
 ```
 
 ### Shader Development and Testing
@@ -66,26 +61,23 @@ CommunityShadersOutputDir=<CSX-mod-directory>;<Skyrim-VR-installation>/Data;<Sky
 pip install git+https://github.com/alandtse/hlslkit.git
 
 # Prepare shaders for validation (builds shader directory structure)
-cmake --build ./build/ALL --target prepare_shaders
-
-# Full shader suite validation (can be time-consuming)
-hlslkit-compile --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
+cmake --build ./build/VR --target prepare_shaders
 
 # VR-specific validation
-hlslkit-compile --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml --max-warnings 0 --suppress-warnings X1519
+hlslkit-compile --shader-dir build/VR/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml --max-warnings 0 --suppress-warnings X1519
 
 # Targeted testing for faster development (recommended during development)
 # Test specific base shader
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/Lighting.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+hlslkit-compile --shader-dir build/VR/aio/Shaders/Lighting.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml
 
 # Test specific compute shader
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/DeferredCompositeCS.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+hlslkit-compile --shader-dir build/VR/aio/Shaders/DeferredCompositeCS.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml
 
 # Test specific feature directory
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/ScreenSpaceGI/ --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+hlslkit-compile --shader-dir build/VR/aio/Shaders/ScreenSpaceGI/ --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml
 
 # Test feature-specific compute shader
-hlslkit-compile --shader-dir build/ALL/aio/Shaders/LightLimitFix/ClusterBuildingCS.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml
+hlslkit-compile --shader-dir build/VR/aio/Shaders/LightLimitFix/ClusterBuildingCS.hlsl --output-dir build/ShaderCache --config .github/configs/shader-validation-vr.yaml
 
 # Generate shader defines from game log (requires CSX.log from game)
 hlslkit-generate-defines --log CSX.log
@@ -113,30 +105,30 @@ candidate DXBC, and diff the output against the baseline noise floor. See
 
 ```bash
 # Prepare AIO package structure (automatic with AIO_ZIP_TO_DIST or AUTO_PLUGIN_DEPLOYMENT)
-cmake --build ./build/ALL --target PREPARE_AIO
+cmake --build ./build/VR --target PREPARE_AIO
 
 # Prepare shaders only (useful for CI shader validation)
-cmake --build ./build/ALL --target prepare_shaders
+cmake --build ./build/VR --target prepare_shaders
 
 # Fast shader-only deployment (no DLL build, no tests - for dev iteration)
 # See docs/development/shader-workflow.md for details
-cmake --build ./build/ALL-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
+cmake --build ./build/VR-WITH-AUTO-DEPLOYMENT --target COPY_SHADERS
 
 # Full deployment with DLL build and tests
-cmake --build ./build/ALL-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
+cmake --build ./build/VR-WITH-AUTO-DEPLOYMENT --target DEPLOY_ALL
 
 # Create AIO zip package (when AIO_ZIP_TO_DIST=ON)
-cmake --build ./build/ALL --target AIO_ZIP_PACKAGE
+cmake --build ./build/VR --target AIO_ZIP_PACKAGE
 ```
 
 **Development Targets**:
 
 ```bash
 # Format all C++ and HLSL code (requires clang-format)
-cmake --build ./build/ALL --target FORMAT_CODE
+cmake --build ./build/VR --target FORMAT_CODE
 
 # Generate shader validation configs from game logs (requires PowerShell)
-cmake --build ./build/ALL --target generate_shader_configs
+cmake --build ./build/VR --target generate_shader_configs
 ```
 
 ## Architecture Overview
@@ -149,19 +141,19 @@ Quick commands:
 
 ```bash
 # Create the Core package (includes CORE features + plugin DLL)
-cmake --build ./build/ALL --target Package-Core
+cmake --build ./build/VR --target Package-Core
 
 # Create a manual AIO package (.7z) via install + tar
-cmake --build ./build/ALL --target Package-AIO-Manual
+cmake --build ./build/VR --target Package-AIO-Manual
 
 # Create an individual feature package (name is sanitized from the feature folder)
-cmake --build ./build/ALL --target Package-<Feature>
+cmake --build ./build/VR --target Package-<Feature>
 
 # Install into the AIO folder (installs to build/<preset>/aio)
-cmake --build ./build/ALL --target AIO
+cmake --build ./build/VR --target AIO
 
 # Alternatively use cmake --install to install to a custom prefix
-cmake --install ./build/ALL --prefix <TARGET_DIR>  # installs files according to CMake install() rules
+cmake --install ./build/VR --prefix <TARGET_DIR>  # installs files according to CMake install() rules
 ```
 
 Notes and behaviour:
@@ -206,7 +198,7 @@ Each feature follows consistent structure:
 
 ### Cross-Platform Support
 
-**Single Binary**: Supports SE/AE/VR through CommonLibSSE-NG runtime detection
+**Target**: Skyrim VR with the pinned CommonLibSSE-NG VR layout
 **VR Adaptations**: Specialized rendering paths in `src/Features/VR/`
 **API Abstraction**: Dual DirectX 11 support with feature-specific rendering strategies
 
@@ -229,55 +221,11 @@ Each feature follows consistent structure:
 -   `REL::` - Relative addressing and version management
 -   `SKSE::` - SKSE plugin interfaces and utilities
 
-### Runtime Targeting System
+### Skyrim VR target
 
-CommonLibSSE-NG supports multiple Skyrim versions through sophisticated runtime targeting. Further information is available at https://github.com/CharmedBaryon/CommonLibSSE-NG/wiki/Runtime-Targeting
-
-**Build Presets**:
-
--   `SE` - Skyrim Special Edition only
--   `AE` - Anniversary Edition only
--   `VR` - Skyrim VR only
--   `ALL` - Multi-runtime support (default for this project)
-
-**Compile-Time vs Runtime Patterns**:
-
-**Single Runtime (compile-time)**: When targeting one version, `#ifdef ENABLE_SKYRIM_VR` conditionally compiles VR-specific code:
-
-```cpp
-#ifdef ENABLE_SKYRIM_VR
-    virtual void Unk_09(UI_MENU_Unk09 a_unk);  // VR-only vfunc
-#endif
-```
-
-**Multi-Runtime (runtime detection)**: When targeting ALL, uses runtime accessors:
-
-```cpp
-// Runtime member access with different offsets per version
-auto& GetRuntimeData() {
-    return REL::RelocateMemberIfNewer<PLAYER_RUNTIME_DATA>(
-        SKSE::RUNTIME_SSE_1_6_629, this, 0x3D8, 0x3E0);
-}
-
-// VR-specific runtime data (only exists in VR)
-auto& GetVRRuntimeData() {
-    return REL::RelocateMember<VR_PLAYER_RUNTIME_DATA>(this, 0, 0x3D8);
-}
-
-// Runtime detection
-if (REL::Module::IsVR()) {
-    // VR-specific code path
-}
-```
-
-**Key Runtime Utilities**:
-
--   `REL::RelocateMember<T>()` - Access members with different offsets
--   `REL::RelocateVirtual<T>()` - Call virtual functions with variant vtables
--   `REL::Module::IsVR()`, `IsAE()`, `IsSE()` - Runtime version detection
--   `REL::RelocationID()` - Dynamic address resolution based on version
-
-**Critical for Development**: When modifying classes that inherit from game objects, always check if they have runtime-specific variations and use appropriate accessor patterns.
+Build CommonLib from the pinned source with the VR ABI. Verify relocations,
+member layouts and virtual functions against that checkout. Keep the shader
+cache’s VR compile identity consistent across the plugin and release tools.
 
 ## Core Architecture
 
@@ -305,7 +253,7 @@ All graphics features are globally accessible for cross-feature coordination:
 -   Lighting: `lightLimitFix`, `volumetricLighting`, `skylighting`, `ibl`
 -   Terrain: `terrainShadows`, `terrainBlending`, `terrainVariation`, `terrainHelper`
 -   Materials: `extendedMaterials`, `hairSpecular`, `subsurfaceScattering`
--   Effects: `screenSpaceGI`, `screenSpaceShadows`, `waterEffects`, `wetnessEffects`
+-   Effects: `screenSpaceGI`, `screenSpaceShadows`, `waterEffects`, `wetterness`
 -   Environment: `cloudShadows`, `dynamicCubemaps`, `weatherEditor`, `skySync`
 -   VR: `vr` - VR-specific adaptations and coordinate transformations
 
@@ -410,7 +358,6 @@ Feature versions are automatically extracted from `.ini` files and compiled into
 
 -   **In-Game Profiling**: Use Tracy integration to measure actual frame impact
 -   **Feature Isolation**: Test features individually to identify performance bottlenecks
--   **Cross-Edition Impact**: SE/AE/VR may have different performance characteristics for the same feature
 
 ### Development Performance
 
@@ -436,7 +383,7 @@ Feature versions are automatically extracted from `.ini` files and compiled into
 
 -   **Performance Concerns**: If code could impact rendering performance, suggest optimizations or user toggles
 -   **Security Risks**: Flag potential crashes from unvalidated user input, malformed configs, or unsafe DirectX operations
--   **Runtime Compatibility**: Warn when code might break SE/AE/VR compatibility or suggest `REL::RelocateMember()` patterns
+-   **Runtime compatibility**: Check VR layouts and verify relocation IDs and offsets against the pinned CommonLib source.
 -   **Buffer Conflicts**: Highlight potential GPU register conflicts and recommend hlslkit buffer scanning
 -   **Graphics Best Practices**: Suggest more idiomatic DirectX/HLSL patterns when appropriate
 
@@ -484,7 +431,7 @@ Copilot cannot drift onto different release semantics.
 
 ### Shader Development Workflow
 
--   **Build Before Test**: Always run `cmake --build ./build/ALL --target prepare_shaders` before shader validation
+-   **Build Before Test**: Always run `cmake --build ./build/VR --target prepare_shaders` before shader validation
 -   **Targeted Testing**: Use specific shader/directory paths with hlslkit-compile during development to avoid full suite delays
 -   **Performance Optimization**: Use `--jobs`, `--strip-debug-defines`, and `--optimization-level` flags for faster compilation
 -   **Validation Early**: Use hlslkit validation in development, not just CI, to catch issues early
@@ -492,7 +439,6 @@ Copilot cannot drift onto different release semantics.
 ### Testing and Validation
 
 -   **Build Verification**: Always test builds after significant refactoring - this codebase has complex dependencies
--   **Cross-Edition Testing**: Changes may affect SE/AE/VR differently due to engine differences
 -   **Memory Management**: Pay attention to smart pointer usage and RAII patterns when modifying existing code
 
 ### Security and Input Validation

@@ -1,7 +1,7 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp" source)
 include("${CMAKE_CURRENT_LIST_DIR}/extract_upscaling_settings_serialization.cmake")
 foreach(name IN ITEMS kFoveatedManualOffsetMin kFoveatedManualOffsetMax
         kPeripheryTAAOuterScaleMin kPeripheryTAAOuterScaleMax)
@@ -12,16 +12,19 @@ foreach(name IN ITEMS kFoveatedManualOffsetMin kFoveatedManualOffsetMax
     file(APPEND "${OUTPUT_DIRECTORY}/upscaling_settings_enums.h" "${constant}\n")
 endforeach()
 string(FIND "${source}" "\tuint64_t BuildNeuralRenderingSettingsKey(" start)
-string(FIND "${source}" "\tuint64_t BuildResourceCheckStableKey(" end)
+string(FIND "${source}" "\n}\n\n" end)
 math(EXPR length "${end} - ${start}")
 if(start LESS 0 OR length LESS 1)
     message(FATAL_ERROR "NR settings key boundaries are missing")
 endif()
 string(SUBSTRING "${source}" ${start} ${length} function_body)
-string(FIND "${source}" "\tuint64_t HashResourceCheckValue(" hash_start)
+string(REPLACE "bool includeCropMode)" "bool includeCropMode = true)" function_body "${function_body}")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Detail/ResourceKey.h" source)
+string(FIND "${source}" "\tinline uint64_t HashResourceCheckValue(" hash_start)
 string(FIND "${source}" "\tuint64_t BuildUpscalingResourceMutationSettingsKey(" hash_end)
 math(EXPR hash_length "${hash_end} - ${hash_start}")
 string(SUBSTRING "${source}" ${hash_start} ${hash_length} hash_helpers)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Detail/Foveation.h" source)
 set(clamp_helpers "")
 foreach(name IN ITEMS kFoveatedMaskOffsetAdjustMin kFoveatedMaskOffsetAdjustMax
         kPeripheryTAAOuterScaleMin kPeripheryTAAOuterScaleMax)
@@ -31,6 +34,7 @@ foreach(name IN ITEMS kFoveatedMaskOffsetAdjustMin kFoveatedMaskOffsetAdjustMax
     endif()
     string(APPEND clamp_helpers "${constant}\n")
 endforeach()
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveationHost.cpp" source)
 foreach(name IN ITEMS ClampFoveatedCenterScale ClampFoveatedCenterHorizontalScale
         ClampFoveatedMaskOffsetAdjustment ClampPeripheryTAACenterBlendFeather
         ClampFoveatedBlendFeather ClampPeripheryTAAOuterScale GetPeripheryTAAOuterScaleFloor

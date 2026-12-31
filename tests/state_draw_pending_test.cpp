@@ -19,10 +19,6 @@ struct Upscaling
 };
 namespace globals
 {
-	namespace game
-	{
-		bool isVR = false;
-	}
 	namespace features
 	{
 		Upscaling upscaling;
@@ -57,15 +53,10 @@ int main()
 	try {
 		auto& upscaling = globals::features::upscaling;
 		ShaderCache cache;
-		upscaling.pendingPerfModeRenderTargetRecreate = true;
-		upscaling.vrRenderScaleRelatchDrainEpoch = 1;
-		Draw(&cache);
-		Require(upscaling.calls == 0 && cache.calls == 1, "Flat runtime entered VR target work");
-		globals::game::isVR = true;
 		upscaling.pendingPerfModeRenderTargetRecreate = false;
 		upscaling.vrRenderScaleRelatchDrainEpoch = 0;
 		for (unsigned i = 0; i < 10000; ++i) Draw(&cache);
-		Require(upscaling.calls == 0 && cache.calls == 10001, "Idle draws entered target work or suppressed pending shader disable");
+		Require(upscaling.calls == 0 && cache.calls == 10000, "Idle draws entered target work or suppressed pending shader disable");
 		upscaling.pendingPerfModeRenderTargetRecreate.store(true, std::memory_order_release);
 		Draw(&cache);
 		Require(upscaling.calls == 1, "Same-frame request was deferred by draw reuse");

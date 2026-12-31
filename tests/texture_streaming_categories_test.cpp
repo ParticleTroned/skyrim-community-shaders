@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
@@ -297,15 +298,20 @@ using DDSLoader = void (*)();
 DDSLoader originalDDSLoader = nullptr;
 namespace REL
 {
-	struct VariantID
+	struct Offset
 	{
-		VariantID(std::uint64_t, std::uint64_t, std::uint64_t) {}
+		std::uintptr_t value;
 	};
 	template <class T>
 	struct Relocation
 	{
-		explicit Relocation(VariantID) {}
-		std::uintptr_t address() const { return 1; }
+		Offset offset;
+		std::uintptr_t address() const
+		{
+			if (offset.value != 0xDD2B60)
+				throw std::runtime_error("Unexpected DDS loader offset");
+			return 1;
+		}
 	};
 }
 namespace logger
@@ -567,7 +573,7 @@ namespace MenuUI::FeaturePresets
 {
 	bool Apply(Feature& feature, std::string_view name)
 	{
-		return static_cast<TextureStreaming&>(feature).ApplyPerformancePreset(PerformancePresets::Resolve("TextureStreaming", name, *PerformancePresets::Hardware(), false));
+		return static_cast<TextureStreaming&>(feature).ApplyPerformancePreset(PerformancePresets::Resolve("TextureStreaming", name, *PerformancePresets::Hardware()));
 	}
 	void Draw(Feature&, const char*, Description) {}
 }

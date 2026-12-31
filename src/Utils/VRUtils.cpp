@@ -172,7 +172,7 @@ namespace Util
 	// The functions below provide compatibility with OpenComposite, which has issues
 	// with GetDeviceToAbsoluteTrackingPose when requesting poses. We completely avoid
 	// using GetDeviceToAbsoluteTrackingPose and instead use VRCompositor interfaces
-	// obtained through BSOpenVR to avoid static linking issues on non-VR systems.
+	// obtained through BSOpenVR.
 
 	OpenVRContext::OpenVRContext(bool requireOverlay)
 	{
@@ -228,7 +228,7 @@ namespace Util
 
 	bool TryGetRuntimeControllerState(vr::TrackedDeviceIndex_t a_index, vr::VRControllerState_t& a_state)
 	{
-		if (!REL::Module::IsVR() || a_index >= vr::k_unMaxTrackedDeviceCount)
+		if (a_index >= vr::k_unMaxTrackedDeviceCount)
 			return false;
 
 		const auto module = REX::W32::GetModuleHandleA("openvr_api.dll");

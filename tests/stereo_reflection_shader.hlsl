@@ -27,12 +27,8 @@ RWStructuredBuffer<float4> Result : register(u4);
 #else
 	uint2 dimensions;
 	DepthTex.GetDimensions(dimensions.x, dimensions.y);
-	Result[0] = GetReflectionColor(Direction, RayStart, Eye, dimensions, dimensions
-#	if defined(VR)
-		,
-		64, 6, 1.0
-#	endif
-	);
+	Result[0] = GetReflectionColor(Direction, RayStart, Eye, dimensions, dimensions,
+		64, 6, 1.0);
 #endif
 }
 

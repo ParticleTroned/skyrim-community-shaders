@@ -1,19 +1,18 @@
 #ifndef __VR_DEPENDENCY_HLSL__
 #define __VR_DEPENDENCY_HLSL__
-#ifdef VR
 
 // First person model depth threshold for VR occlusion logic
-#	ifndef VR_FP_Z
-#		define VR_FP_Z 18.0
-#	endif
+#ifndef VR_FP_Z
+#	define VR_FP_Z 18.0
+#endif
 
-#	if defined(VSHADER)
-#		include "Common/Math.hlsli"
-#	endif  // VSHADER
+#if defined(VSHADER)
+#	include "Common/Math.hlsli"
+#endif  // VSHADER
 
-#	if (!defined(COMPUTESHADER) && !defined(CSHADER)) || defined(FRAMEBUFFER)
-#		include "Common/FrameBuffer.hlsli"
-#	endif
+#if (!defined(COMPUTESHADER) && !defined(CSHADER)) || defined(FRAMEBUFFER)
+#	include "Common/FrameBuffer.hlsli"
+#endif
 cbuffer VRValues : register(b13)
 {
 	float AlphaTestRefRS : packoffset(c0);
@@ -21,16 +20,13 @@ cbuffer VRValues : register(b13)
 	float2 EyeOffsetScale : packoffset(c0.z);
 	float4 EyeClipEdge[2] : packoffset(c1);
 }
-#endif
 
 namespace Stereo
 {
 	/**
 	Converts to the eye specific uv [0,1].
-	In VR, texture buffers include the left and right eye in the same buffer. Flat
-	only has a single camera for the entire width. This means the x value [0, .5]
-	represents the left eye, and the x value (.5, 1] are the right eye. This returns
-	the adjusted value
+	In VR, texture buffers include the left and right eye in the same buffer.
+	The left half holds the left eye, and the right half holds the right eye.
 	@param uv - uv coords [0,1] to be encoded for VR
 	@param a_eyeIndex The eyeIndex; 0 is left, 1 is right
 	@param a_invertY Whether to invert the Y direction
@@ -38,13 +34,11 @@ namespace Stereo
 	*/
 	float2 ConvertToStereoUV(float2 uv, uint a_eyeIndex, uint a_invertY = 0)
 	{
-#ifdef VR
 		// convert [0,1] to eye specific [0,.5] and [.5, 1] dependent on a_eyeIndex
 		uv.x = saturate(uv.x);
 		uv.x = (uv.x + (float)a_eyeIndex) / 2;
 		if (a_invertY)
 			uv.y = 1 - uv.y;
-#endif
 		return uv;
 	}
 
@@ -72,12 +66,10 @@ namespace Stereo
 	*/
 	float2 ConvertFromStereoUV(float2 uv, uint a_eyeIndex, uint a_invertY = 0)
 	{
-#ifdef VR
 		// convert [0,.5] to [0, 1] and [.5, 1] to [0,1]
 		uv.x = 2 * uv.x - (float)a_eyeIndex;
 		if (a_invertY)
 			uv.y = 1 - uv.y;
-#endif
 		return uv;
 	}
 
@@ -95,7 +87,7 @@ namespace Stereo
 
 	/**
 	Converts to the eye specific screenposition [0,Resolution].
-	In VR, texture buffers include the left and right eye in the same buffer. Flat only has a single camera for the entire width.
+	In VR, texture buffers include the left and right eye in the same buffer.
 	This means the x value [0, resx/2] represents the left eye, and the x value (resx/2, x] are the right eye.
 	This returns the adjusted value
 	@param screenPosition - Screenposition coords ([0,resx], [0,resy]) to be encoded for VR
@@ -131,36 +123,27 @@ namespace Stereo
 	*/
 	uint GetEyeIndexFromTexCoord(float2 texCoord)
 	{
-#ifdef VR
 		return (texCoord.x >= 0.5) ? 1 : 0;
-#endif  // VR
-		return 0;
 	}
 
 	/**
 	* @brief Returns an eye-stable pixel coordinate for screen-space noise.
 	*
 	* Raw packed stereo pixels hash different values in each eye. Mapping to
-	* the eye-local mono grid keeps stochastic shader work stereo-stable while
-	* flat builds return the input coordinate unchanged.
+	* the eye-local mono grid keeps stochastic shader work stereo-stable.
 	*/
 	float2 EyeStableNoiseCoord(float2 sbsPixel, float2 bufferDim)
 	{
-#ifdef VR
 		float2 stereoUV = sbsPixel / bufferDim;
 		uint eyeIndex = GetEyeIndexFromTexCoord(stereoUV);
 		float2 monoUV = ConvertFromStereoUV(stereoUV, eyeIndex);
 		return monoUV * float2(bufferDim.x * 0.5, bufferDim.y);
-#else
-		return sbsPixel;
-#endif
 	}
 
 	/**
 	* @brief Applies motion velocity to UV coordinates and reports whether the previous-frame mono UV went out of bounds.
 	*
 	* The returned UV is converted back to stereo space in VR so history reprojection stays inside the current eye.
-	* In flat mode this behaves like a normal `uv + velocity` reprojection.
 	*/
 	float2 ApplyVelocityToUV(float2 uv, float2 velocity, out bool isOutOfBounds)
 	{
@@ -168,14 +151,10 @@ namespace Stereo
 		float2 prevUVMono = Stereo::ConvertFromStereoUV(uv, eyeIndex) + velocity;
 		float2 clampedMono = prevUVMono;
 
-#ifdef VR
 		// Reject the left edge (mono.x <= 0) too, not clamp-and-sample: clamping smears a
 		// stretched history column at each eye's left/centre-seam edge on fast head turns.
 		isOutOfBounds = (prevUVMono.x >= 1.0) || (prevUVMono.x <= 0.0) || (prevUVMono.y <= 0.0) || (prevUVMono.y >= 1.0);
 		clampedMono.x = saturate(prevUVMono.x);
-#else
-		isOutOfBounds = any(prevUVMono >= 1.0) || any(prevUVMono <= 0.0);
-#endif
 
 		return Stereo::ConvertToStereoUV(clampedMono, eyeIndex);
 	}
@@ -203,8 +182,7 @@ namespace Stereo
 	*
 	* Prevents cross-neighbor UV samples from crossing the x=0.5 seam into the other eye's
 	* region of the side-by-side stereo texture. Y is not clamped; sampler address modes
-	* handle vertical out-of-bounds. In flat builds there is no seam, so X is clamped to
-	* the full [0,1] range.
+	* handle vertical out-of-bounds.
 	*
 	* @param[in] uv        Stereo UV coordinate to clamp.
 	* @param[in] eyeIndex  Eye index (0 = left [0, 0.5], 1 = right [0.5, 1]).
@@ -212,24 +190,18 @@ namespace Stereo
 	*/
 	float2 ClampToEyeUV(float2 uv, uint eyeIndex)
 	{
-#ifdef VR
 		uv.x = clamp(uv.x, eyeIndex == 0 ? 0.0f : 0.5f, eyeIndex == 0 ? 0.5f : 1.0f);
-#else
-		uv.x = saturate(uv.x);
-#endif
 		return uv;
 	}
 
 	/** Clamps a UV to texel centers within one eye for bilinear sampling. */
 	float2 ClampToEyeUV(float2 uv, uint eyeIndex, uint2 frameDim)
 	{
-#ifdef VR
 		const uint width = max(frameDim.x, 2u);
 		const uint leftWidth = width >> 1;
 		const float minCenter = eyeIndex == 0 ? 0.5f : leftWidth + 0.5f;
 		const float maxCenter = eyeIndex == 0 ? leftWidth - 0.5f : width - 0.5f;
 		uv.x = clamp(uv.x, minCenter / width, maxCenter / width);
-#endif
 		return uv;
 	}
 
@@ -260,15 +232,11 @@ namespace Stereo
 	*/
 	uint GetEyeIndexPS(float4 position, float4 offset = 0.0.xxxx)
 	{
-#	if !defined(VR)
-		uint eyeIndex = 0;
-#	else
 		float4 stereoUV;
 		stereoUV.xy = position.xy * offset.xy + offset.zw;
 		stereoUV.x = FrameBuffer::DynamicResolutionParams2.x * stereoUV.x;
 		stereoUV.x = (stereoUV.x >= 0.5);
 		uint eyeIndex = (uint)(((int)((uint)StereoEnabled)) * (int)stereoUV.x);
-#	endif
 		return eyeIndex;
 	}
 
@@ -288,10 +256,7 @@ namespace Stereo
 	*/
 	uint GetEyeIndexVS(uint instanceID = 0)
 	{
-#	ifdef VR
 		return StereoEnabled * (instanceID & 1);
-#	endif  // VR
-		return 0;
 	}
 
 	/**
@@ -308,7 +273,6 @@ namespace Stereo
 			0.0f       // CullDistance
 		};
 
-#	ifdef VR
 		bool isStereoEnabled = (StereoEnabled != 0);
 		float2 clipEdges;
 
@@ -332,7 +296,6 @@ namespace Stereo
 
 		vsout.ClipDistance = clipEdges.y;
 		vsout.CullDistance = clipEdges.x;
-#	endif  // VR
 		return vsout;
 	}
 #endif

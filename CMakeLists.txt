@@ -13,24 +13,41 @@ if(DEVBENCH_BRIDGE)
     list(APPEND VCPKG_MANIFEST_FEATURES "devbench-bridge")
 endif()
 
-set(_CSX_VERSION_DEFAULT "3.21-VR")
-if(CMAKE_BINARY_DIR MATCHES [[[/\\]build[/\\]AIO-Release$]])
-    set(_CSX_VERSION_DEFAULT "3.15-SE")
-elseif(DEFINED ENABLE_SKYRIM_VR AND NOT ENABLE_SKYRIM_VR)
-    set(_CSX_VERSION_DEFAULT "3.15-SE")
+set(_CSX_VERSION_DEFAULT "3.22-VR")
+
+# Automatic regeneration retains the previous preset. Older local caches
+# with a nonzero patch used the mapped VR line.
+if(
+    CSX_VERSION
+        STREQUAL
+        "${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}-VR"
+    AND NOT CSX_VERSION STREQUAL _CSX_VERSION_DEFAULT
+    AND NOT CSX_RELEASE_VERSION
+    AND NOT CSX_TEST_BUILD
+    AND (
+        CSX_VERSION STREQUAL _CSX_PREVIOUS_DEFAULT
+        OR (
+            NOT DEFINED _CSX_PREVIOUS_DEFAULT
+            AND CMAKE_PROJECT_VERSION_PATCH GREATER 0
+        )
+    )
+)
+    unset(CSX_VERSION CACHE)
 endif()
+set(_CSX_PREVIOUS_DEFAULT
+    "${_CSX_VERSION_DEFAULT}"
+    CACHE INTERNAL
+    "Last CSX default compatibility line."
+)
 set(CSX_VERSION
     "${_CSX_VERSION_DEFAULT}"
     CACHE STRING
     "Display version for Community Shaders Expanded."
 )
-if(NOT CSX_VERSION MATCHES [[^([0-9]+)\.([0-9]+)-(SE|VR)$]])
-    message(
-        FATAL_ERROR
-        "CSX_VERSION must use the <major>.<minor>-<SE|VR> format."
-    )
+if(NOT CSX_VERSION MATCHES [[^([0-9]+)\.([0-9]+)-VR$]])
+    message(FATAL_ERROR "CSX_VERSION must use the <major>.<minor>-VR format.")
 endif()
-set(CSX_RUNTIME "${CMAKE_MATCH_3}")
+set(CSX_RUNTIME "VR")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/ReleaseVersion.cmake")
 csx_resolve_local_version(
     "${CMAKE_CURRENT_LIST_DIR}/version/local-build.json"
@@ -189,11 +206,6 @@ option(
     OFF
 )
 option(
-    SHADER_VALIDATION_INCLUDE_NON_SHIPPED_FEATURES
-    "Stage non-shipped feature shaders for the validation-only prepare_shaders target."
-    OFF
-)
-option(
     AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES
     "Exclude feature packages hidden from user-facing feature lists from AIO and package outputs."
     OFF
@@ -203,7 +215,6 @@ set(AIO_EXCLUDED_FEATURE_PACKAGES
     CACHE STRING
     "Additional semicolon-separated feature package directories to exclude from AIO and package outputs."
 )
-set(AIO_NON_SHIPPED_FEATURE_PACKAGES "Wetness Effects")
 message("\tAuto plugin deployment: ${AUTO_PLUGIN_DEPLOYMENT}")
 message("\tZip to dist: ${ZIP_TO_DIST}")
 message("\tAIO Zip to dist: ${AIO_ZIP_TO_DIST}")
@@ -217,9 +228,6 @@ message(
 )
 message(
     "\tAdditional excluded AIO feature packages: ${AIO_EXCLUDED_FEATURE_PACKAGES}"
-)
-message(
-    "\tNon-shipped AIO feature packages: ${AIO_NON_SHIPPED_FEATURE_PACKAGES}"
 )
 
 # #######################################################################################################################
@@ -244,14 +252,6 @@ message("\tCommunity Shaders Expanded version: ${CSX_BUILD_LABEL}")
 # # Add CMake features
 # #######################################################################################################################
 include(XSEPlugin)
-
-# CommonLib resolves runtime defaults; every VR-capable DLL includes the guard.
-set(CSX_NVIDIA_BINDING_WORKAROUND
-    "${ENABLE_SKYRIM_VR}"
-    CACHE INTERNAL
-    "Include the verified NVIDIA VR binding workaround"
-    FORCE
-)
 
 # Refresh provenance immediately before every DLL compilation. This is an
 # always-run target by design: configure-time git metadata becomes stale after
@@ -298,8 +298,8 @@ add_custom_target(
         "TRACY_SUPPORT=${TRACY_SUPPORT}" --build-option
         "NVPERF_SUPPORT=${NVPERF_SUPPORT}" --build-option
         "CSX_GPU_CRASH_LOGGING=${CSX_GPU_CRASH_LOGGING}" --build-option
-        "CSX_NVIDIA_BINDING_WORKAROUND=${CSX_NVIDIA_BINDING_WORKAROUND}"
-        --build-option "ENABLE_SKYRIM_AE=${ENABLE_SKYRIM_AE}" --build-option
+        "CSX_NVIDIA_BINDING_WORKAROUND=ON" --build-option
+        "ENABLE_SKYRIM_AE=${ENABLE_SKYRIM_AE}" --build-option
         "ENABLE_SKYRIM_SE=${ENABLE_SKYRIM_SE}" --build-option
         "ENABLE_SKYRIM_VR=${ENABLE_SKYRIM_VR}" --build-option
         "MSVC_RUNTIME=${CMAKE_MSVC_RUNTIME_LIBRARY}"
@@ -393,18 +393,6 @@ foreach(_dir IN LISTS FEATURE_SHADER_DIRS)
     )
 endforeach()
 
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/extern/AntiLag2-SDK/ffx_antilag2_dx12.h")
-    message(
-        FATAL_ERROR
-        "Anti-Lag 2 SDK missing: git submodule update --init extern/AntiLag2-SDK"
-    )
-endif()
-target_include_directories(
-    ${PROJECT_NAME}
-    SYSTEM
-    PRIVATE "${CMAKE_SOURCE_DIR}/extern/AntiLag2-SDK"
-)
-
 target_include_directories(
     ${PROJECT_NAME}
     BEFORE
@@ -444,53 +432,30 @@ if(DEVBENCH_BRIDGE)
     target_link_libraries(${PROJECT_NAME} PRIVATE DevBench::API advapi32)
     target_compile_definitions(${PROJECT_NAME} PRIVATE DEVBENCH_BRIDGE_ENABLED)
 endif()
-if(CSX_NVIDIA_BINDING_WORKAROUND)
-    target_compile_definitions(
-        ${PROJECT_NAME}
-        PRIVATE CSX_NVIDIA_BINDING_WORKAROUND
-    )
-    enable_testing()
-    add_executable(
-        nvidia_binding_workaround_test
-        EXCLUDE_FROM_ALL
-        tests/nvidia_binding_workaround_test.cpp
-        src/Utils/CryptoHash.cpp
-    )
-    target_include_directories(
-        nvidia_binding_workaround_test
-        PRIVATE src ${DETOURS_INCLUDE_DIRS}
-    )
-    target_compile_features(nvidia_binding_workaround_test PRIVATE cxx_std_23)
-    target_compile_definitions(
-        nvidia_binding_workaround_test
-        PRIVATE CSX_NVIDIA_BINDING_WORKAROUND NOMINMAX
-    )
-    target_link_libraries(
-        nvidia_binding_workaround_test
-        PRIVATE
-            spdlog::spdlog
-            Microsoft::CppWinRT
-            ${DETOURS_LIBRARY}
-            bcrypt
-            d3d11
-            dxgi
-    )
-    add_test(
-        NAME NvidiaBindingWorkaround
-        COMMAND nvidia_binding_workaround_test
-    )
-    add_library(
-        nvidia_binding_workaround_disabled
-        OBJECT
-        EXCLUDE_FROM_ALL
-        src/Utils/NvidiaBindingWorkaround.cpp
-    )
-    target_include_directories(nvidia_binding_workaround_disabled PRIVATE src)
-    target_compile_features(
-        nvidia_binding_workaround_disabled
-        PRIVATE cxx_std_23
-    )
-endif()
+enable_testing()
+add_executable(
+    nvidia_binding_workaround_test
+    EXCLUDE_FROM_ALL
+    tests/nvidia_binding_workaround_test.cpp
+    src/Utils/CryptoHash.cpp
+)
+target_include_directories(
+    nvidia_binding_workaround_test
+    PRIVATE src ${DETOURS_INCLUDE_DIRS}
+)
+target_compile_features(nvidia_binding_workaround_test PRIVATE cxx_std_23)
+target_compile_definitions(nvidia_binding_workaround_test PRIVATE NOMINMAX)
+target_link_libraries(
+    nvidia_binding_workaround_test
+    PRIVATE
+        spdlog::spdlog
+        Microsoft::CppWinRT
+        ${DETOURS_LIBRARY}
+        bcrypt
+        d3d11
+        dxgi
+)
+add_test(NAME NvidiaBindingWorkaround COMMAND nvidia_binding_workaround_test)
 if(CSX_GPU_CRASH_LOGGING)
     set_property(
         SOURCE
@@ -697,12 +662,8 @@ file(
     CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/features/*
 )
-set(_ALL_FEATURE_PATHS ${FEATURE_PATHS})
 
-set(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
-    ${AIO_NON_SHIPPED_FEATURE_PACKAGES}
-    ${AIO_EXCLUDED_FEATURE_PACKAGES}
-)
+set(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE ${AIO_EXCLUDED_FEATURE_PACKAGES})
 
 if(AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES)
     file(
@@ -794,7 +755,6 @@ if(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
     list(REMOVE_DUPLICATES _AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
     set(_VISIBLE_FEATURE_PATHS)
     set(_UNMATCHED_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
-        ${AIO_NON_SHIPPED_FEATURE_PACKAGES}
         ${AIO_EXCLUDED_FEATURE_PACKAGES}
     )
     foreach(_fpath IN LISTS FEATURE_PATHS)
@@ -1288,16 +1248,14 @@ if(NOT DEFINED ENV{CommunityShadersOutputDir})
     )
 endif()
 
-# Zip base CommunityShaders and all addons as their own 7z in dist folder
+# Only the build-local staging tree is disposable. Other builds share dist.
 if(ZIP_TO_DIST)
     set(ZIP_DIR "${CMAKE_CURRENT_BINARY_DIR}/zip")
     message("Copying base CommunityShader into ${ZIP_DIR}.")
     add_custom_command(
         TARGET ${PROJECT_NAME}
         POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E remove_directory "${ZIP_DIR}"
-            ${CMAKE_SOURCE_DIR}/dist
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${ZIP_DIR}"
         COMMAND
             ${CMAKE_COMMAND} -E make_directory "${ZIP_DIR}/SKSE/Plugins"
             ${CMAKE_SOURCE_DIR}/dist
@@ -1402,19 +1360,6 @@ if(ZIP_TO_DIST)
             )
         endif()
     endforeach()
-endif()
-
-# Create a AIO zip for easier testing
-if(AIO_ZIP_TO_DIST)
-    if(NOT ZIP_TO_DIST)
-        add_custom_command(
-            TARGET ${PROJECT_NAME}
-            POST_BUILD
-            COMMAND
-                ${CMAKE_COMMAND} -E remove_directory ${CMAKE_SOURCE_DIR}/dist
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/dist
-        )
-    endif()
 endif()
 
 if(NOT DEFINED ENV{CommunityShadersOutputDir})
@@ -1595,7 +1540,7 @@ add_custom_command(
         ${CORE_SOURCES}
         ${FFX_RUNTIME_FILES}
         ${STREAMLINE_RUNTIME_FILES}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${AIO_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${AIO_DIR}" "${DIST_PATH}"
     COMMAND
         ${CMAKE_COMMAND} --install ${CMAKE_BINARY_DIR} --prefix ${AIO_DIR}
         --config $<CONFIG>
@@ -1662,6 +1607,18 @@ endif()
 
 if(BUILD_CONTROLLER_TESTS)
     enable_testing()
+    if(CMAKE_HOST_WIN32)
+        add_test(
+            NAME FidelityFXPaths
+            COMMAND
+                "${CMAKE_COMMAND}"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/Testing/FidelityFXPaths"
+                "-DCSX_FFX_SHORT_ROOT=${CSX_FFX_SHORT_ROOT}" -P
+                "${PROJECT_SOURCE_DIR}/tests/fidelityfx_paths_test.cmake"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        )
+        set_tests_properties(FidelityFXPaths PROPERTIES LABELS ControllerTests)
+    endif()
     add_test(
         NAME ShaderStaging
         COMMAND
@@ -1683,6 +1640,10 @@ if(BUILD_CONTROLLER_TESTS)
         PROPERTY BUILDSYSTEM_TARGETS
     )
 
+    function(mark_shader_compile_tests)
+        set_property(DIRECTORY APPEND PROPERTY CSX_SHADER_COMPILE_TESTS ${ARGV})
+    endfunction()
+
     add_executable(water_horizon_draw_test tests/water_horizon_draw_test.cpp)
     target_compile_features(water_horizon_draw_test PRIVATE cxx_std_20)
     target_include_directories(water_horizon_draw_test PRIVATE src)
@@ -1695,6 +1656,7 @@ if(BUILD_CONTROLLER_TESTS)
         WaterHorizonDraw
         PROPERTIES LABELS "ControllerTests;ShaderTests"
     )
+    mark_shader_compile_tests(WaterHorizonDraw)
 
     add_test(
         NAME ScreenshotApiContract
@@ -1784,6 +1746,8 @@ if(BUILD_CONTROLLER_TESTS)
         add_test(NAME ${TEST_NAME} COMMAND ${TARGET_NAME})
         set_tests_properties(${TEST_NAME} PROPERTIES LABELS "ControllerTests")
     endfunction()
+
+    include(tests/upscaling_contracts.cmake)
 
     set(_feature_control_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/feature-control"
@@ -2004,6 +1968,7 @@ if(BUILD_CONTROLLER_TESTS)
         culling_detail_test
         PRIVATE nlohmann_json::nlohmann_json
     )
+    add_controller_test(hook_target_test HookTargetOwnership tests/hook_target_test.cpp)
     add_controller_test(sun_receiver_trace_test SunReceiverTrace tests/sun_receiver_trace_test.cpp)
     target_link_libraries(sun_receiver_trace_test PRIVATE xbyak::xbyak)
     add_controller_test(sun_receiver_policy_test SunReceiverPolicy tests/sun_receiver_policy_test.cpp)
@@ -2184,6 +2149,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Utils/UI.cpp
             src/Utils/WinApi.cpp
             src/Features/Upscaling.cpp
+            src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp
             tests/extract_source_region.cmake
             src/Utils/Slider.cpp
             src/Utils/UI.h
@@ -2446,6 +2412,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/Bloom.cpp
             tests/extract_look_profiles.cmake
             tests/extract_visuals_export.cmake
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Menu.cpp
             src/TruePBR.cpp
             src/Features/DetailMapsConfig.h
@@ -2485,8 +2452,13 @@ if(BUILD_CONTROLLER_TESTS)
         OUTPUT
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
+            "${_performance_profiles_dir}/vr_profile_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
+        BYPRODUCTS
+            "${_performance_profiles_dir}/ssgi_settings.h"
+            "${_performance_profiles_dir}/ssgi_settings_json.h"
+            "${_performance_profiles_dir}/ssgi_settings_reload.h"
         COMMAND
             ${CMAKE_COMMAND} -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
             -DOUTPUT_DIRECTORY=${_performance_profiles_dir} -P
@@ -2497,7 +2469,9 @@ if(BUILD_CONTROLLER_TESTS)
             src/Menu/PerformanceTuningRenderer.cpp
             src/Features/ScreenSpaceGI.cpp
             src/Features/ScreenSpaceGI.h
+            src/Features/VR.cpp
             tests/extract_performance_profiles.cmake
+            tests/extract_ssgi_settings_reload.cmake
             tests/extract_source_region.cmake
         VERBATIM
     )
@@ -2510,6 +2484,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/SnowCover/Config.cpp
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
+            "${_performance_profiles_dir}/vr_profile_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
     )
@@ -2576,6 +2551,18 @@ if(BUILD_CONTROLLER_TESTS)
         tests/vr_fps_stabilizer_config_test.cpp
     )
     add_controller_test(
+        vr_loading_state_test
+        VRLoadingState
+        tests/vr_loading_state_test.cpp
+    )
+    target_sources(
+        vr_loading_state_test
+        PRIVATE
+            tests/vr_loading_state_peer.cpp
+            src/Features/Upscaling/VRLoadingState.cpp
+    )
+    set_tests_properties(VRLoadingState PROPERTIES TIMEOUT 15)
+    add_controller_test(
         vr_fps_stabilizer_integration_test
         VRFpsStabilizerIntegration
         tests/vr_fps_stabilizer_integration_test.cpp
@@ -2600,7 +2587,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_FILE=${_stabilizer_api_test_header}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_stabilizer_api.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp
+            src/Features/Upscaling/VRMenuPresentation.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             include/VRAPI/CSpluginapi.h
             tests/extract_stabilizer_api.cmake
         VERBATIM
@@ -2624,7 +2613,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_stabilizer_profile_editor.cmake"
         DEPENDS
             src/Menu/StabilizerPage.cpp
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             tests/extract_stabilizer_profile_editor.cmake
         VERBATIM
     )
@@ -2651,7 +2640,7 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Features/VR/StabilizerIntegration.cpp
             src/Menu/StabilizerPage.cpp
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             tests/extract_stabilizer_integration.cmake
         VERBATIM
     )
@@ -3057,6 +3046,36 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/actor_collision_traversal.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/grass_collision_candidates.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/terrain_variation_mesh.cmake")
+    set(_terrain_shadows_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-shadows"
+    )
+    set(_terrain_shadows_headers
+        "${_terrain_shadows_dir}/terrain_heightmap_members.h"
+        "${_terrain_shadows_dir}/terrain_heightmap_setup.h"
+    )
+    add_custom_command(
+        OUTPUT ${_terrain_shadows_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_shadows_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_shadows.cmake"
+        DEPENDS
+            src/Features/TerrainShadows.h
+            src/Features/TerrainShadows.cpp
+            tests/extract_terrain_shadows.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(terrain_heightmaps_test TerrainHeightmaps tests/terrain_heightmaps_test.cpp)
+    target_sources(terrain_heightmaps_test PRIVATE ${_terrain_shadows_headers})
+    target_include_directories(
+        terrain_heightmaps_test
+        PRIVATE "${_terrain_shadows_dir}"
+    )
+    set_tests_properties(
+        TerrainHeightmaps
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
     add_controller_test(
         terrain_tessellation_settings_test
         TerrainTessellationSettings
@@ -3595,7 +3614,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_ordinary_save_presentation_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_ordinary_save_presentation.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRSubmit.cpp
+            src/Features/Upscaling/VRVendorLifecycle.cpp
             tests/extract_ordinary_save_presentation.cmake
         VERBATIM
     )
@@ -3627,7 +3647,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_foveated_headset_geometry_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_headset_geometry.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Foveation/Calibration.cpp
             tests/extract_foveated_headset_geometry.cmake
         VERBATIM
     )
@@ -3660,6 +3680,20 @@ if(BUILD_CONTROLLER_TESTS)
             "${_upscaling_settings_serialization_dir}/upscaling_settings_${_name}.h"
         )
     endforeach()
+    foreach(
+        _name
+        IN
+        ITEMS
+            feature_settings_load
+            managed_feature_settings_overlay
+            presets_complete_map
+            presets_overlay
+    )
+        list(
+            APPEND _upscaling_settings_serialization_headers
+            "${_upscaling_settings_serialization_dir}/${_name}_under_test.h"
+        )
+    endforeach()
     add_custom_command(
         OUTPUT ${_upscaling_settings_serialization_headers}
         COMMAND
@@ -3667,8 +3701,12 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_settings_serialization_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_settings_serialization.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Feature.cpp
+            src/State.cpp
+            src/Presets/SettingsDomains.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling.h
+            src/Features/Upscaling/VRRenderScaleTypes.h
             tests/extract_upscaling_settings_serialization.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -3700,7 +3738,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_foveated_mask_visualization_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_mask_visualization.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Foveation/MaskVisualization.cpp
             tests/extract_foveated_mask_visualization.cmake
         VERBATIM
     )
@@ -3737,12 +3775,16 @@ if(BUILD_CONTROLLER_TESTS)
     add_custom_command(
         OUTPUT
             "${_foveated_save_reuse_test_dir}/foveated_save_reuse_under_test.h"
+            "${_foveated_save_reuse_test_dir}/foveated_prepare_region.h"
         COMMAND
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_foveated_save_reuse_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_save_reuse.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedResources.cpp
+            src/Features/Upscaling/PeripheryTAA.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/NeuralRendering/HostPasses.cpp
             tests/extract_foveated_save_reuse.cmake
         VERBATIM
     )
@@ -3751,6 +3793,7 @@ if(BUILD_CONTROLLER_TESTS)
         foveated_save_reuse_test
         PRIVATE
             "${_foveated_save_reuse_test_dir}/foveated_save_reuse_under_test.h"
+            "${_foveated_save_reuse_test_dir}/foveated_prepare_region.h"
     )
     target_include_directories(
         foveated_save_reuse_test
@@ -4086,7 +4129,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(sharpener_bindings_test PRIVATE d3d11.lib)
     include("${PROJECT_SOURCE_DIR}/tests/d3d11_shader_test.cmake")
-    add_d3d_shader_test(
+    add_d3d_test(
         terrain_tessellation_material_state_test
         TerrainTessellationMaterialState
         tests/terrain_tessellation_material_state_test.cpp
@@ -4139,30 +4182,12 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     )
     target_link_libraries(terrain_tessellation_shader_test PRIVATE dxgi.lib)
-    set_tests_properties(TerrainTessellationShader PROPERTIES TIMEOUT 600)
-    add_test(
-        NAME TerrainTessellationMaterial
-        COMMAND terrain_tessellation_shader_test --material
+    add_d3d_shader_variant(terrain_tessellation_shader_test TerrainTessellationMaterial --material)
+    add_d3d_shader_variant(
+        terrain_tessellation_shader_test TerrainTessellationPatchSurface --patch-surface
     )
-    set_tests_properties(
-        TerrainTessellationMaterial
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
-    )
-    add_test(
-        NAME TerrainTessellationPatchSurface
-        COMMAND terrain_tessellation_shader_test --patch-surface
-    )
-    set_tests_properties(
-        TerrainTessellationPatchSurface
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
-    )
-    add_test(
-        NAME TerrainTessellationCulling
-        COMMAND terrain_tessellation_shader_test --culling-only
-    )
-    set_tests_properties(
-        TerrainTessellationCulling
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
+    add_d3d_shader_variant(
+        terrain_tessellation_shader_test TerrainTessellationCulling --culling-only
     )
     add_d3d_shader_test(
         terrain_tessellation_pipeline_test
@@ -4201,15 +4226,7 @@ if(BUILD_CONTROLLER_TESTS)
         terrain_tessellation_pipeline_test
         PRIVATE nlohmann_json::nlohmann_json
     )
-    set_tests_properties(TerrainTessellationPipeline PROPERTIES TIMEOUT 600)
-    add_test(
-        NAME TerrainTessellationAsync
-        COMMAND terrain_tessellation_pipeline_test --async-only
-    )
-    set_tests_properties(
-        TerrainTessellationAsync
-        PROPERTIES TIMEOUT 60 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    )
+    add_d3d_shader_variant(terrain_tessellation_pipeline_test TerrainTessellationAsync --async-only)
     add_test(
         NAME TerrainPrewarmExport
         COMMAND
@@ -4227,7 +4244,6 @@ if(BUILD_CONTROLLER_TESTS)
     target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
     add_d3d_shader_test(terrain_blending_surface_shader_test TerrainBlendingSurfaceShader tests/terrain_blending_surface_shader_test.cpp)
-    set_tests_properties(TerrainBlendingSurfaceShader PROPERTIES TIMEOUT 180)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_controller_test(texture_path_test TexturePath tests/texture_path_test.cpp)
@@ -4265,7 +4281,6 @@ if(BUILD_CONTROLLER_TESTS)
         PROPERTIES LABELS "ControllerTests"
     )
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)
-    set_tests_properties(SkinShader PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(perlin_noise_test PerlinNoise tests/perlin_noise_test.cpp)
 
     add_d3d_shader_test(skin_transmission_test SkinTransmission tests/skin_transmission_test.cpp)
@@ -4303,7 +4318,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/fp:fast>"
     )
 
-    add_d3d_shader_test(commonlib_d3d_bridge_test CommonLibD3DBridge tests/commonlib_d3d_bridge_test.cpp)
+    add_d3d_test(commonlib_d3d_bridge_test CommonLibD3DBridge tests/commonlib_d3d_bridge_test.cpp)
     target_link_libraries(
         commonlib_d3d_bridge_test
         PRIVATE CommonLibSSE::CommonLibSSE
@@ -4333,7 +4348,6 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
     add_d3d_shader_test(detail_maps_shader_test DetailMapsShader tests/detail_maps_shader_test.cpp)
-    set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 0)
     add_controller_test(detail_maps_reload_test DetailMapsReload tests/detail_maps_reload_test.cpp)
     target_link_libraries(
         detail_maps_reload_test
@@ -4412,7 +4426,6 @@ if(BUILD_CONTROLLER_TESTS)
         downsample_stereo_shader_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(DownsampleStereoShader PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(carried_light_shadow_test CarriedLightShadow tests/carried_light_shadow_test.cpp)
     target_sources(
         carried_light_shadow_test
@@ -4422,14 +4435,12 @@ if(BUILD_CONTROLLER_TESTS)
         carried_light_shadow_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(CarriedLightShadow PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(paraboloid_sampling_test ParaboloidSampling tests/paraboloid_sampling_test.cpp)
     target_sources(paraboloid_sampling_test PRIVATE src/Utils/ShaderInclude.cpp)
     target_link_libraries(
         paraboloid_sampling_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(ParaboloidSampling PROPERTIES TIMEOUT 0)
 
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_depth.cmake")
     add_d3d_shader_test(
@@ -4442,6 +4453,10 @@ if(BUILD_CONTROLLER_TESTS)
     )
     add_controller_test(
         shadow_dispatch_bounds_test ShadowDispatchBounds tests/shadow_dispatch_bounds_test.cpp
+    )
+    include("${PROJECT_SOURCE_DIR}/tests/shadow_group_culling.cmake")
+    add_controller_test(
+        sss_dispatch_regions_test SSSDispatchRegions tests/sss_dispatch_regions_test.cpp
     )
     add_d3d_shader_test(
         sss_deferred_input_test SSSDeferredInput tests/sss_deferred_input_test.cpp
@@ -4478,18 +4493,8 @@ if(BUILD_CONTROLLER_TESTS)
         wetterness_highlights_test WetternessHighlights
         tests/wetterness_highlights_test.cpp
     )
-    set_tests_properties(WetternessHighlights PROPERTIES TIMEOUT 300)
-    add_test(
-        NAME SmoothHighlights
-        COMMAND wetterness_highlights_test --smooth-highlights-only
-    )
-    set_tests_properties(
-        SmoothHighlights
-        PROPERTIES
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-            TIMEOUT 60
-            LABELS ControllerTests
-    )
+    add_d3d_shader_variant(wetterness_highlights_test SmoothHighlights --smooth-highlights-only)
+    set_tests_properties(SmoothHighlights PROPERTIES LABELS ControllerTests)
     include("${PROJECT_SOURCE_DIR}/tests/wetterness_runtime.cmake")
     add_controller_test(
         wetterness_snow_history_test WetternessSnowHistory
@@ -4528,12 +4533,10 @@ if(BUILD_CONTROLLER_TESTS)
         wetterness_snow_melt_test WetternessSnowMelt
         tests/wetterness_snow_melt_test.cpp
     )
-    set_tests_properties(WetternessSnowMelt PROPERTIES TIMEOUT 300)
     add_d3d_shader_test(
         snow_cover_color_test SnowCoverColor tests/snow_cover_color_test.cpp
     )
-    set_tests_properties(SnowCoverColor PROPERTIES TIMEOUT 300)
-    add_d3d_shader_test(lazy_shader_test LazyShader tests/lazy_shader_test.cpp)
+    add_d3d_test(lazy_shader_test LazyShader tests/lazy_shader_test.cpp)
     target_link_libraries(
         lazy_shader_test
         PRIVATE CommonLibSSE::CommonLibSSE spdlog::spdlog windowsapp.lib
@@ -4553,7 +4556,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_menu_shader_service_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_menu_shaders.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/ResourceChecks.cpp
             tests/extract_source_region.cmake
             tests/extract_vr_menu_shaders.cmake
         VERBATIM
@@ -4586,7 +4589,6 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/vr_depth_encode.cmake")
     add_d3d_shader_test(reverse_z_depth_test ReverseZDepth tests/reverse_z_depth_test.cpp)
     target_link_libraries(reverse_z_depth_test PRIVATE windowsapp.lib)
-    set_tests_properties(ReverseZDepth PROPERTIES TIMEOUT 600)
     set(_reverse_z_state_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/reverse-z-state"
     )
@@ -4635,7 +4637,7 @@ if(BUILD_CONTROLLER_TESTS)
         reverse_z_state_test
         PRIVATE windowsapp.lib nlohmann_json::nlohmann_json
     )
-    add_d3d_shader_test(d3d_capture_hook_test D3DCaptureHook tests/d3d_capture_hook_test.cpp)
+    add_d3d_test(d3d_capture_hook_test D3DCaptureHook tests/d3d_capture_hook_test.cpp)
     target_include_directories(
         d3d_capture_hook_test
         PRIVATE "${DETOURS_INCLUDE_DIRS}"
@@ -4649,6 +4651,7 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(sun_glare_shader_test SunGlareShader tests/sun_glare_shader_test.cpp)
     add_d3d_shader_test(ssgi_radiance_shader_test SSGIRadianceShader tests/ssgi_radiance_shader_test.cpp)
     add_d3d_shader_test(ssgi_reprojection_shader_test SSGIReprojectionShader tests/ssgi_reprojection_shader_test.cpp)
+    add_d3d_shader_test(ssgi_prepass_shader_test SSGIPrepassShader tests/ssgi_prepass_shader_test.cpp)
     set(_ssgi_camera_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/ssgi-camera"
     )
@@ -4723,23 +4726,14 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(grass_batch_shader_test GrassBatchShader tests/grass_batch_shader_test.cpp)
     target_sources(grass_batch_shader_test PRIVATE src/Utils/ShaderInclude.cpp)
     target_link_libraries(grass_batch_shader_test PRIVATE spdlog::spdlog)
-    set_tests_properties(GrassBatchShader PROPERTIES TIMEOUT 180)
     add_d3d_shader_test(
         pbr_grass_shader_test
         PBRGrassShader
         tests/pbr_grass_shader_test.cpp
     )
-    set_tests_properties(PBRGrassShader PROPERTIES TIMEOUT 180)
     add_d3d_shader_test(pbr_fuzz_shader_test PBRFuzzShader tests/pbr_fuzz_shader_test.cpp)
-    set_tests_properties(PBRFuzzShader PROPERTIES TIMEOUT 180)
-    add_test(NAME GrassLODLighting COMMAND pbr_grass_shader_test --lod-lighting)
-    set_tests_properties(
-        GrassLODLighting
-        PROPERTIES
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-            TIMEOUT 180
-            LABELS ControllerTests
-    )
+    add_d3d_shader_variant(pbr_grass_shader_test GrassLODLighting --lod-lighting)
+    set_tests_properties(GrassLODLighting PROPERTIES LABELS ControllerTests)
     add_d3d_shader_test(
         ambient_balance_shader_test
         AmbientBalanceShader
@@ -4752,11 +4746,6 @@ if(BUILD_CONTROLLER_TESTS)
     )
     add_d3d_shader_test(skylighting_receiver_gpu_test SkylightingReceiverGPU tests/skylighting_receiver_gpu_test.cpp)
     target_link_libraries(skylighting_receiver_gpu_test PRIVATE dxgi.lib)
-    set_tests_properties(SkylightingReceiverGPU PROPERTIES TIMEOUT 180)
-    set_tests_properties(
-        SkylightingProbeSlice
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 30
-    )
     set(_settings_test_launcher)
     if(MSVC)
         find_program(CSX_PWSH NAMES pwsh REQUIRED)
@@ -4791,6 +4780,30 @@ if(BUILD_CONTROLLER_TESTS)
             LABELS "ControllerTests"
             ENVIRONMENT
                 "CXX=${CMAKE_CXX_COMPILER};CSX_JSON_INCLUDE=$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
+    )
+    add_test(
+        NAME ScreenSpaceShadowsStereo
+        COMMAND
+            ${_settings_test_launcher} "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/screen_space_shadows_stereo_test.py"
+    )
+    set_tests_properties(
+        ScreenSpaceShadowsStereo
+        PROPERTIES
+            LABELS "ControllerTests"
+            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
+    )
+    add_test(
+        NAME PeripheryTAADepthBorrow
+        COMMAND
+            ${_settings_test_launcher} "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/periphery_taa_depth_borrow_test.py"
+    )
+    set_tests_properties(
+        PeripheryTAADepthBorrow
+        PROPERTIES
+            LABELS "ControllerTests"
+            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
     )
     add_test(
         NAME FeatureVersionRegistry
@@ -5027,6 +5040,7 @@ if(BUILD_CONTROLLER_TESTS)
         ShaderResourceContract
         tests/shader_resource_contract_test.cpp
     )
+    set_tests_properties(ShaderResourceContract PROPERTIES TIMEOUT 180)
     set(_resource_contract_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/resource-contract"
     )
@@ -5037,6 +5051,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_resource_contract_dir}/effect_material_binding.h"
         "${_resource_contract_dir}/optional_material_binding.h"
         "${_resource_contract_dir}/effect_flags.h"
+        "${_resource_contract_dir}/pbr_displacement_query.h"
         "${_resource_contract_dir}/pbr_displacement_binding.h"
     )
     add_custom_command(
@@ -5046,7 +5061,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_resource_contract_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_shader_resource_contract.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/ResourceChecks.cpp
             src/Hooks.cpp
             src/ShaderCache.h
             src/TruePBR.cpp
@@ -5410,7 +5426,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_FILE=${_vr_recovery_contract_test_header}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_recovery_contract.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRPresentationProof.cpp
+            src/Features/Upscaling/VRRenderScaleRelatch.cpp
+            src/Features/Upscaling/VRRenderScaleTransitions.cpp
             tests/extract_vr_recovery_contract.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5446,11 +5464,13 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_vendor_texture_validation.cmake"
         DEPENDS
             src/Features/Upscaling.cpp
+            src/Features/Upscaling/Detail/ScopeExit.h
+            src/Features/Upscaling/VRVendorResources.cpp
             tests/extract_vendor_texture_validation.cmake
             tests/extract_source_region.cmake
         VERBATIM
     )
-    add_d3d_shader_test(
+    add_d3d_test(
         vendor_texture_validation_test VendorTextureValidation
         tests/vendor_texture_validation_test.cpp
     )
@@ -5485,7 +5505,10 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_relatch_drain_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_relatch_drain_controller.cmake"
         DEPENDS
-            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/VRRelatch.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/WorkFrame.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleRelatch.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleResources.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.h"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/FidelityFX.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Streamline.cpp"
@@ -5532,7 +5555,10 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_presentation_recovery_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_presentation_recovery.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Detail/VRLoading.h
+            src/Features/Upscaling/Detail/VRRelatch.h
+            src/Features/Upscaling/VRCompositor.cpp
+            src/Features/Upscaling/VRRenderScaleRecovery.cpp
             tests/extract_vr_presentation_recovery.cmake
             src/Features/Upscaling.h
             tests/extract_source_region.cmake
@@ -5545,7 +5571,9 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_sources(
         vr_presentation_recovery_test
-        PRIVATE ${_vr_presentation_recovery_test_headers}
+        PRIVATE
+            ${_vr_presentation_recovery_test_headers}
+            src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         vr_presentation_recovery_test
@@ -5569,7 +5597,11 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_relatch_promotion_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_relatch_promotion.cmake"
         DEPENDS
-            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/VRRelatch.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/WorkFrame.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleRelatch.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleResources.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRVendorLifecycle.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.h"
             tests/extract_vr_relatch_promotion.cmake
         VERBATIM
@@ -5667,7 +5699,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_render_scale_menu_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_render_scale_menu.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsUI.cpp
             tests/extract_render_scale_menu.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5701,7 +5733,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_transition_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_transition.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRRenderScalePolicy.cpp
+            src/Features/Upscaling/VRRenderScaleRelatch.cpp
+            src/Features/Upscaling/VRRenderScaleTransitions.cpp
             src/Features/Upscaling.h
             tests/extract_upscaling_transition.cmake
             tests/extract_source_region.cmake
@@ -5714,7 +5748,9 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_sources(
         upscaling_transition_test
-        PRIVATE ${_upscaling_transition_test_headers}
+        PRIVATE
+            ${_upscaling_transition_test_headers}
+            src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         upscaling_transition_test
@@ -5792,41 +5828,6 @@ if(BUILD_CONTROLLER_TESTS)
         tests/dlss_result_policy_test.cpp
     )
     target_link_libraries(dlss_result_policy_test PRIVATE Streamline)
-    set(_frame_generation_inputs_test_dir
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/frame-generation-inputs"
-    )
-    set(_frame_generation_inputs_test_headers
-        "${_frame_generation_inputs_test_dir}/frame_generation_members.h"
-        "${_frame_generation_inputs_test_dir}/frame_generation_under_test.h"
-    )
-    add_custom_command(
-        OUTPUT ${_frame_generation_inputs_test_headers}
-        COMMAND
-            "${Python3_EXECUTABLE}"
-            "${PROJECT_SOURCE_DIR}/tests/extract_frame_generation_inputs.py"
-            --source-dir "${PROJECT_SOURCE_DIR}" --output-dir
-            "${_frame_generation_inputs_test_dir}"
-        DEPENDS
-            src/Features/Upscaling.cpp
-            src/Features/Upscaling.h
-            src/Features/Upscaling/DX12SwapChain.cpp
-            tests/extract_frame_generation_inputs.py
-            tests/extract_adaptive_balance_toggle.py
-        VERBATIM
-    )
-    add_controller_test(
-        frame_generation_inputs_test
-        FrameGenerationInputs
-        tests/frame_generation_inputs_test.cpp
-    )
-    target_sources(
-        frame_generation_inputs_test
-        PRIVATE ${_frame_generation_inputs_test_headers}
-    )
-    target_include_directories(
-        frame_generation_inputs_test
-        PRIVATE "${_frame_generation_inputs_test_dir}"
-    )
     set(_forced_weather_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/forced-weather"
     )
@@ -5890,6 +5891,7 @@ if(BUILD_CONTROLLER_TESTS)
         VRSubmitTemporalSnapshot
         tests/vr_submit_temporal_snapshot_test.cpp
     )
+    include(cmake/UpscalingOwnerTests.cmake)
     add_controller_test(
         vr_submit_color_contract_test
         VRSubmitColorContract
@@ -5908,7 +5910,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_stereo_admission_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_stereo_admission.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRSubmit.cpp
             tests/extract_vr_stereo_admission.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5965,20 +5967,6 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(
         VRSubmitInputFreshnessContract
         PROPERTIES LABELS "ControllerTests"
-    )
-    add_controller_test(anti_lag2_test AntiLag2 tests/anti_lag2_test.cpp)
-    target_sources(anti_lag2_test PRIVATE src/Features/Upscaling/AntiLag2.cpp)
-    target_include_directories(
-        anti_lag2_test
-        PRIVATE "${PROJECT_SOURCE_DIR}/extern/AntiLag2-SDK"
-    )
-    target_compile_definitions(
-        anti_lag2_test
-        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-    )
-    target_link_libraries(
-        anti_lag2_test
-        PRIVATE Microsoft::DirectX-Headers dxguid
     )
     add_controller_test(
         reflex_policy_test
@@ -6110,6 +6098,8 @@ if(BUILD_CONTROLLER_TESTS)
     set(_vendor_reset_headers
         "${_vendor_reset_test_dir}/vendor_lifecycle_under_test.h"
         "${_vendor_reset_test_dir}/vendor_reset_under_test.h"
+        "${_vendor_reset_test_dir}/vendor_pending_reset_under_test.h"
+        "${_vendor_reset_test_dir}/vendor_resources_current_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_vendor_reset_headers}
@@ -6117,7 +6107,11 @@ if(BUILD_CONTROLLER_TESTS)
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_vendor_reset_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vendor_reset.cmake"
-        DEPENDS src/Features/Upscaling.cpp tests/extract_vendor_reset.cmake
+        DEPENDS
+            src/Features/Upscaling.cpp
+            src/Features/Upscaling/ResourceChecks.cpp
+            src/Features/Upscaling/VRVendorLifecycle.cpp
+            tests/extract_vendor_reset.cmake
         VERBATIM
     )
     add_controller_test(vendor_runtime_reset_test VendorRuntimeReset tests/vendor_runtime_reset_test.cpp)
@@ -6204,7 +6198,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_fsr_temporal_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_fsr_temporal_tuning.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling/FidelityFX.cpp
             src/Features/Upscaling/FidelityFX.h
             tests/extract_fsr_temporal_tuning.cmake
@@ -6253,7 +6247,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_fsr_eye_dispatch_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_fsr_eye_dispatch.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/VRSubmit.cpp
             src/Features/Upscaling.h
             src/Features/Upscaling/FidelityFX.cpp
             src/Features/Upscaling/FidelityFX.h
@@ -6459,7 +6454,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set(_stable_menu_test_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_stable_menu_test")
     set(_stable_menu_test_headers)
-    foreach(_part path snapshots proof observation)
+    foreach(_part proof observation)
         list(
             APPEND _stable_menu_test_headers
             "${_stable_menu_test_dir}/vr_stable_menu_${_part}_under_test.h"
@@ -6472,7 +6467,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_stable_menu_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_stable_menu_presentation.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRPresentationProof.cpp
+            src/Features/Upscaling/VRRenderScaleContractChecks.cpp
             src/Features/Upscaling.h
             tests/extract_vr_stable_menu_presentation.cmake
             tests/extract_source_region.cmake
@@ -6590,6 +6586,7 @@ if(BUILD_CONTROLLER_TESTS)
         shader_compile_identity_test
         PRIVATE xxHash::xxhash nlohmann_json::nlohmann_json d3dcompiler.lib
     )
+    mark_shader_compile_tests(ShaderCompileIdentity)
     add_controller_test(
         shader_source_provenance_test
         ShaderSourceProvenance
@@ -6645,6 +6642,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_light_count_dir}/light_count_collection.h"
         "${_light_count_dir}/light_count_api.h"
         "${_light_count_dir}/light_count_dispatch_start.h"
+        "${_light_count_dir}/light_count_dispatch_validation.h"
         "${_light_count_dir}/light_count_dispatch_action.h"
     )
     add_custom_command(
@@ -6680,39 +6678,6 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE DEVBENCH_BRIDGE_ENABLED
     )
     add_controller_test(light_count_production_test LightCountProduction tests/light_count_diagnostics_test.cpp)
-
-    set(_persistent_alpha_dir
-        "${CMAKE_CURRENT_BINARY_DIR}/persistent_alpha_draw_test"
-    )
-    add_custom_command(
-        OUTPUT "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
-        COMMAND
-            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
-            "-DOUTPUT_DIRECTORY=${_persistent_alpha_dir}" -P
-            "${PROJECT_SOURCE_DIR}/tests/extract_persistent_alpha_draw.cmake"
-        DEPENDS
-            src/Hooks.cpp
-            tests/extract_persistent_alpha_draw.cmake
-            tests/extract_source_region.cmake
-        VERBATIM
-    )
-    add_controller_test(persistent_alpha_draw_test PersistentAlphaDraw tests/persistent_alpha_draw_test.cpp)
-    target_sources(
-        persistent_alpha_draw_test
-        PRIVATE "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
-    )
-    target_include_directories(
-        persistent_alpha_draw_test
-        PRIVATE "${_persistent_alpha_dir}" "${DETOURS_INCLUDE_DIRS}"
-    )
-    target_link_libraries(
-        persistent_alpha_draw_test
-        PRIVATE "${DETOURS_LIBRARY}"
-    )
-    target_compile_definitions(
-        persistent_alpha_draw_test
-        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-    )
 
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_composite.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/shader_include.cmake")
@@ -6831,6 +6796,7 @@ if(BUILD_CONTROLLER_TESTS)
         tests/vr_wand_beam_test.cpp
     )
     target_link_libraries(vr_wand_beam_test PRIVATE d3dcompiler.lib)
+    mark_shader_compile_tests(VRWandBeam)
     add_d3d_shader_test(
         vr_menu_overlay_test
         VRMenuOverlay
@@ -6974,7 +6940,6 @@ if(BUILD_CONTROLLER_TESTS)
         unified_water_lod_test
         PRIVATE "${_water_lod_test_dir}"
     )
-    add_test(NAME UnifiedWaterLODAE COMMAND unified_water_lod_test AE)
     set(_reflection_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/unified-water-reflection"
     )
@@ -7037,6 +7002,7 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(AcceptedDrawService PROPERTIES TIMEOUT 30)
     include(tests/vr_menu_pointer.cmake)
     include(tests/vr_menu_layer_lifetime.cmake)
+    include(tests/vr_menu_trace_boundary.cmake)
     include(tests/menu_lookup.cmake)
     add_executable(
         preset_compatibility_test
@@ -7862,7 +7828,6 @@ if(BUILD_CONTROLLER_TESTS)
                 "${PROJECT_SOURCE_DIR}/tests"
                 "${PROJECT_SOURCE_DIR}/extern/CommonLibSSE-NG/extern/openvr/headers"
         )
-        target_compile_definitions(${_target} PRIVATE ENABLE_SKYRIM_VR)
     endforeach()
     add_controller_test(
         profiler_timing_test
@@ -7992,9 +7957,7 @@ if(BUILD_CONTROLLER_TESTS)
     get_property(_controller_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     list(REMOVE_ITEM _controller_targets ${_targets_before_controller_tests})
     # Platform workaround tests are declared before the optional controller group.
-    if(TARGET nvidia_binding_workaround_test)
-        list(APPEND _controller_targets nvidia_binding_workaround_test)
-    endif()
+    list(APPEND _controller_targets nvidia_binding_workaround_test)
     add_custom_target(controller_tests)
     foreach(_target IN LISTS _controller_targets)
         get_target_property(_type ${_target} TYPE)
@@ -8002,6 +7965,15 @@ if(BUILD_CONTROLLER_TESTS)
             add_dependencies(controller_tests ${_target})
         endif()
     endforeach()
+
+    # FXC time varies with permutation count and host load. Apply zero last
+    # so neither suite-specific limits nor CTest's default cut compilation short.
+    get_property(
+        _shader_compile_tests
+        DIRECTORY
+        PROPERTY CSX_SHADER_COMPILE_TESTS
+    )
+    set_tests_properties(${_shader_compile_tests} PROPERTIES TIMEOUT 0)
 
     # Tests own their scratch files; inherited user temp paths may be inaccessible.
     set(_controller_temp "${CMAKE_BINARY_DIR}/test-temp")

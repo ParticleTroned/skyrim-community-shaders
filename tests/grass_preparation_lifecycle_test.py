@@ -35,7 +35,6 @@ class GrassPreparationLifecycleTests(unittest.TestCase):
 #include <chrono>
 #include <future>
 #include <iostream>
-struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <mutex>
 #include <thread>

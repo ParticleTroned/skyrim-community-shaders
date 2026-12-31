@@ -44,11 +44,10 @@ namespace
 	using D3D11ShaderTest::Check;
 	using Buffer = D3D11ShaderTest::ConstantBuffer;
 
-	ComPtr<ID3DBlob> CompileCompositeShader(bool vr, bool volumetric, bool lensFlare, bool vertex)
+	ComPtr<ID3DBlob> CompileCompositeShader(bool volumetric, bool lensFlare, bool vertex)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { vertex ? "VSHADER" : "PSHADER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (volumetric)
 			defines.push_back({ "VOLUMETRIC_LIGHTING", "1" });
 		if (lensFlare)
@@ -101,7 +100,7 @@ namespace
 	struct Fixture
 	{
 		ID3D11DeviceContext* context;
-		bool volumetric, lensFlare, stereo;
+		bool volumetric, lensFlare;
 		bool depthAvailable = true;
 		UINT width, height;
 		ComPtr<ID3D11PixelShader> pixel;
@@ -113,9 +112,9 @@ namespace
 		static constexpr float4 shaftPixels[2]{ { 0.5f, 0, 0, 0 }, { 0.5f, 0, 0, 0 } };
 		static constexpr float4 flarePixels[2]{ { 0.1f, 0.2f, 0.3f, 0 }, { 0.1f, 0.2f, 0.3f, 0 } };
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool vl, bool lf, UINT width = 128, UINT height = 96,
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vl, bool lf, UINT width = 128, UINT height = 96,
 			D3D11_FILTER filter = D3D11_FILTER_MIN_MAG_MIP_POINT) :
-			context(context), volumetric(vl), lensFlare(lf), stereo(vr),
+			context(context), volumetric(vl), lensFlare(lf),
 			width(width), height(height),
 			output(device, "Output", D3D11_BIND_RENDER_TARGET, nullptr, width, height), staging(device, "Readback", 0, nullptr, width, height),
 			shafts(device, "Shafts", D3D11_BIND_SHADER_RESOURCE, width == 2 && height == 1 ? shaftPixels : nullptr, width, height),
@@ -127,12 +126,12 @@ namespace
 			std::fill(initial.begin(), initial.end(), flarePixels[0]);
 			context->UpdateSubresource(flare.resource.Get(), 0, nullptr, initial.data(), width * sizeof(float4), 0);
 			std::fill(initial.begin(), initial.end(), float4{});
-			const UINT eyeWidth = vr ? width / 2 : width;
+			const UINT eyeWidth = width / 2;
 			for (UINT y = 0; y < height; ++y)
-				for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
+				for (UINT eye = 0; eye < 2u; ++eye)
 					initial[y * width + eye * eyeWidth + eyeWidth / 2] = shaftPixels[0];
 			context->UpdateSubresource(shafts.resource.Get(), 0, nullptr, initial.data(), width * sizeof(float4), 0);
-			auto bytecode = CompileCompositeShader(vr, vl, lf, false);
+			auto bytecode = CompileCompositeShader(vl, lf, false);
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			Check(device->CreatePixelShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, pixel.GetAddressOf()));
 			Util::SetResourceName(pixel.Get(), "VolumetricTest::CompositePS");
@@ -179,10 +178,8 @@ namespace
 			const auto result = DrawPixels(authored, data, linear, gamma);
 			const UINT first = (height / 2) * width + width / 4;
 			const UINT second = first + width / 2;
-			if (stereo)
-				Require(std::abs(result[first].x - result[second].x) < 1e-5f && std::abs(result[first].y - result[second].y) < 1e-5f && std::abs(result[first].z - result[second].z) < 1e-5f, "Stereo eyes differ");
-			// The mono fixture has its shaft at the center; stereo has one per half.
-			return result[(height / 2) * width + (stereo ? width / 4 : width / 2)];
+			Require(std::abs(result[first].x - result[second].x) < 1e-5f && std::abs(result[first].y - result[second].y) < 1e-5f && std::abs(result[first].z - result[second].z) < 1e-5f, "Stereo eyes differ");
+			return result[first];
 		}
 
 		std::vector<float4> DrawPixels(float4 authored, const SharedDataCB& data, bool linear = false, float gamma = 1)
@@ -237,7 +234,7 @@ namespace
 		}
 	}
 
-	void VerifyClarity(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void VerifyClarity(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		struct Case
 		{
@@ -245,12 +242,12 @@ namespace
 			float scale;
 		};
 		for (const auto& config : { Case{ 128, 96, 1 }, Case{ 128, 96, 0.5f }, Case{ 129, 97, 1 } }) {
-			const UINT width = vr ? config.width * 2 - (config.width % 2) : config.width;
-			Fixture fixture(device, context, vr, true, false, width, config.height);
+			const UINT width = config.width * 2 - (config.width % 2);
+			Fixture fixture(device, context, true, false, width, config.height);
 			const UINT activeWidth = static_cast<UINT>(width * config.scale);
 			const UINT activeHeight = static_cast<UINT>(config.height * config.scale);
-			const UINT eyeWidth = vr ? activeWidth / 2 : activeWidth;
-			const UINT eyeCount = vr ? 2 : 1;
+			const UINT eyeWidth = activeWidth / 2;
+			const UINT eyeCount = 2;
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", float4{ config.scale, config.scale, config.scale, config.scale });
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", float4{ 1 / config.scale, 1 / config.scale, config.scale, config.scale });
 			SharedDataCB data{};
@@ -261,7 +258,7 @@ namespace
 				std::fill(pixels.begin(), pixels.end(), float4{});
 				for (UINT y = 0; y < activeHeight; ++y) {
 					for (UINT x = 0; x < activeWidth; ++x) {
-						const UINT eye = vr && x >= eyeWidth ? 1 : 0;
+						const UINT eye = x >= eyeWidth ? 1 : 0;
 						const float haze = eye == 0 ? 0.2f : 0.65f;
 						const UINT beamColumn = eye * eyeWidth + eyeWidth / 2;
 						pixels[y * width + x].x = haze + (beams && x == beamColumn ? 0.6f : 0.0f);
@@ -314,21 +311,21 @@ namespace
 		}
 	}
 
-	void VerifyClarityFiltering(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void VerifyClarityFiltering(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		const UINT width = vr ? 258 : 129;
+		const UINT width = 258;
 		constexpr UINT height = 97;
 		constexpr float scaleX = 0.725f, scaleY = 0.61f;
 		const UINT activeWidth = static_cast<UINT>(width * scaleX);
 		const UINT activeHeight = static_cast<UINT>(height * scaleY);
 		for (auto filter : { D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_FILTER_MIN_MAG_MIP_LINEAR }) {
-			Fixture fixture(device, context, vr, true, false, width, height, filter);
+			Fixture fixture(device, context, true, false, width, height, filter);
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", float4{ scaleX, scaleY, scaleX, scaleY });
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", float4{ 1 / scaleX, 1 / scaleY, scaleX, scaleX });
 			std::vector<float4> pixels(width * height, { 10, 0, 0, 0 });
 			for (UINT y = 0; y < activeHeight; ++y)
 				for (UINT x = 0; x < activeWidth; ++x)
-					pixels[y * width + x].x = vr && x >= activeWidth / 2 ? 0.65f : 0.2f;
+					pixels[y * width + x].x = x >= activeWidth / 2 ? 0.65f : 0.2f;
 			context->UpdateSubresource(fixture.shafts.resource.Get(), 0, nullptr, pixels.data(), width * sizeof(float4), 0);
 			SharedDataCB data{};
 			data.VolumetricLightingReserved = data.VolumetricLightingSaturation = 1;
@@ -340,7 +337,7 @@ namespace
 					const auto output = fixture.DrawPixels({ 1, 1, 1, 0 }, data);
 					for (UINT y = 0; y < height; ++y) {
 						for (UINT x = 0; x < width; ++x) {
-							const float haze = vr && (x + 0.5f) / width >= 0.5f ? 0.65f : 0.2f;
+							const float haze = (x + 0.5f) / width >= 0.5f ? 0.65f : 0.2f;
 							const float expected = haze * (1 - clarity);
 							if (std::abs(output[y * width + x].x - expected) >= 2e-4f)
 								std::cerr << "filter=" << filter << " x=" << x << " y=" << y << " opacity=" << opacity << " clarity=" << clarity << '\n';
@@ -352,15 +349,43 @@ namespace
 		}
 	}
 
-	void VerifySeparation(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void VerifyEmptyReceivers(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		const UINT width = vr ? 256 : 128;
+		const UINT width = 130;
+		constexpr UINT height = 49;
+		Fixture fixture(device, context, true, true, width, height, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", float4{ .725f, .61f, .725f, .61f });
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", float4{ 1 / .725f, 1 / .61f, .725f, .725f });
+		SharedDataCB data{};
+		data.VolumetricLightingClarity = { .6f, 3, 0, 0 };
+		data.VolumetricLightingOpacity = 2;
+		data.VolumetricLightingSaturation = 4;
+		data.VolumetricLightingCustomColor = { 0, 1, 0, 1 };
+		for (float raw : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			const std::vector<float4> pixels(width * height, { raw, 0, 0, 0 });
+			context->UpdateSubresource(fixture.shafts.resource.Get(), 0, nullptr, pixels.data(), width * sizeof(float4), 0);
+			for (bool linear : { false, true }) {
+				const float4 expected = linear ? float4{ std::pow(.1f, 1.6f), std::pow(.2f, 1.6f), std::pow(.3f, 1.6f), 0 } : Fixture::flarePixels[0];
+				for (float gamma : { .5f, 1.0f, 2.0f }) {
+					for (bool depthAvailable : { false, true }) {
+						fixture.depthAvailable = depthAvailable;
+						for (const auto& pixel : fixture.DrawPixels({ 2, .6f, .2f, 0 }, data, linear, gamma))
+							Expect(pixel, expected, "Empty volumetric receivers changed lens flare or retained clarity lighting");
+					}
+				}
+			}
+		}
+	}
+
+	void VerifySeparation(ID3D11Device* device, ID3D11DeviceContext* context)
+	{
+		const UINT width = 256;
 		constexpr UINT height = 96;
-		const UINT eyeWidth = vr ? width / 2 : width;
-		Fixture fixture(device, context, vr, true, false, width, height);
+		const UINT eyeWidth = width / 2;
+		Fixture fixture(device, context, true, false, width, height);
 		std::vector<float4> pixels(width * height, { 0.2f, 0, 0, 0 });
 		for (UINT y = 0; y < height; ++y)
-			for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
+			for (UINT eye = 0; eye < 2u; ++eye)
 				pixels[y * width + eye * eyeWidth + eyeWidth / 2].x = 0.8f;
 		context->UpdateSubresource(fixture.shafts.resource.Get(), 0, nullptr, pixels.data(), width * sizeof(float4), 0);
 		SharedDataCB data{};
@@ -380,7 +405,7 @@ namespace
 							const auto output = fixture.DrawPixels({ 1, 1, 1, 0 }, data, true, gamma);
 							const float h = haze * (1 - clarity);
 							const float r = VolumetricLightingTuning::ApplyOpacityCurve(ray, opacity) * intensity;
-							for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+							for (UINT eye = 0; eye < 2u; ++eye) {
 								const UINT row = height / 2 * width + eye * eyeWidth;
 								Expect(output[row + eyeWidth / 4], { h, h, h, 0 }, "Godray controls changed broad haze");
 								Expect(output[row + eyeWidth / 2], { h, h + r, h, 0 }, "Clarity and godray controls were not independent");
@@ -422,14 +447,14 @@ namespace
 			Expect(invalid[i], { pixels[i].x, pixels[i].x, pixels[i].x, 0 }, "Invalid depth did not preserve original lighting");
 	}
 
-	void VerifySilhouettes(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void VerifySilhouettes(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
-		const UINT width = vr ? 258 : 129;
+		const UINT width = 258;
 		constexpr UINT height = 97;
 		for (float scale : { 1.0f, 0.725f }) {
 			const UINT activeWidth = static_cast<UINT>(width * scale), activeHeight = static_cast<UINT>(height * scale);
-			const UINT eyeWidth = vr ? activeWidth / 2 : activeWidth;
-			Fixture fixture(device, context, vr, true, false, width, height, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+			const UINT eyeWidth = activeWidth / 2;
+			Fixture fixture(device, context, true, false, width, height, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", float4{ scale, scale, scale, scale });
 			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", float4{ 1 / scale, 1 / scale, scale, scale });
 			SharedDataCB data{};
@@ -440,7 +465,7 @@ namespace
 				std::vector<float4> light(width * height, { 10, 0, 0, 0 }), depth(width * height);
 				for (UINT y = 0; y < activeHeight; ++y) {
 					for (UINT x = 0; x < activeWidth; ++x) {
-						const UINT eye = vr && x >= eyeWidth ? 1 : 0;
+						const UINT eye = x >= eyeWidth ? 1 : 0;
 						const int localX = static_cast<int>(x - eye * eyeWidth);
 						const bool hand = std::abs(localX - static_cast<int>(eyeWidth / 2) - offset) <= 2 && y > activeHeight / 4;
 						light[y * width + x].x = hand ? 0.001f : (eye ? 0.8f : 0.3f);
@@ -455,7 +480,7 @@ namespace
 			std::vector<float4> ramp(width * height), depth(width * height, { 0.9f, 0, 0, 0 });
 			for (UINT y = 0; y < activeHeight; ++y)
 				for (UINT x = 0; x < activeWidth; ++x) {
-					const UINT eye = vr && x >= eyeWidth ? 1 : 0;
+					const UINT eye = x >= eyeWidth ? 1 : 0;
 					ramp[y * width + x].x = 0.1f + 0.5f * float(x - eye * eyeWidth) / eyeWidth;
 				}
 			context->UpdateSubresource(fixture.shafts.resource.Get(), 0, nullptr, ramp.data(), width * sizeof(float4), 0);
@@ -605,17 +630,18 @@ int main()
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()));
-		for (bool vr : { false, true }) {
-			VerifyClarity(device.Get(), context.Get(), vr);
-			VerifyClarityFiltering(device.Get(), context.Get(), vr);
-			VerifySeparation(device.Get(), context.Get(), vr);
-			VerifySilhouettes(device.Get(), context.Get(), vr);
-			std::cout << (vr ? "VR" : "SE/AE") << " separation: independent controls, moving silhouettes, fog gradients, gamma, dynamic bounds and depth fallback passed\n";
+		{
+			VerifyClarity(device.Get(), context.Get());
+			VerifyClarityFiltering(device.Get(), context.Get());
+			VerifyEmptyReceivers(device.Get(), context.Get());
+			VerifySeparation(device.Get(), context.Get());
+			VerifySilhouettes(device.Get(), context.Get());
+			std::cout << "VR separation: independent controls, moving silhouettes, fog gradients, gamma, dynamic bounds and depth fallback passed\n";
 			for (const auto mode : { std::array{ true, false }, std::array{ false, true }, std::array{ true, true } }) {
-				CompileCompositeShader(vr, mode[0], mode[1], true);
-				Fixture fixture(device.Get(), context.Get(), vr, mode[0], mode[1]);
+				CompileCompositeShader(mode[0], mode[1], true);
+				Fixture fixture(device.Get(), context.Get(), mode[0], mode[1]);
 				Verify(fixture);
-				std::cout << (vr ? "VR" : "SE/AE") << " volumetric=" << mode[0] << " flare=" << mode[1] << " passed\n";
+				std::cout << "VR volumetric=" << mode[0] << " flare=" << mode[1] << " passed\n";
 			}
 		}
 		return 0;

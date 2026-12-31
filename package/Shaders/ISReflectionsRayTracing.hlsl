@@ -16,9 +16,7 @@ struct PS_OUTPUT
 };
 
 #if defined(PSHADER)
-#	if defined(VR)
-#		include "Common/FoveatedShaderDetail.hlsli"
-#	endif
+#	include "Common/FoveatedShaderDetail.hlsli"
 
 SamplerState NormalSampler : register(s0);
 SamplerState ColorSampler : register(s1);
@@ -54,10 +52,7 @@ bool IsReflectionDepthValid(float rawDepth)
 	                              rawDepth >= 0.0 && rawDepth <= maxValidDepth;
 }
 
-#	if defined(VR)
 static const int minFoveatedIterations = 16;
-static const float kSSRFoveationDepthAgreeThreshold = 0.05f;
-static const float kSSRFoveationBackCheckThresholdPixels = 1.0f;
 
 float GetVRSSRFoveationWeight(float ssrFoveationMode, float2 eyeUv, uint eyeIndex)
 {
@@ -87,17 +82,14 @@ int GetSSRBinaryIterations(int raymarchIterations)
 	int iterationCount = (int)ceil(log2((float)raymarchIterations));
 	return min(max(iterationCount, 1), maxBinaryIterations);
 }
-#	endif
 
 /** Maps an eye-local ray sample to current-frame dynamic-resolution SBS coordinates. */
 float2 ConvertRaySample(float2 raySample, uint eyeIndex, uint2 textureDimensions)
 {
 	float2 stereoUV = Stereo::ConvertToStereoUV(raySample, eyeIndex);
 	float2 screenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(stereoUV);
-#	if defined(VR)
 	screenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, textureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 	return screenPosition;
 }
 
@@ -106,10 +98,8 @@ float2 ConvertRaySamplePrevious(float2 raySample, uint eyeIndex)
 {
 	float2 stereoUV = Stereo::ConvertToStereoUV(raySample, eyeIndex);
 	float2 screenPosition = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(stereoUV);
-#	if defined(VR)
 	screenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, AlphaTex, FrameBuffer::DynamicResolutionParams1.zw);
-#	endif
 	return screenPosition;
 }
 
@@ -119,12 +109,10 @@ float4 GetReflectionColor(
 	uint eyeIndex,
 	uint2 depthTextureDimensions,
 	uint2 normalTextureDimensions
-#	if defined(VR)
 	,
 	int raymarchIterations,
 	int binaryIterations,
 	float foveationWeight
-#	endif
 )
 {
 	if (!isfinite(SSRParams.y) || SSRParams.y <= 0.0)
@@ -132,19 +120,11 @@ float4 GetReflectionColor(
 	float3 prevRaySample;
 	float3 raySample = projPosition;
 
-#	if defined(VR)
-#		define SSR_RAYMARCH_ITERATIONS raymarchIterations
-#		define SSR_BINARY_ITERATIONS binaryIterations
-#		define SSR_FOVEATION_ALPHA_WEIGHT foveationWeight
-#	else
-#		define SSR_RAYMARCH_ITERATIONS maxIterations
-#		define SSR_BINARY_ITERATIONS maxBinaryIterations
-#		define SSR_FOVEATION_ALPHA_WEIGHT 1.0
-#	endif
+#	define SSR_RAYMARCH_ITERATIONS raymarchIterations
+#	define SSR_BINARY_ITERATIONS binaryIterations
+#	define SSR_FOVEATION_ALPHA_WEIGHT foveationWeight
 
-#	if defined(VR)
 	[loop]
-#	endif
 		for (int i = 0; i < SSR_RAYMARCH_ITERATIONS; i++)
 	{
 		prevRaySample = raySample;
@@ -167,9 +147,7 @@ float4 GetReflectionColor(
 			float depthThicknessFactor = 0.0;
 			uint hitEyeIndex = sampleEyeIndex;
 
-#	if defined(VR)
 			[loop]
-#	endif
 				for (int k = 0; k < SSR_BINARY_ITERATIONS; k++)
 			{
 				binaryRaySample = lerp(binaryMinRaySample, binaryMaxRaySample, 0.5);
@@ -204,7 +182,6 @@ float4 GetReflectionColor(
 
 			float2 uvResultScreenCenterOffset = sampleUV - 0.5;
 
-#	ifdef VR
 			float2 centerDistance = abs(uvResultScreenCenterOffset.xy * 2.0);
 
 			// Make VR fades consistent by taking the closer of the two eyes
@@ -212,9 +189,6 @@ float4 GetReflectionColor(
 			// Keep the native sample: a round trip through standard depth loses distant precision.
 			float2 otherEyeUvResultScreenCenterOffset = Stereo::ConvertMonoUVToOtherEye(float3(sampleUV, iterationRawDepth), hitEyeIndex).xy - 0.5;
 			centerDistance = min(centerDistance, abs(otherEyeUvResultScreenCenterOffset * 2.0));
-#	else
-			float2 centerDistance = abs(uvResultScreenCenterOffset.xy * 2.0);
-#	endif
 
 			// Fade out around screen edges
 			float centerDistanceFadeFactorX = smoothstep(0.0, 0.1, saturate(1.0 - centerDistance.x));
@@ -236,7 +210,6 @@ float4 GetReflectionColor(
 				positionWS.w = 1.0;
 
 				float4 rayClip = float4(binaryRaySample.xy * float2(2.0, -2.0) + float2(-1.0, 1.0), binaryRaySample.z, 1.0);
-#	if defined(VR)
 				[branch] if (finalEyeIndex != eyeIndex)
 				{
 					float4 rayPositionH = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], rayClip);
@@ -244,7 +217,6 @@ float4 GetReflectionColor(
 					fadeFactor *= ReflectionHit::Confidence(rayPositionH, hitPosition);
 				}
 				else
-#	endif
 				{
 					float rayReciprocalDepth = dot(FrameBuffer::CameraViewProjInverse[eyeIndex][3], rayClip);
 					fadeFactor *= ReflectionHit::Confidence(rayReciprocalDepth, hitReciprocalDepth, positionWS.xyz);
@@ -255,9 +227,7 @@ float4 GetReflectionColor(
 				[branch] if (NormalTex.SampleLevel(NormalSampler, ConvertRaySample(finalSampleUV, finalEyeIndex, normalTextureDimensions), 0).z > 0) return 0.0;
 
 				uint2 colorTextureDimensions = uint2(1, 1);
-#	if defined(VR)
 				ColorTex.GetDimensions(colorTextureDimensions.x, colorTextureDimensions.y);
-#	endif
 				float2 colorScreenPosition = ConvertRaySample(finalSampleUV, finalEyeIndex, colorTextureDimensions);
 				float3 color = ColorTex.SampleLevel(ColorSampler, colorScreenPosition, 0).xyz;
 
@@ -306,17 +276,12 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = Stereo::ConvertFromStereoUV(uv, eyeIndex);
 
 	float ssrFoveationWeight = 1.0;
-#	if defined(VR)
-	uint2 depthTextureDimensions;
-	DepthTex.GetDimensions(depthTextureDimensions.x, depthTextureDimensions.y);
 	uint2 normalTextureDimensions;
 	NormalTex.GetDimensions(normalTextureDimensions.x, normalTextureDimensions.y);
 	normalScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, normalTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
-		screenPosition, eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-#	endif
 
+	// Keep implicit-derivative sampling ahead of the divergent FOV gate.
 	[branch] if (NormalTex.Sample(NormalSampler, normalScreenPosition).z <= 0)
 	{
 		return psout;
@@ -324,43 +289,27 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 viewNormal = DefaultNormal;
 
+	float ssrFoveationMode = SharedData::VRFoveationModes.x;
+	[branch] if (ssrFoveationMode >= FOVEATED_SHADER_DETAIL_MODE_FEATHERED)
+	{
+		// A surface visible here can lie outside the other eye's fitted mask.
+		ssrFoveationWeight = GetVRSSRFoveationWeight(ssrFoveationMode, uv, eyeIndex);
+		[branch] if (!ShouldEvaluateVRSSR(ssrFoveationWeight))
+		{
+			return psout;
+		}
+	}
+	uint2 depthTextureDimensions;
+	DepthTex.GetDimensions(depthTextureDimensions.x, depthTextureDimensions.y);
+	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
+		screenPosition, eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
+
 	float nativeDepth = DepthTex.SampleLevel(DepthSampler, depthScreenPosition, 0).x;
 	// Synthetic far water already uses cubemap reflections and cannot supply an SSR hit.
 	[branch] if (!IsReflectionDepthValid(nativeDepth))
 	{
 		return psout;
 	}
-
-#	if defined(VR)
-	float ssrFoveationMode = SharedData::VRFoveationModes.x;
-	[branch] if (ssrFoveationMode >= FOVEATED_SHADER_DETAIL_MODE_FEATHERED)
-	{
-		float ownFoveationWeight = GetVRSSRFoveationWeight(ssrFoveationMode, uv, eyeIndex);
-		float otherFoveationWeight = ownFoveationWeight;
-		bool otherFoveationValid = false;
-		Stereo::StereoBilateralResult reprojection = Stereo::ReprojectToOtherEye(
-			Stereo::ConvertToStereoUV(uv, eyeIndex), nativeDepth, eyeIndex, float2(depthTextureDimensions));
-		[branch] if (reprojection.valid)
-		{
-			float2 otherEyeScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
-				FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(reprojection.otherStereoUV),
-				1 - eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-			float otherDepth = DepthTex.SampleLevel(DepthSampler, otherEyeScreenPosition, 0).x;
-			// Nonlinear depth alone can accept an occluder at a different distance.
-			Stereo::FinalizeStereoBlend(reprojection, Stereo::ConvertToStereoUV(uv, eyeIndex), nativeDepth, otherDepth,
-				eyeIndex, float2(depthTextureDimensions), kSSRFoveationDepthAgreeThreshold, 1.0f, kSSRFoveationBackCheckThresholdPixels);
-			otherFoveationValid = DepthOrder::IsInteriorDepth(nativeDepth, 1e-5) && DepthOrder::IsInteriorDepth(otherDepth, 1e-5) &&
-			                      reprojection.backCheckPassed && Stereo::IsReprojectionExact(reprojection, nativeDepth, otherDepth, kSSRFoveationDepthAgreeThreshold);
-			otherFoveationWeight = GetVRSSRFoveationWeight(
-				ssrFoveationMode, Stereo::ConvertFromStereoUV(reprojection.otherStereoUV, 1 - eyeIndex), 1 - eyeIndex);
-		}
-		ssrFoveationWeight = FoveatedCombineEyeWeights(ownFoveationWeight, otherFoveationWeight, otherFoveationValid);
-		[branch] if (!ShouldEvaluateVRSSR(ssrFoveationWeight))
-		{
-			return psout;
-		}
-	}
-#	endif
 
 	float4 positionVS = float4(float2(uv.x, 1.0 - uv.y) * 2.0 - 1.0, nativeDepth, 1.0);
 	positionVS = mul(FrameBuffer::CameraProjInverse[eyeIndex], positionVS);
@@ -388,7 +337,6 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 projPosition = float3(uv, nativeDepth);
 
-#	if defined(VR)
 	int raymarchIterations = maxIterations;
 	int binaryIterations = maxBinaryIterations;
 	[branch] if (ssrFoveationWeight < 0.9999)
@@ -399,9 +347,6 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Color = GetReflectionColor(
 		projReflectionDirection, projPosition, eyeIndex, depthTextureDimensions, normalTextureDimensions,
 		raymarchIterations, binaryIterations, ssrFoveationWeight);
-#	else
-	psout.Color = GetReflectionColor(projReflectionDirection, projPosition, eyeIndex, uint2(1, 1), uint2(1, 1));
-#	endif
 
 	return psout;
 }

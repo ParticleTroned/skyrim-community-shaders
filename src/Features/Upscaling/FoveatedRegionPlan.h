@@ -9,6 +9,13 @@
 
 struct FoveatedRegionPlan
 {
+	/// Require calibrated offsets before converting mask bounds to pixel coordinates.
+	[[nodiscard]] static bool IsValidMaskOffset(const float2& offset)
+	{
+		return offset.x >= FoveatedCommon::kMaskOffsetMin && offset.x <= FoveatedCommon::kMaskOffsetMax &&
+		       offset.y >= FoveatedCommon::kMaskOffsetMin && offset.y <= FoveatedCommon::kMaskOffsetMax;
+	}
+
 	static constexpr uint32_t kDefaultUnderlayHolePadding = 2u;
 	static constexpr uint32_t kDefaultPeripheryHistoryPadding = 2u;  // Covers the Catmull-Rom history footprint.
 	static constexpr uint32_t kDefaultPeripheryInputPadding = 2u;
@@ -72,7 +79,6 @@ struct FoveatedRegionPlan
 	uint32_t inputHeight = 0;
 	uint32_t outputWidthPerEye = 0;
 	uint32_t outputHeight = 0;
-	bool isVR = false;
 	float centerScale = FoveatedCommon::kCenterScaleMax;
 	float centerFeather = FoveatedCommon::kCenterFeather;
 	float centerHorizontalScale = 1.0f;
@@ -81,7 +87,7 @@ struct FoveatedRegionPlan
 
 	[[nodiscard]] bool IsValid() const
 	{
-		return eyes[0].IsValid() && (!isVR || eyes[1].IsValid());
+		return eyes[0].IsValid() && eyes[1].IsValid();
 	}
 
 	static FoveatedRegionPlan Build(
@@ -89,7 +95,6 @@ struct FoveatedRegionPlan
 		uint32_t a_inputHeight,
 		uint32_t a_outputWidthPerEye,
 		uint32_t a_outputHeight,
-		bool a_isVR,
 		float a_centerScale,
 		float a_centerFeather,
 		float a_centerHorizontalScale,
@@ -105,7 +110,6 @@ struct FoveatedRegionPlan
 		plan.inputHeight = a_inputHeight;
 		plan.outputWidthPerEye = a_outputWidthPerEye;
 		plan.outputHeight = a_outputHeight;
-		plan.isVR = a_isVR;
 		plan.centerScale = FoveatedCommon::ClampCenterScale(a_centerScale);
 		plan.centerFeather = std::isfinite(a_centerFeather) ? std::max(0.0f, a_centerFeather) : FoveatedCommon::kCenterFeather;
 		plan.centerHorizontalScale = FoveatedCommon::ClampCenterHorizontalScale(a_centerHorizontalScale);
@@ -116,8 +120,7 @@ struct FoveatedRegionPlan
 		if (!a_inputWidthPerEye || !a_inputHeight || !a_outputWidthPerEye || !a_outputHeight)
 			return plan;
 
-		const uint32_t eyeCount = a_isVR ? 2u : 1u;
-		for (uint32_t eyeIndex = 0; eyeIndex < eyeCount; ++eyeIndex) {
+		for (uint32_t eyeIndex = 0; eyeIndex < plan.eyes.size(); ++eyeIndex) {
 			auto& eye = plan.eyes[eyeIndex];
 			eye.centerOffset = a_centerOffsets[eyeIndex];
 

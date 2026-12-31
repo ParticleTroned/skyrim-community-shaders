@@ -101,30 +101,31 @@ namespace
 		W::Start(true);
 		W::BindOwner();
 		{
-			D::RootScope root(10, 1, 20, 3, -1, true);
+			D::RootScope root(10, 1, 20, 3, -1);
 			Check(D::Active() && D::Active()->clock && D::Active()->cpuStart.requested, "published an uninitialized root");
+			Check(D::Active()->batchHookAvailable, "VR capture lost the installed batch hook");
 			{
-				D::RootScope nested(10, 2, 20, 3, -1, true);
+				D::RootScope nested(10, 2, 20, 3, -1);
 			}
 			const auto unfinished = D::Take(10);
 			Check(unfinished.count == 1 && unfinished.captures[0]->ordinal == 1 && unfinished.unfinishedCaptures == 1, "writer received mutable in-flight capture or lost a finished peer");
 		}
 		Check(!D::Active(), "root did not restore inactive state");
 		{
-			D::RootScope root(11, 1, 20, 3, -1, true);
+			D::RootScope root(11, 1, 20, 3, -1);
 			W::enabled.store(false);
 		}
 		W::enabled.store(true);
 		const auto stopped = D::Take(11);
 		Check(stopped.count == 1 && stopped.captures[0]->finished && stopped.captures[0]->completed && !stopped.captures[0]->collectionComplete, "stop during engine call claimed complete collection");
 		for (size_t i = 0; i < D::kMaximumCaptures; ++i) {
-			D::RootScope root(12, 1, 20, 3, -1, true);
+			D::RootScope root(12, 1, 20, 3, -1);
 		}
 		D::Capture parent;
 		{
 			D::Activation parentScope(&parent);
 			{
-				D::RootScope omitted(12, 1, 20, 3, -1, true);
+				D::RootScope omitted(12, 1, 20, 3, -1);
 				Check(!D::Active(), "omitted nested root leaked observations to its parent");
 			}
 			Check(D::Active() == &parent, "omitted root did not restore its parent");
@@ -132,7 +133,7 @@ namespace
 		const auto bounded = D::Take(12);
 		Check(bounded.count == D::kMaximumCaptures && bounded.omitted == 1, "root overflow lost availability");
 		try {
-			D::RootScope unwinding(13, 1, 20, 3, -1, true);
+			D::RootScope unwinding(13, 1, 20, 3, -1);
 			throw std::runtime_error("engine failed");
 		} catch (const std::runtime_error&) {}
 		const auto unwound = D::Take(13);

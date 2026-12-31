@@ -33,6 +33,13 @@ namespace Util
 			Flags flags;
 			std::vector<CacheInvalidation::CacheMismatch> cacheMismatches;
 			std::vector<CacheInvalidation::CacheMismatch> previousCacheMismatches;
+
+			/** @brief Only a held feature selection can be accepted as a rebuild. */
+			bool CanAcceptRebuild() const
+			{
+				return flags.diskCacheHeld && !flags.featureSetChanged && !flags.featureSetRevertPending &&
+				       CacheInvalidation::OnlyEnabledFlips(cacheMismatches);
+			}
 		};
 
 		/** @brief Read one coherent flag set without locking or copying lists. */

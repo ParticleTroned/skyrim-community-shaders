@@ -253,9 +253,6 @@ namespace CSX::ProfilerRecording::Report
 						{ "jump", Field(frame, cpu ? "cpuJump" : "gpuJump") }, { "capExceeded", Field(frame, cpu ? "cpuCapExceeded" : "gpuCapExceeded") } };
 					AddSample(model, incident, domain, Field(frame, cpu ? "cpuSelfMs" : "gpuSelfMs"), detection, qpc, engineFrame);
 				}
-				const auto& flat = Field(frame, "flat");
-				if (Flag(Field(flat, "accepted")))
-					AddSample(model, incident, domain + 2, Field(flat, cpu ? "cpuMs" : "gpuMs"), Field(flat, cpu ? "cpuDetection" : "gpuDetection"), qpc, Identity(Field(flat, "presentId")), nullptr, Field(flat, "epoch"));
 			}
 			const auto& native = Field(frame, "native");
 			const auto& observations = Field(native, "frames");

@@ -1,21 +1,21 @@
 #include "Utils/NvidiaBindingWorkaround.h"
 
-#ifdef CSX_NVIDIA_BINDING_WORKAROUND
-#	include "Utils/NvidiaBindingWorkaroundPolicy.h"
-#	include "Utils/CryptoHash.h"
-#	include "Utils/VirtualFunctionHook.h"
-#	include <Windows.h>
-#	include <TlHelp32.h>
-#	include <detours/detours.h>
-#	include <winrt/base.h>
-#	include <array>
-#	include <atomic>
-#	include <cstring>
-#	include <memory>
-#	include <span>
-#	include <type_traits>
-#	include <utility>
-#	include <vector>
+#include "Utils/CryptoHash.h"
+#include "Utils/NvidiaBindingWorkaroundPolicy.h"
+#include "Utils/VirtualFunctionHook.h"
+#include <Windows.h>
+
+#include <TlHelp32.h>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <detours/detours.h>
+#include <memory>
+#include <span>
+#include <type_traits>
+#include <utility>
+#include <vector>
+#include <winrt/base.h>
 
 namespace Util::NvidiaBindingWorkaround
 {
@@ -203,7 +203,7 @@ namespace Util::NvidiaBindingWorkaround
 			return result;
 		}
 
-#	include "Utils/NvidiaBindingWorkaroundInstall.inl"
+#include "Utils/NvidiaBindingWorkaroundInstall.inl"
 	}
 
 	void Disable(const char* reason) noexcept
@@ -248,4 +248,3 @@ namespace Util::NvidiaBindingWorkaround
 		Disable("initialization_exception");
 	}
 }
-#endif

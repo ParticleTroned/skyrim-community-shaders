@@ -14,10 +14,38 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace Util::CacheInvalidation
 {
+	enum class CacheInfoFailure
+	{
+		ColdStart,
+		MissingMetadata,
+		Unreadable
+	};
+
+	/** Only a missing or empty loose cache can start without a compatibility check. */
+	inline CacheInfoFailure ClassifyCacheInfoFailure(const std::filesystem::path& cacheRoot)
+	{
+		namespace fs = std::filesystem;
+		std::error_code error;
+		if (fs::symlink_status(cacheRoot / L"Info.ini", error).type() != fs::file_type::not_found)
+			return CacheInfoFailure::Unreadable;
+
+		const auto root = fs::symlink_status(cacheRoot, error);
+		if (root.type() == fs::file_type::not_found)
+			return CacheInfoFailure::ColdStart;
+		if (!fs::is_directory(root))
+			return CacheInfoFailure::Unreadable;
+
+		const bool empty = fs::is_empty(cacheRoot, error);
+		if (error)
+			return CacheInfoFailure::Unreadable;
+		return empty ? CacheInfoFailure::ColdStart : CacheInfoFailure::MissingMetadata;
+	}
+
 	struct CacheMismatch
 	{
 		enum class Kind
@@ -34,6 +62,15 @@ namespace Util::CacheInvalidation
 		std::string detail;
 		bool nowPresent = false;
 	};
+
+	inline bool OnlyEnabledFlips(const std::vector<CacheMismatch>& mismatches)
+	{
+		if (mismatches.empty())
+			return false;
+		return std::ranges::all_of(mismatches, [](const CacheMismatch& mismatch) {
+			return mismatch.kind == CacheMismatch::Kind::EnabledFlip;
+		});
+	}
 
 	struct FeatureState
 	{
@@ -71,9 +108,11 @@ namespace Util::CacheInvalidation
 		(void)currentPluginVersion;
 		(void)cachedPluginVersion;
 
-		if (!cachedShaderAbi) {
-			mismatches.push_back({ CacheMismatch::Kind::ShaderAbi, "ShaderABI", "Shader cache ABI", "no shader cache ABI found in cache" });
-		} else if (*cachedShaderAbi != currentShaderAbi) {
+		if (!cachedShaderAbi || cachedShaderAbi->empty()) {
+			// Without a cache contract, absent feature records cannot establish a change.
+			return { { CacheMismatch::Kind::ShaderAbi, "ShaderABI", "Shader cache ABI", "no shader cache ABI found in cache" } };
+		}
+		if (*cachedShaderAbi != currentShaderAbi) {
 			mismatches.push_back({ CacheMismatch::Kind::ShaderAbi, "ShaderABI", "Shader cache ABI",
 				std::format("contract changed (current: {}, cached: {})", currentShaderAbi, *cachedShaderAbi) });
 		}

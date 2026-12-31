@@ -44,11 +44,14 @@ namespace
 		return entries;
 	}
 
-	void MigrateShadowCullingOverride(json& layer, std::string_view feature)
+	void MigrateOverrideSettings(json& layer, std::string_view feature)
 	{
 		if (feature.empty() || feature == "Global") {
+			SettingsMigrations::MigrateWetternessRootLayer(layer);
 			if (auto lightLimitFix = layer.find("Light Limit Fix"); lightLimitFix != layer.end())
 				LightLimitFixDetail::ShadowCulling::MigrateLegacyOverride(*lightLimitFix);
+		} else if (feature == "Wetterness") {
+			SettingsMigrations::MigrateWetternessSettings(layer);
 		} else if (feature == "LightLimitFix") {
 			LightLimitFixDetail::ShadowCulling::MigrateLegacyOverride(layer);
 		}
@@ -630,7 +633,7 @@ std::unique_ptr<SettingsOverrideManager::OverrideInfo> SettingsOverrideManager::
 		if (overrideInfo->overrideData.contains("_metadata")) {
 			overrideInfo->overrideData.erase("_metadata");
 		}
-		MigrateShadowCullingOverride(overrideInfo->overrideData, overrideInfo->featureName);
+		MigrateOverrideSettings(overrideInfo->overrideData, overrideInfo->featureName);
 
 		if (overrideInfo->isGlobal) {
 			if (SettingsMigrations::MigrateAdaptiveBalanceRootLayer(overrideInfo->overrideData, true))
@@ -1120,7 +1123,7 @@ bool SettingsOverrideManager::LoadUserOverride(const std::string& featureName, j
 		const auto result = ReadUserSettingsLayer(GetUserOverridesDirectory() / (a_sourceFeature + ".user.json"), o_userJson, error);
 		if (result == Util::FileHelpers::JsonFileReadResult::Success) {
 			try {
-				MigrateShadowCullingOverride(o_userJson, a_sourceFeature);
+				MigrateOverrideSettings(o_userJson, a_sourceFeature);
 				return true;
 			} catch (const std::exception& exception) {
 				logger::warn("Cannot migrate user settings for {}: {}", a_sourceFeature, exception.what());

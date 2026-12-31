@@ -110,7 +110,7 @@ namespace
 	// 1) PS slot 17 override: bind TB-selected depth SRV for OBB depth reads; prevents occlusion instability / mesh popping.
 	// 2) PS slot 2 override: bind TB-selected depth SRV for shadowmask reads; prevents unstable/moving ground shadow imprint, and dark overlay style artifacts.
 	// 3) OM depth override: force DepthFunc=ALWAYS only on descriptor 0x1062002; mitigate shadowmask ground artifacts caused by failed depth testing in 0x1062002.
-	// All override paths below are gated by IsEngineHookFeatureGateSatisfied and all are VR-specific at runtime (isVR, gateSatisfied).
+	// All override paths below are gated by IsEngineHookFeatureGateSatisfied and apply to the VR depth-culling path.
 	// Diagnostic builds in Developer Mode log hook snapshots and fallback activate/reset events.
 	// Fallbacks: caller fallback is in ShouldAllowCallerWithFallback(...) (2 and 3 widen after 5 rejects and collapse on first allowlisted hit), SRV-source fallback is in Util::GetCurrentSceneDepthSRV(...).
 	// Pixel descriptors:
@@ -123,9 +123,9 @@ namespace
 	// Ownership:
 	// - Shared slot2 + depth-override callers: 0x1351AD4, 0xDBDD68
 	// - Depth-override-only caller: 0x1349B7F
-	const uint32_t kCallerRvaSlot2AndDepthOverrideA = static_cast<uint32_t>(REL::Relocate(0u, 0u, 0x1351AD4u));
-	const uint32_t kCallerRvaSlot2AndDepthOverrideB = static_cast<uint32_t>(REL::Relocate(0u, 0u, 0xDBDD68u));
-	const uint32_t kCallerRvaDepthOverrideOnly = static_cast<uint32_t>(REL::Relocate(0u, 0u, 0x1349B7Fu));
+	constexpr uint32_t kCallerRvaSlot2AndDepthOverrideA = 0x1351AD4u;
+	constexpr uint32_t kCallerRvaSlot2AndDepthOverrideB = 0xDBDD68u;
+	constexpr uint32_t kCallerRvaDepthOverrideOnly = 0x1349B7Fu;
 
 	// Slot2 rewrite allowlist (PS slot 2 = shadowmask depth SRV override path).
 	// Includes only callsites validated for shadowmask slot2 rebinding.
@@ -192,7 +192,7 @@ namespace
 	bool ShouldUseBlendedDepthSRV()
 	{
 		auto& vr = globals::features::vr;
-		return !globals::game::isVR || !vr.gDepthBufferCulling || !*vr.gDepthBufferCulling;
+		return !vr.gDepthBufferCulling || !*vr.gDepthBufferCulling;
 	}
 
 	bool IsShadowmaskDepthDescriptorWhitelisted(const uint32_t a_descriptor)
@@ -310,7 +310,7 @@ namespace
 
 	bool IsEngineHookFeatureGateSatisfied(const TerrainBlending& a_singleton)
 	{
-		if (!globals::game::isVR || !a_singleton.loaded || !a_singleton.settings.Enabled) {
+		if (!a_singleton.loaded || !a_singleton.settings.Enabled) {
 			return false;
 		}
 

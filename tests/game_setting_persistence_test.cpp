@@ -72,6 +72,16 @@ namespace RE
 	{};
 }
 
+namespace globals
+{
+	struct StartupState
+	{
+		bool complete = false;
+		bool IsStartupMenuInitializationComplete() const { return complete; }
+	} startupState;
+	auto* state = &startupState;
+}
+
 namespace globals::game
 {
 	inline RE::INISettingCollection* iniSettingCollection = nullptr;
@@ -105,15 +115,6 @@ namespace REL
 }
 
 #include "game_setting_persistence_under_test.h"
-
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = true;
-		static bool IsVR() { return vr; }
-	};
-}
 
 namespace Util
 {
@@ -250,6 +251,9 @@ namespace
 		Check(silhouette.data.b && detail.data.b, "First startup must enable reflection defaults");
 		silhouette.data.b = false;
 		cubemaps.OnSettingsSaved();
+		Check(!std::filesystem::exists(iniPath), "Startup must not persist temporary reflection values");
+		globals::state->complete = true;
+		cubemaps.OnSettingsSaved();
 		Check(std::filesystem::is_regular_file(iniPath), "Save must create the missing directory and INI");
 		silhouette.data.b = true;
 		detail.data.b = false;
@@ -355,36 +359,29 @@ namespace
 		globals::game::iniSettingCollection = nullptr;
 		globals::game::iniPrefSettingCollection = nullptr;
 		ExpectFailure([&] { Util::SaveGameSettings(settings); });
-		REL::Module::vr = false;
-		cubemaps.OnSettingsSaved();
-		cubemaps.LoadSettings(config);
-		cubemaps.DataLoaded();
 
-		for (const bool vr : { false, true }) {
-			REL::Module::vr = vr;
-			DynamicCubemaps cachePolicy;
-			json changed;
-			changed.EnabledSSR = 0;
-			cachePolicy.LoadSettings(changed);
-			Check(!cachePolicy.recompileFlag, "Startup settings must retain the release cache");
-			cachePolicy.RestoreDefaultSettings();
-			Check(!cachePolicy.recompileFlag, "Startup defaults must retain the release cache");
-			cachePolicy.shaderSettingsInitialized = true;
-			changed.EnabledSSR = 2;
-			changed.CubemapResolution = 256;
-			cachePolicy.LoadSettings(changed);
-			Check(!cachePolicy.recompileFlag, "Unchanged SSR defines must preserve shaders");
-			cachePolicy.RestoreDefaultSettings();
-			Check(!cachePolicy.recompileFlag, "Unchanged default SSR must preserve shaders");
-			changed.EnabledSSR = 0;
-			cachePolicy.LoadSettings(changed);
-			Check(cachePolicy.recompileFlag, "An SSR define change must invalidate shaders");
-			cachePolicy.LoadSettings(changed);
-			Check(cachePolicy.recompileFlag, "An unchanged reload must preserve pending invalidation");
-			cachePolicy.recompileFlag = false;
-			cachePolicy.RestoreDefaultSettings();
-			Check(cachePolicy.recompileFlag, "Restoring a different SSR default must invalidate shaders");
-		}
+		DynamicCubemaps cachePolicy;
+		json changed;
+		changed.EnabledSSR = 0;
+		cachePolicy.LoadSettings(changed);
+		Check(!cachePolicy.recompileFlag, "Startup settings must retain the release cache");
+		cachePolicy.RestoreDefaultSettings();
+		Check(!cachePolicy.recompileFlag, "Startup defaults must retain the release cache");
+		cachePolicy.shaderSettingsInitialized = true;
+		changed.EnabledSSR = 2;
+		changed.CubemapResolution = 256;
+		cachePolicy.LoadSettings(changed);
+		Check(!cachePolicy.recompileFlag, "Unchanged SSR defines must preserve shaders");
+		cachePolicy.RestoreDefaultSettings();
+		Check(!cachePolicy.recompileFlag, "Unchanged default SSR must preserve shaders");
+		changed.EnabledSSR = 0;
+		cachePolicy.LoadSettings(changed);
+		Check(cachePolicy.recompileFlag, "An SSR define change must invalidate shaders");
+		cachePolicy.LoadSettings(changed);
+		Check(cachePolicy.recompileFlag, "An unchanged reload must preserve pending invalidation");
+		cachePolicy.recompileFlag = false;
+		cachePolicy.RestoreDefaultSettings();
+		Check(cachePolicy.recompileFlag, "Restoring a different SSR default must invalidate shaders");
 	}
 }
 

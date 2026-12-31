@@ -321,9 +321,7 @@ namespace CSPluginAPI
 		const uint32_t qualityMode = detail::UpscalePresetToQualityMode(preset);
 		const auto upscaleMethod = detail::GetLegacyDLSSPreferredUpscaleMethod(upscaling);
 		const bool renderScaleModeEnabled =
-			globals::game::isVR ? upscaling.GetVRRenderScaleModePreference() :
-				upscaling.IsRenderScaleModeRequested() &&
-					Upscaling::GetQualityModeResolutionScale(qualityMode) < 0.99f;
+			upscaling.GetVRRenderScaleModePreference();
 		upscaling.ApplyCSMenuUpscalingTransition(
 			upscaleMethod,
 			renderScaleModeEnabled,
@@ -361,7 +359,7 @@ namespace CSPluginAPI
 		auto& upscaling = globals::features::upscaling;
 		const uint32_t dlssPreset = static_cast<uint32_t>(profile);
 		const auto upscaleMethod = detail::GetLegacyDLSSPreferredUpscaleMethod(upscaling);
-		const bool stageVRDLSSProfileChange = globals::game::isVR && upscaleMethod == Upscaling::UpscaleMethod::kDLSS;
+		const bool stageVRDLSSProfileChange = upscaleMethod == Upscaling::UpscaleMethod::kDLSS;
 
 		if (stageVRDLSSProfileChange) {
 			upscaling.ApplyCSMenuUpscalingTransition(
@@ -464,8 +462,7 @@ namespace CSPluginAPI
 		auto& upscaling = globals::features::upscaling;
 		upscaling.ApplyCSMenuUpscalingTransition(
 			detail::ToInternalUpscaleMethod(method),
-			globals::game::isVR ? upscaling.GetVRRenderScaleModePreference() :
-				upscaling.IsRenderScaleModeRequested(),
+			upscaling.GetVRRenderScaleModePreference(),
 			upscaling.GetEffectiveDLSSQualityMode(),
 			upscaling.GetEffectiveDLSSPreset(),
 			"CSX API upscaler method change",

@@ -9,7 +9,6 @@
 #include "Features/AdaptiveBrightness.h"
 #include "Features/NeuralRenderingFeature.h"
 #include "Features/ScreenSpaceGI.h"
-#include "Features/UnifiedWaterSettingsMigration.h"
 #include "Features/Upscaling.h"
 #include "Features/Upscaling/NeuralRendering/Runtime.h"
 #include "Globals.h"
@@ -87,8 +86,7 @@ namespace Presets
 						throw std::runtime_error("Invalid personal edits for " + feature);
 					if (!schemas.contains(feature) || schemas.at(feature).empty())
 						return;
-					if (feature == "UnifiedWater")
-						UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
+					MigrateVisualPatch(feature, values);
 					std::string error;
 					if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature))
 						throw std::runtime_error(error);

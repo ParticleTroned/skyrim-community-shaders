@@ -49,7 +49,7 @@ namespace GrassRuntime
 	private:
 		static volatile uint32_t& Word()
 		{
-			static REL::Relocation<volatile uint32_t*> word{ REL::VariantID(524610, 411250, 0x317C990) };
+			static REL::Relocation<volatile uint32_t*> word{ REL::Offset(0x317C990) };
 			return *word;
 		}
 	};
@@ -77,48 +77,35 @@ namespace GrassRuntime
 	{
 		return requiredBytes && requiredBytes == uint32_t(buffer.byteWidth);
 	}
-	/** @brief Native grass fields follow the runtime-sized lighting property. */
-	struct PropertyData
-	{
-		RE::BSTArray<float> fadeAlphas;
-		std::uint64_t unknown18;
-		RE::BSGraphics::TextureAddressMode clampMode;
-		float wavePeriod;
-		std::uint32_t windTimer;
-		std::uint32_t unknown2C;
-		RE::BSRenderPass* depthPass;
-		RE::BSShaderPropertyLightData lightData;
-		RE::BSShaderProperty::RenderPassArray shadowPasses;
-	};
+	using PropertyData = RE::BSGrassShaderProperty::GRASS_RUNTIME_DATA;
 	static_assert(offsetof(PropertyData, wavePeriod) == 0x24);
 	static_assert(offsetof(PropertyData, windTimer) == 0x28);
-	static_assert(offsetof(PropertyData, lightData) == 0x38);
+	static_assert(offsetof(PropertyData, grassLightData) == 0x38);
 	static_assert(sizeof(PropertyData) == 0x70);
 
 	/** @brief Match persistent grouping state; animation comes from current native draw constants. */
 	inline bool MatchesPersistentProperty(const PropertyData& live, float wavePeriod,
 		std::uint32_t lightMask, std::span<RE::BSLight* const> lights)
 	{
-		return live.wavePeriod == wavePeriod && live.lightData.activeLightMask == lightMask &&
-		       std::equal(lights.begin(), lights.end(), live.lightData.lights.begin(), live.lightData.lights.end());
+		return live.wavePeriod == wavePeriod && live.grassLightData.activeLightMask == lightMask &&
+		       std::equal(lights.begin(), lights.end(), live.grassLightData.lights.begin(), live.grassLightData.lights.end());
 	}
 
-	/** @brief Read the native SE/AE or VR tail without assuming the universal C++ layout. */
-	inline PropertyData& GetPropertyData(RE::BSGrassShaderProperty* property, bool vr)
+	/** @brief Match the native grass payload immediately after the lighting property. */
+	inline PropertyData& GetPropertyData(RE::BSGrassShaderProperty* property)
 	{
-		return REL::RelocateMemberIf<PropertyData>(vr, property,
-			RE::BSLightingShaderProperty::kSizeVR, RE::BSLightingShaderProperty::kSizeFlat);
+		return property->GetGrassRuntimeData();
 	}
-	inline const PropertyData& GetPropertyData(const RE::BSGrassShaderProperty* property, bool vr)
+	inline const PropertyData& GetPropertyData(const RE::BSGrassShaderProperty* property)
 	{
-		return GetPropertyData(const_cast<RE::BSGrassShaderProperty*>(property), vr);
+		return property->GetGrassRuntimeData();
 	}
 
 	/** @brief Preserve native wind history; an optional raw phase restores the original draw's previous-wind constant. */
 	inline void PrepareGeometryWithoutAdvancingWind(RE::BSShader* shader, RE::BSRenderPass* pass,
-		uint32_t flags, SetupGeometry setup, bool vr, std::optional<uint32_t> previousWind = std::nullopt)
+		uint32_t flags, SetupGeometry setup, std::optional<uint32_t> previousWind = std::nullopt)
 	{
-		auto& data = GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty), vr);
+		auto& data = GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(pass->shaderProperty));
 		const auto saved = data.windTimer;
 		const SKSE::stl::scope_exit restore([&]() noexcept { data.windTimer = saved; });
 		if (previousWind)

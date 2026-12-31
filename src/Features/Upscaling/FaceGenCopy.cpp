@@ -75,9 +75,9 @@ namespace
 			if (!source)
 				return FailCopy(CopyFailure::MissingSource, "missing source render target");
 
-			// The manager is stored inline; VR records have a larger stride than flat records.
-			static REL::Relocation<std::uintptr_t> manager{ REL::RelocationID(524970, 411451) };
-			const std::size_t stride = globals::game::isVR ? 0x28 : sizeof(RE::BSGraphics::RenderTargetProperties);
+			// The manager is stored inline.
+			static REL::Relocation<std::uintptr_t> manager{ REL::ID(524970) };
+			const std::size_t stride = 0x28;
 			TextureDimensions dimensions{};
 			std::memcpy(&dimensions, reinterpret_cast<const void*>(manager.address() + static_cast<std::size_t>(a_target) * stride), sizeof(dimensions));
 			D3D11_TEXTURE2D_DESC sourceDesc{};
@@ -86,7 +86,7 @@ namespace
 				return FailCopy(CopyFailure::IncompatibleSource, "source does not match the FaceGen copy dimensions or format");
 
 			using CreateTexture = RE::NiTexture::RendererData*(RE::BSGraphics::Renderer*, std::uint32_t, std::uint32_t, const void*, D3D11_USAGE, DXGI_FORMAT, bool);
-			static REL::Relocation<CreateTexture> createTexture{ REL::VariantID(75511, 77303, 0xDBFCF0) };
+			static REL::Relocation<CreateTexture> createTexture{ REL::Offset(0xDBFCF0) };
 			std::unique_ptr<RE::NiTexture::RendererData, RendererDataDeleter> texture{
 				createTexture(a_renderer, dimensions.width, dimensions.height, nullptr, a_usage, DXGI_FORMAT_R8G8B8A8_UNORM, false)
 			};
@@ -113,13 +113,12 @@ namespace
 
 void UpscalingFaceGen::Install(std::uintptr_t a_updateFunction)
 {
-	if (REL::Module::IsVR() && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
+	if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 		logger::warn("[Upscaling] FaceGen copy guard not installed: unsupported VR runtime");
 		return;
 	}
-	const bool modernAE = REL::Module::IsAE() && REL::Module::get().version() >= REL::Version(1, 7, 99, 0);
-	const std::size_t offset = REL::Module::IsAE() ? (modernAE ? 0x19E : 0x187) : 0x119;
-	const auto expectedTarget = REL::VariantID(75524, 77318, 0xDC08A0).address();
+	const std::size_t offset = 0x119;
+	const auto expectedTarget = REL::Offset(0xDC08A0).address();
 	const auto text = REL::Module::get().segment(REL::Segment::textx);
 	const auto contains = [&text](std::uintptr_t a_address, std::size_t a_size) {
 		return a_address >= text.address() && a_address - text.address() <= text.size() &&

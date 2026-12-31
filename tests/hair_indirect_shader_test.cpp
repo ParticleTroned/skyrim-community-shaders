@@ -84,13 +84,12 @@ namespace
 		std::unique_ptr<ConstantBuffer> settings, inputs;
 		UINT shiftSlot;
 
-		Fixture(ID3D11Device* device, bool vr)
+		Fixture(ID3D11Device* device)
 		{
 			Includes includes;
 			const auto sampleCount = std::to_string(geometries.size());
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "HAIR", "1" }, { "CS_HAIR", "1" }, { "SAMPLE_COUNT", sampleCount.c_str() } };
-			if (vr)
-				defines.push_back({ "VR", "1" });
+			defines.push_back({ "VR", "1" });
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> code, errors;
 			const auto result = D3DCompileFromFile(HAIR_INDIRECT_TEST_SHADER, defines.data(), &includes, "main", "cs_5_0",
@@ -200,8 +199,8 @@ int main()
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
 		unsigned cases = 0;
-		for (bool vr : { false, true }) {
-			Fixture fixture(device.Get(), vr);
+		{
+			Fixture fixture(device.Get());
 			for (uint32_t enabled : { 0u, 1u })
 				for (uint32_t mode : { 0u, 1u })
 					for (float shift : { -1.0f, 0.0f, 0.35f, 0.5f, 0.62f, 1.0f }) {
@@ -209,7 +208,7 @@ int main()
 						cases += static_cast<unsigned>(geometries.size());
 					}
 		}
-		std::cout << "PASS: " << cases << " hair indirect cases (SE/AE/VR, both models, disabled paths, frontal/axial views, tangent shift)\n";
+		std::cout << "PASS: " << cases << " hair indirect cases (VR, both models, disabled paths, frontal/axial views, tangent shift)\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

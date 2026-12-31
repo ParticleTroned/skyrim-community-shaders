@@ -164,6 +164,34 @@ namespace
 			throw std::runtime_error("Settings JSON contains duplicate object keys");
 		return parsed;
 	}
+
+	std::string ReadSettingsBytes(const std::filesystem::path& source)
+	{
+		constexpr size_t limit = 16 * 1024 * 1024;
+		std::ifstream input(source, std::ios::binary);
+		if (!input.is_open())
+			throw std::runtime_error("Could not read the settings source or backup.");
+		std::string bytes;
+		std::array<char, 4096> chunk;
+		while (input) {
+			input.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+			const auto count = static_cast<size_t>(input.gcount());
+			if (count > limit - bytes.size())
+				throw std::runtime_error("Settings exceed the 16 MiB migration limit.");
+			bytes.append(chunk.data(), count);
+		}
+		if (input.bad() || !input.eof())
+			throw std::runtime_error("Could not read settings within the 16 MiB migration limit.");
+		return bytes;
+	}
+
+	std::string ReadVerifiedSource(const std::filesystem::path& path, const nlohmann::json& original)
+	{
+		auto bytes = ReadSettingsBytes(path);
+		if (ParseWithUniqueObjectKeys(bytes) != original)
+			throw std::runtime_error("Settings changed. Reload them before saving.");
+		return bytes;
+	}
 }
 
 std::string SettingsSerialization::Serialize(const nlohmann::json& a_settings)
@@ -222,48 +250,41 @@ bool SettingsSerialization::WriteMigratedFileAtomic(const std::filesystem::path&
 {
 	try {
 		const auto output = Serialize(migrated);
-		const auto readBytes = [](const std::filesystem::path& source) {
-			constexpr size_t limit = 16 * 1024 * 1024;
-			std::ifstream input(source, std::ios::binary);
-			if (!input.is_open())
-				throw std::runtime_error("Could not read the migration source or backup.");
-			std::string bytes;
-			std::array<char, 4096> chunk;
-			while (input) {
-				input.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-				const auto count = static_cast<size_t>(input.gcount());
-				if (count > limit - bytes.size())
-					throw std::runtime_error("Settings exceed the 16 MiB migration limit.");
-				bytes.append(chunk.data(), count);
-			}
-			if (input.bad() || !input.eof())
-				throw std::runtime_error("Could not read settings within the 16 MiB migration limit.");
-			return bytes;
-		};
-		const auto bytes = readBytes(path);
-		if (ParseWithUniqueObjectKeys(bytes) != original)
-			throw std::runtime_error("Settings changed before migration; reload them before saving.");
+		const auto bytes = ReadVerifiedSource(path, original);
 		bool backedUp = false;
 		for (unsigned index = 0; index < 256; ++index) {
 			auto backup = path;
 			backup += index == 0 ? ".legacy.bak" : std::format(".legacy.{}.bak", index);
 			if (std::filesystem::exists(backup)) {
-				if (readBytes(backup) != bytes)
+				if (ReadSettingsBytes(backup) != bytes)
 					continue;
 			} else if (!Util::FileHelpers::WriteTextFileAtomic(backup, bytes, error, false, false))
 				return false;
-			if (readBytes(backup) != bytes)
+			if (ReadSettingsBytes(backup) != bytes)
 				throw std::runtime_error("The legacy settings backup could not be verified.");
 			backedUp = true;
 			break;
 		}
 		if (!backedUp)
 			throw std::runtime_error("No unused legacy settings backup filename is available.");
-		if (readBytes(path) != bytes)
+		if (ReadSettingsBytes(path) != bytes)
 			throw std::runtime_error("Settings changed during backup; reload them before saving.");
 		return Util::FileHelpers::WriteTextFileAtomic(path, output, error, false);
 	} catch (const std::exception& failure) {
 		error = std::format("Could not migrate settings: {}", failure.what());
+		return false;
+	}
+}
+
+bool SettingsSerialization::WriteCheckedPatchAtomic(const std::filesystem::path& path,
+	const nlohmann::json& original, const nlohmann::json& patched, std::string& error)
+{
+	try {
+		const auto output = Serialize(patched);
+		ReadVerifiedSource(path, original);
+		return Util::FileHelpers::WriteTextFileAtomic(path, output, error, false);
+	} catch (const std::exception& failure) {
+		error = std::format("Could not update settings: {}", failure.what());
 		return false;
 	}
 }

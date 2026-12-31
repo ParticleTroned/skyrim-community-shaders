@@ -57,11 +57,10 @@ namespace
 		return data;
 	}
 
-	void CheckFormats(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	void CheckFormats(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		defines.push_back({ nullptr, nullptr });
 		auto includes = PackageIncludes::AllFeatures(".");
 		ComPtr<ID3DBlob> code, errors;
@@ -130,7 +129,7 @@ namespace
 				valid &= std::abs(values[texel * 4] - float(texel % 2)) < 1e-5f;
 			context->Unmap(readback.Get(), 0);
 			if (!valid)
-				throw std::runtime_error("Shell mask channel mismatch: format=" + std::to_string(format) + " VR=" + std::to_string(vr));
+				throw std::runtime_error("Shell mask channel mismatch: format=" + std::to_string(format));
 		}
 	}
 }
@@ -141,9 +140,8 @@ int main()
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
-		for (bool vr : { false, true })
-			CheckFormats(device.Get(), context.Get(), vr);
-		std::cout << "256 shell mask texels passed across 8 texture formats in flat and VR shaders\n";
+		CheckFormats(device.Get(), context.Get());
+		std::cout << "128 shell mask texels passed across 8 texture formats in VR shaders\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

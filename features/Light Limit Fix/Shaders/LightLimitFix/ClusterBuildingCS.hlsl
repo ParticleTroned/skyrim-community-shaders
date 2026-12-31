@@ -54,13 +54,8 @@ float3 IntersectionZPlane(float3 B, float z_dist)
 
 	float2 texcoordMax = (clusterCoord.xy + 1) * clusterSize;
 	float2 texcoordMin = clusterCoord.xy * clusterSize;
-#if !defined(VR)
-	float3 maxPointVS = GetPositionVS(texcoordMax, FrameBuffer::FarPlaneDepth());
-	float3 minPointVS = GetPositionVS(texcoordMin, FrameBuffer::FarPlaneDepth());
-#else
 	float3 maxPointVS = max(GetPositionVS(texcoordMax, FrameBuffer::FarPlaneDepth(), 0), GetPositionVS(texcoordMax, FrameBuffer::FarPlaneDepth(), 1));
 	float3 minPointVS = min(GetPositionVS(texcoordMin, FrameBuffer::FarPlaneDepth(), 0), GetPositionVS(texcoordMin, FrameBuffer::FarPlaneDepth(), 1));
-#endif  // !VR
 
 	float clusterNear = LightsNear * pow(abs(LightsFar / LightsNear), clusterCoord.z / float(ClusterSize.z));
 	float clusterFar = LightsNear * pow(abs(LightsFar / LightsNear), (clusterCoord.z + 1) / float(ClusterSize.z));

@@ -110,7 +110,6 @@ namespace globals
 	namespace game
 	{
 		RE::ShaderState* smState{};
-		bool isVR{};
 	}
 }
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -187,17 +186,17 @@ namespace
 		RE::BSShaderAccumulator* primary = &accumulator;
 		float distance = 100;
 		bool suppressed{}, drawShadows = true;
-		explicit Fixture(bool vr = false)
+		Fixture()
 		{
 			runtime = &repair;
 			globals::state = &state;
 			globals::game::smState = &shader;
-			globals::game::isVR = vr;
+
 			repair.installed = true;
 			repair.primaryAccumulator = &primary;
 			repair.shadowDistance = &distance;
 			repair.nativeShadowSuppressed = &suppressed;
-			repair.vrDrawShadows = vr ? &drawShadows : nullptr;
+			repair.vrDrawShadows = &drawShadows;
 			shader.shadowSceneNode[0] = &scene;
 			scene.data.sunShadowDirLight = &sun;
 			scene.data.shadowLightsAccum.values[3] = scene.data.shadowLightsAccum.values[8] = &sun;
@@ -214,13 +213,13 @@ namespace
 	void FrameCache()
 	{
 		Update();
-		for (const bool vr : { false, true }) {
-			Fixture f(vr);
+		{
+			Fixture f;
 			f.Draw();
 			Require(f.light.activeLightMask == 2, "unpublished cache must not repair");
 			Update();
-			const auto expected = vr ? 8u : 264u;
-			Require(f.repair.sunMask == expected, "frame mapping must preserve VR and flat rules");
+			const auto expected = 8u;
+			Require(f.repair.sunMask == expected, "frame mapping must preserve the first matching sun entry");
 			for (unsigned i = 0; i < 64; ++i) {
 				f.light.activeLightMask = 2;
 				f.Draw();
@@ -250,7 +249,7 @@ namespace
 			f.scene.data.shadowLightsAccum.count = 40;
 			Update();
 			Require(f.repair.sunMask == 32, "valid frames must recover after invalidation");
-			if (vr) {
+			{
 				f.drawShadows = false;
 				Update();
 				Require(f.repair.sunMask == 0, "VR shadow disable must invalidate the cache");
@@ -274,7 +273,7 @@ namespace
 						input.available = !blocked;
 						input.flags = flags;
 						input.activeMask = mask;
-						input.sunMask = 264;
+						input.sunMask = 8;
 						input.center = { x, 0, 0 };
 						input.radius = 10;
 						input.shadowDistance = 100;
@@ -286,12 +285,12 @@ namespace
 							"developer capture and shared policy must agree");
 #endif
 						f.Draw();
-						Require(f.light.activeLightMask == (candidate ? mask | 264u : mask), "fast path and shared policy must agree");
+						Require(f.light.activeLightMask == (candidate ? mask | 8u : mask), "fast path and shared policy must agree");
 					}
 	}
 	void Passthrough()
 	{
-		Fixture f(true);
+		Fixture f;
 		Update();
 		Run(nullptr, &f.geometry, 0, &f.accumulator);
 		Run(&f.property, nullptr, 0, &f.accumulator);

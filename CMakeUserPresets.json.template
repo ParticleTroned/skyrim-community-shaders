@@ -2,15 +2,15 @@
 	"version": 3,
 	"configurePresets": [
 		{
-			"name": "ALL-WITH-AUTO-DEPLOYMENT",
+			"name": "VR-WITH-AUTO-DEPLOYMENT",
 			"cacheVariables": {
 				"AUTO_PLUGIN_DEPLOYMENT": "ON",
 				"DEVBENCH_BRIDGE": "ON"
 			},
 			"environment": {
-				"CommunityShadersOutputDir": "F:/MySkyrimModpack/mods/CommunityShaders;F:/SteamLibrary/steamapps/common/SkyrimVR/Data;F:/SteamLibrary/steamapps/common/Skyrim Special Edition/Data"
+				"CommunityShadersOutputDir": "F:/MySkyrimModpack/mods/CommunityShaders;F:/SteamLibrary/steamapps/common/SkyrimVR/Data"
 			},
-			"inherits": "ALL"
+			"inherits": "VR"
 		}
 	]
 }

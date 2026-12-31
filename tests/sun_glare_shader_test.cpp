@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
-#include <optional>
 
 namespace
 {
@@ -22,7 +21,7 @@ namespace
 			throw std::runtime_error(message);
 	}
 
-	ComPtr<ID3DBlob> Compile(bool vr, bool reverse, bool vertex = false)
+	ComPtr<ID3DBlob> Compile(bool reverse, bool vertex = false)
 	{
 		const char* source = R"(
 #include "Common/SunGlare.hlsli"
@@ -38,17 +37,14 @@ void main() { Result[0] = SunGlare::GetVisibility(SunPosition, Eye); }
 float4 main(uint instance : SV_InstanceID) : COLOR0 {
     VS_INPUT input = (VS_INPUT)0;
     input.Color = 1;
-#if defined(VR)
     input.InstanceID = instance;
-#endif
     return SkyMain(input).Color;
 }
 )";
 		if (vertex)
 			source = vertexSource;
 		std::vector<D3D_SHADER_MACRO> defines{ { vertex ? "VSHADER" : "CSHADER", "1" }, { "TEX", "1" }, { "DITHER", "1" } };
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -119,10 +115,10 @@ float4 main(uint instance : SV_InstanceID) : COLOR0 {
 			return value;
 		}
 
-		void CheckSkyVertex(bool vr, bool reverse, bool stereo)
+		void CheckSkyVertex(bool reverse, bool stereo)
 		{
 			context->ClearState();
-			auto code = Compile(vr, reverse, true);
+			auto code = Compile(reverse, true);
 			ComPtr<ID3D11VertexShader> shader;
 			Check(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
 			Util::SetResourceName(shader.Get(), "SunGlareTest::SkyVertex");
@@ -138,22 +134,16 @@ float4 main(uint instance : SV_InstanceID) : COLOR0 {
 				matrices[eye][0] = matrices[eye][5] = matrices[eye][10] = matrices[eye][15] = 1;
 				matrices[eye][3] = eye == 0 ? -0.5f : 0.5f;
 			}
-			if (vr)
-				geometry.SetVariable("WorldViewProj", matrices);
-			else
-				geometry.SetVariable("WorldViewProj", matrices[0]);
+			geometry.SetVariable("WorldViewProj", matrices);
 			geometry.SetVariable("BlendColor", std::array<float, 12>{ 1, 1, 1, 0.75f });
 			geometry.Bind(context.Get());
 			auto* constants = geometry.buffer.Get();
 			context->VSSetConstantBuffers(2, 1, &constants);
-			std::optional<ConstantBuffer> vrValues;
-			if (vr) {
-				vrValues.emplace(device.Get(), reflection.Get(), "VRValues");
-				vrValues->SetVariable("StereoEnabled", stereo ? 1.0f : 0.0f);
-				vrValues->Bind(context.Get());
-				constants = vrValues->buffer.Get();
-				context->VSSetConstantBuffers(13, 1, &constants);
-			}
+			ConstantBuffer vrValues(device.Get(), reflection.Get(), "VRValues");
+			vrValues.SetVariable("StereoEnabled", stereo ? 1.0f : 0.0f);
+			vrValues.Bind(context.Get());
+			constants = vrValues.buffer.Get();
+			context->VSSetConstantBuffers(13, 1, &constants);
 			const char* streamSource = R"(
 struct Vertex { float4 color : COLOR0; };
 [maxvertexcount(1)] void main(point Vertex input[1], inout PointStream<Vertex> output) { output.Append(input[0]); }
@@ -423,10 +413,9 @@ int main()
 		fixture.CheckBindings();
 		fixture.CheckCachedBindings();
 		unsigned checks = 0;
-		for (unsigned mode : { 0u, 1u, 2u })
+		for (bool stereo : { false, true })
 			for (bool reverse : { false, true }) {
-				const bool vr = mode != 0, stereo = mode == 2;
-				auto code = Compile(vr, reverse);
+				auto code = Compile(reverse);
 				ComPtr<ID3D11ShaderReflection> reflection;
 				Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
 				ComPtr<ID3D11ComputeShader> shader;
@@ -435,12 +424,9 @@ int main()
 				fixture.context->CSSetShader(shader.Get(), nullptr, 0);
 				ConstantBuffer frame(fixture.device.Get(), reflection.Get(), "FrameBuffer::PerFrame");
 				ConstantBuffer input(fixture.device.Get(), reflection.Get(), "TestInput");
-				std::optional<ConstantBuffer> vrValues;
-				if (vr) {
-					vrValues.emplace(fixture.device.Get(), reflection.Get(), "VRValues");
-					vrValues->SetVariable("StereoEnabled", stereo ? 1.0f : 0.0f);
-					vrValues->Bind(fixture.context.Get());
-				}
+				ConstantBuffer vrValues(fixture.device.Get(), reflection.Get(), "VRValues");
+				vrValues.SetVariable("StereoEnabled", stereo ? 1.0f : 0.0f);
+				vrValues.Bind(fixture.context.Get());
 				for (float scale : { 1.0f, 0.5f, 0.725f }) {
 					frame.SetVariable("FrameBuffer::DynamicResolutionParams1", std::array<float, 4>{ scale, scale, scale, scale });
 					frame.SetVariable("FrameBuffer::DynamicResolutionParams2", std::array<float, 4>{ 1 / scale, 1 / scale, scale, scale });
@@ -494,9 +480,9 @@ int main()
 					Require(fixture.Dispatch(fixture.depthView.Get()) == 1, "Invalid render regions must preserve native visibility");
 					++checks;
 				}
-				fixture.CheckSkyVertex(vr, reverse, stereo);
+				fixture.CheckSkyVertex(reverse, stereo);
 			}
-		std::cout << checks << " WARP visibility cases, 6 production Sky vertex draws and scoped binding restoration passed\n";
+		std::cout << checks << " WARP visibility cases, 4 production Sky vertex draws and scoped binding restoration passed\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

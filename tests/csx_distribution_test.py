@@ -20,6 +20,16 @@ import csx_release as release
 
 
 class CsxDistributionTests(unittest.TestCase):
+    def test_build_cleanup_preserves_other_distribution_archives(self):
+        source = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
+        cleanup = re.findall(
+            r'(?:-E\s+remove_directory|file\(\s*REMOVE_RECURSE)\s+(.+?)(?=\bCOMMAND\b|\))',
+            source, re.DOTALL | re.IGNORECASE)
+        self.assertTrue(cleanup)
+        for paths in cleanup:
+            with self.subTest(paths=paths):
+                self.assertNotRegex(paths, r'\$\{(?:CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR)\}/dist\b|\$\{DIST_PATH\}')
+
     def test_detail_maps_feature_contains_usable_content(self):
         feature = ROOT / 'features/Detail Maps'
         content = feature / 'Shaders/DetailMaps'

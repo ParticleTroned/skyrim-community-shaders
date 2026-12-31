@@ -3,6 +3,7 @@
 #include "../../Util.h"
 
 #include <array>
+#include <cstddef>
 
 namespace UpscalingSharpener
 {
@@ -18,8 +19,11 @@ namespace UpscalingSharpener
 		float strengthCap;
 		float maximumGain;
 		float pad;
+		MotionSharpening::FoveatedOutputSupport foveated;
 	};
 	STATIC_ASSERT_ALIGNAS_16(MotionAdaptiveConfig);
+	static_assert(sizeof(MotionAdaptiveConfig) == 112);
+	static_assert(offsetof(MotionAdaptiveConfig, foveated) == 80);
 
 	void MotionAdaptiveSharpening::Initialize()
 	{
@@ -153,6 +157,7 @@ namespace UpscalingSharpener
 					.thresholdPixels = sanitized.thresholdPixels,
 					.strengthCap = sanitized.strengthCap,
 					.maximumGain = pass == Pass::RCAS ? MotionSharpening::kMaximumRCASGain : MotionSharpening::kMaximumLumaGain,
+					.foveated = regions.size() == 1 ? region.foveated : MotionSharpening::FoveatedOutputSupport{},
 				};
 				if (!UpscalingSharpener::DispatchComputePass(motionAdaptiveComputeShader.get(), motionAdaptiveConfigCB.get(), config,
 						inputSRV, outputUAV, pass, region.output.width, region.output.height, motionVectors))

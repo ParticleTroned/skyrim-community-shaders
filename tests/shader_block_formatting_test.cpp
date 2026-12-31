@@ -78,10 +78,6 @@ namespace globals
 {
 	TestState* state;
 	TestDeferred* deferred;
-	namespace game
-	{
-		bool isVR{};
-	}
 }
 
 namespace SIE
@@ -167,7 +163,7 @@ namespace SIE
 		RE::BSGraphics::VertexShader* GetVertexShaderIfCached(const RE::BSShader&, std::uint32_t);
 		RE::BSGraphics::VertexShader* GetVertexShader(const RE::BSShader&, std::uint32_t, VertexShaderLookup = VertexShaderLookup::Draw);
 		RE::BSGraphics::PixelShader* GetPixelShader(const RE::BSShader&, std::uint32_t, PixelShaderLookup);
-		RE::BSGraphics::ComputeShader* GetComputeShader(const RE::BSShader&, std::uint32_t);
+		RE::BSGraphics::ComputeShader* GetComputeShader(const RE::BSShader&, std::uint32_t, ComputeShaderLookup);
 	};
 #include "shader_block_pixel_compute_under_test.h"
 #include "shader_block_vertex_under_test.h"
@@ -214,11 +210,15 @@ namespace
 			const auto requested = descriptor - SIE::descriptorOffset;
 			switch (stage) {
 			case Stage::Vertex:
-				return cache.GetVertexShader(shader, requested, lookup == Lookup::Compile ? SIE::ShaderCache::VertexShaderLookup::Compile : SIE::ShaderCache::VertexShaderLookup::Draw);
+				return cache.GetVertexShader(shader, requested,
+					lookup == Lookup::Precompile ? SIE::ShaderCache::VertexShaderLookup::Precompile :
+					lookup == Lookup::Compile    ? SIE::ShaderCache::VertexShaderLookup::Compile :
+												   SIE::ShaderCache::VertexShaderLookup::Draw);
 			case Stage::Pixel:
 				return cache.GetPixelShader(shader, requested, lookup);
 			case Stage::Compute:
-				return cache.GetComputeShader(shader, requested);
+				return cache.GetComputeShader(shader, requested,
+					lookup == Lookup::Precompile ? SIE::ShaderCache::ComputeShaderLookup::Precompile : SIE::ShaderCache::ComputeShaderLookup::Draw);
 			}
 			throw std::runtime_error("Unknown shader stage");
 		}
@@ -245,8 +245,10 @@ namespace
 		for (bool reversed : { false, true })
 			for (bool async : { false, true })
 				for (bool safeMode : { false, true })
-					for (auto stage : { Stage::Vertex, Stage::Pixel })
-						for (auto lookup : { Lookup::Compile, Lookup::Draw }) {
+					for (auto stage : { Stage::Vertex, Stage::Pixel, Stage::Compute })
+						for (auto lookup : { Lookup::Compile, Lookup::Precompile, Lookup::Draw }) {
+							if (stage == Stage::Compute && lookup == Lookup::Compile)
+								continue;
 							Fixture f;
 							globals::features::reverseZ.active = reversed;
 							f.cache.async = async;
@@ -254,10 +256,15 @@ namespace
 							f.Check(stage, lookup, false, 0);
 							f.cache.vertexShaders[0].clear();
 							f.cache.pixelShaders[0].clear();
+							f.cache.computeShaders[0].clear();
 							Require(!f.Get(stage, lookup));
-							const bool queue = async && (!reversed || lookup == Lookup::Compile);
+							const bool queue = async && (!reversed || lookup != Lookup::Draw);
 							Require(SIE::queued == unsigned(!safeMode && queue));
 							Require(SIE::compiles == unsigned(!safeMode && !queue));
+							if (lookup == Lookup::Precompile) {
+								f.cache.backgroundCompilation = true;
+								f.CheckRejected(stage, lookup, 0);
+							}
 							if (stage == Stage::Pixel) {
 								Require(!f.Get(stage, Lookup::Cached));
 								Require(SIE::queued == 0 && SIE::compiles == 0);
@@ -301,7 +308,7 @@ namespace
 		occlusion.state.developer = true;
 		occlusion.cache.blockedKeyIndex = -2;
 		occlusion.cache.blockedKey = SIE::RequestedKey();
-		if (globals::game::isVR && stage != Stage::Compute)
+		if (stage != Stage::Compute)
 			occlusion.CheckRejected(stage, lookup, stage == Stage::Vertex ? 1 : 0);
 		else
 			occlusion.Check(stage, lookup, true, 1);
@@ -368,17 +375,16 @@ namespace
 int main()
 {
 	try {
-		for (const bool vr : { false, true }) {
-			globals::game::isVR = vr;
-			TestLookupScheduling();
-			for (const auto stage : { Stage::Vertex, Stage::Pixel, Stage::Compute }) {
-				for (const auto lookup : { Lookup::Compile, Lookup::Cached, Lookup::Draw }) {
-					TestBlocking(stage, lookup);
-					TestEligibilityBeforeBlocking(stage, lookup);
-				}
+		TestLookupScheduling();
+		for (const auto stage : { Stage::Vertex, Stage::Pixel, Stage::Compute }) {
+			for (const auto lookup : { Lookup::Compile, Lookup::Precompile, Lookup::Cached, Lookup::Draw }) {
+				if ((stage == Stage::Compute && lookup == Lookup::Compile) || (stage != Stage::Pixel && lookup == Lookup::Cached))
+					continue;
+				TestBlocking(stage, lookup);
+				TestEligibilityBeforeBlocking(stage, lookup);
 			}
 		}
-		std::cout << "Shader blocking matrix passed for all stages, lookup modes and flat/VR routes\n";
+		std::cout << "Shader blocking matrix passed for all stages and lookup modes\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

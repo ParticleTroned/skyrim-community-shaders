@@ -32,6 +32,13 @@ if(_descriptor_error OR NOT _descriptor_type STREQUAL "OBJECT")
     )
 endif()
 
+foreach(_retired IN ITEMS "gpuCpuFrameCount" "gpuCpuPresentId" "ClientFrameIntervalMs" "\"flat\"")
+    string(FIND "${_bridge}" "${_retired}" _position)
+    if(NOT _position EQUAL -1)
+        message(FATAL_ERROR "Unsupported timing source or field in VR descriptor: ${_retired}")
+    endif()
+endforeach()
+
 foreach(_schema_contract IN ITEMS
     "hardware_status"
     "Automatic"
@@ -77,7 +84,10 @@ foreach(_schema_contract IN ITEMS
     "offline CPU/GPU charts"
     "median_basis"
     "five-second inter-case cooldown"
-    "timingDefinitionVersion 2"
+    "SteamVR timingDefinitionVersion 3"
+    "SystemTimeInSeconds"
+    "poseCycleIndex"
+    "steadyTimeSeconds"
     "metricDefinitions"
     "compositorFrameIndex"
     "compositorSystemTimeSeconds"

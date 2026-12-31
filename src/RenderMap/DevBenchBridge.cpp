@@ -114,7 +114,7 @@ namespace
 			{ "shaderCacheAbiId", compile.shaderCacheAbiId },
 			{ "shaderCompilerIdentity", compile.shaderCompilerIdentity },
 			{ "compileMode", compile.developerMode ? "debug" : "optimized" },
-			{ "virtualReality", compile.virtualReality },
+			{ "virtualReality", true },
 			{ "compilerFlags", {
 								   { "partialPrecision", compile.partialPrecision },
 								   { "avoidFlowControl", compile.avoidFlowControl },
@@ -159,7 +159,7 @@ namespace
 		                          std::optional<bool>{ shaderCompilation.at("virtualReality").get<bool>() } :
 		                          std::nullopt;
 		auto skyrimIdentity = CSX::RenderMap::BuildSkyrimModuleIdentity(
-			REL::Module::IsVR(), REL::Module::get().version().string("."), shaderVR);
+			REL::Module::get().version().string("."), shaderVR);
 		return {
 			.outputRoot = logDirectory ? *logDirectory / "CSX" / "RenderMapCaptures" : std::filesystem::path{},
 			.createdAtUtc = CSX::Api::ServiceFoundation::TimestampUtc(),
@@ -463,7 +463,7 @@ namespace
 			const bool lateWindow = activation == "main_post_processing";
 			if (activation != "immediate" && !lateWindow)
 				return Foundation().MakeError(a_args, "invalid_field", "activation must be immediate or main_post_processing", "validation", false, "activation");
-			if (lateWindow && (!REL::Module::IsVR() || executionWithinSelectedGeometry ||
+			if (lateWindow && (executionWithinSelectedGeometry ||
 								  (requestedEventKindMask & CSX::RenderMap::EventKindBit(CSX::RenderMap::EventKind::kEyeSubmitted)) == 0))
 				return Foundation().MakeError(a_args, "invalid_activation", "late activation requires VR, requested eye-submitted and unrestricted geometry execution", "validation", false, "activation");
 			if (!lateWindow && a_args.contains("maxActivationWaitMs"))

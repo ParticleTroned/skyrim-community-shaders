@@ -59,10 +59,10 @@ namespace
 			Util::SetResourceName(permutation.Get(), "LightingShadowTest::Permutation");
 		}
 
-		ComPtr<ID3D11ComputeShader> Compile(bool vr, bool deferred, bool vsm, bool sky, const Material& material, const char* entry = "main")
+		ComPtr<ID3D11ComputeShader> Compile(bool deferred, bool vsm, bool sky, const Material& material, const char* entry = "main")
 		{
-			std::vector<D3D_SHADER_MACRO> defines{ { "LIGHTING", "1" } };
-			for (const auto& [enabled, name] : std::array<std::pair<bool, const char*>, 4>{ { { vr, "VR" }, { deferred, "DEFERRED" }, { vsm, "VOLUMETRIC_SHADOWS" }, { sky, "SKYLIGHTING_SHADOW_VIS" } } })
+			std::vector<D3D_SHADER_MACRO> defines{ { "LIGHTING", "1" }, { "VR", "1" } };
+			for (const auto& [enabled, name] : std::array<std::pair<bool, const char*>, 3>{ { { deferred, "DEFERRED" }, { vsm, "VOLUMETRIC_SHADOWS" }, { sky, "SKYLIGHTING_SHADOW_VIS" } } })
 				if (enabled)
 					defines.push_back({ name, "1" });
 			if (material.define)
@@ -107,7 +107,7 @@ namespace
 		}
 	};
 
-	void Verify(const Pixel& actual, UINT condition, UINT descriptor, bool eligible, bool vr, bool deferred, bool vsm, bool sky)
+	void Verify(const Pixel& actual, UINT condition, UINT descriptor, bool eligible, bool deferred, bool vsm, bool sky)
 	{
 		const bool usableSky = sky && eligible && (condition & 1) && (condition & 2);
 		const bool vsmEnabled = (condition & 4) != 0;
@@ -124,7 +124,7 @@ namespace
 			detailed = engineVisibility;
 		else if (!deferred) {
 			if (vsm)
-				detailed = samplesVSM && vsmEnabled ? 0.35f + (vr && (condition & 256) ? 0.1f : 0.0f) : 1.0f;
+				detailed = samplesVSM && vsmEnabled ? 0.35f + ((condition & 256) ? 0.1f : 0.0f) : 1.0f;
 			else if (world)
 				detailed = directional ? 0.45f : 1.0f;
 		}
@@ -152,32 +152,61 @@ int main()
 		constexpr std::array<Material, 7> materials{ { { "dynamic", nullptr }, { "soft", "SOFT_LIGHTING", true }, { "rim", "RIM_LIGHTING", true },
 			{ "back", "BACK_LIGHTING", true }, { "skin-sss", "SOFT_LIGHTING", true },
 			{ "landscape", "LANDSCAPE", false, true }, { "lod", "LODOBJECTS", false, true } } };
-		constexpr std::array<Pixel, 9> ranges{ { { 0, 0, 0, 0 }, { 1, 8, 3, 0 }, { 0, 0, 0, 0 },
-			{ 0, 0, 0, 0 }, { 1, 0, 8, 0 }, { 1, 15, 1, 0 },
+		constexpr std::array<Pixel, 9> ranges{ { { 0, 0, 0, 0 }, { 1, 8, 3, 12 }, { 0, 0, 0, 0 },
+			{ 0, 0, 0, 0 }, { 1, 0, 8, 12 }, { 1, 15, 1, 12 },
 			{ 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } } };
-		for (bool vr : { false, true }) {
-			auto shader = fixture.Compile(vr, true, false, false, materials[0], "ContactRanges");
+		{
+			auto shader = fixture.Compile(true, false, false, materials[0], "ContactRanges");
 			const auto pixels = fixture.Draw(shader.Get(), 0);
 			for (UINT condition = 0; condition < kCases; ++condition)
 				if (pixels[condition] != ranges[condition % ranges.size()])
 					throw std::runtime_error("Contact-shadow range did not fail closed: case=" + std::to_string(condition % ranges.size()));
 		}
-		for (bool vr : { false, true })
-			for (bool deferred : { false, true })
-				for (const auto& [vsm, sky] : std::array<std::pair<bool, bool>, 3>{ { { true, true }, { true, false }, { false, true } } })
-					for (const auto& material : materials) {
-						auto shader = fixture.Compile(vr, deferred, vsm, sky, material);
-						++permutations;
-						for (UINT flag : { 0u, 1u << 9, kSoftLighting, kRimLighting, kBackLighting })
-							for (UINT mask : { 0u, kEngineMask }) {
-								const bool eligible = material.alwaysEligible || (!material.ignoresRuntimeFlags && flag >= kSoftLighting);
-								const auto pixels = fixture.Draw(shader.Get(), flag | mask);
-								for (UINT condition = 0; condition < kCases; ++condition) {
-									Verify(pixels[condition], condition, flag | mask, eligible, vr, deferred, vsm, sky);
-									++cases;
-								}
+		{
+			auto shader = fixture.Compile(true, false, false, materials[0], "ContactMembership");
+			const auto membership = fixture.Draw(shader.Get(), 0);
+			constexpr std::array<unsigned, 8> candidates{ 0, 31, 32, 63, 64, 127, 255, 1023 };
+			constexpr std::array<unsigned, 16> queries{ 0, 31, 32, 63, 64, 127, 255, 1023, 1, 33, 65, 95, 96, 128, 191, ~0u };
+			unsigned rejected = 0, collisions = 0;
+			for (UINT condition = 0; condition < kCases; ++condition) {
+				const unsigned scenario = condition / static_cast<unsigned>(queries.size()), count = scenario % 9;
+				const bool unavailable = scenario >= 9 && scenario < 18;
+				const unsigned query = queries[condition % queries.size()];
+				const bool expected = std::find(candidates.begin(), candidates.begin() + count, query) != candidates.begin() + count;
+				const auto& actual = membership[condition];
+				if (actual[0] != float(expected) || actual[2] != float(count) || actual[3] != float(unavailable) ||
+					((unavailable || expected) && actual[1] != 1.0f))
+					throw std::runtime_error("Contact candidate filter changed exact membership or unavailable fallback");
+				rejected += actual[1] == 0.0f;
+				collisions += !unavailable && count > 0 && !expected && actual[1] == 1.0f;
+			}
+			if (!rejected || !collisions)
+				throw std::runtime_error("Contact candidate fixtures missed rejection or collision cases");
+			shader = fixture.Compile(true, false, false, materials[0], "ContactDistance");
+			const auto distances = fixture.Draw(shader.Get(), 0);
+			constexpr std::array<float, 8> depths{ 0, 511.999f, 512, 512.001f, 1023.999f, 1024, 1024.001f, 2048 };
+			for (UINT condition = 0; condition < kCases; ++condition) {
+				const float depth = depths[condition % depths.size()], scale = condition & 16 ? .25f : 1.0f;
+				const Pixel expected{ float(depth < 1024), float(depth < 512), float(depth * scale < 1024), float(depth * scale < 512) };
+				if (distances[condition] != expected)
+					throw std::runtime_error("Contact receiver distance changed its boundary or scaled view contract");
+			}
+		}
+		for (bool deferred : { false, true })
+			for (const auto& [vsm, sky] : std::array<std::pair<bool, bool>, 3>{ { { true, true }, { true, false }, { false, true } } })
+				for (const auto& material : materials) {
+					auto shader = fixture.Compile(deferred, vsm, sky, material);
+					++permutations;
+					for (UINT flag : { 0u, 1u << 9, kSoftLighting, kRimLighting, kBackLighting })
+						for (UINT mask : { 0u, kEngineMask }) {
+							const bool eligible = material.alwaysEligible || (!material.ignoresRuntimeFlags && flag >= kSoftLighting);
+							const auto pixels = fixture.Draw(shader.Get(), flag | mask);
+							for (UINT condition = 0; condition < kCases; ++condition) {
+								Verify(pixels[condition], condition, flag | mask, eligible, deferred, vsm, sky);
+								++cases;
 							}
-					}
+						}
+				}
 		std::cout << "Passed " << permutations << " source-extracted shader permutations and " << cases << " GPU shadow-source cases.\n";
 		return 0;
 	} catch (const std::exception& error) {

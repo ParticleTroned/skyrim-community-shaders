@@ -17,7 +17,6 @@ struct TerrainTessellation : Feature
 	std::string GetName() override { return "Terrain Tessellation"; }
 	std::string GetShortName() override { return "TerrainTessellation"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
-	bool SupportsVR() override { return true; }
 	std::string_view GetShaderCacheAbiVersion() override { return "7"; }
 	std::string_view GetShaderDefineName() override { return "TERRAIN_TESSELLATION"; }
 	bool HasShaderDefine(RE::BSShader::Type type) override { return type == RE::BSShader::Type::Lighting; }

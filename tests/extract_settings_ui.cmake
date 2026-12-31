@@ -77,7 +77,7 @@ string(REPLACE "Util::Widgets::SliderInt(" "TrackedShadowInt(" source "${source}
 extract_between("${source}" "\t\tif (page.Is(\"shadows\")) {" "\n\t}\n\tauto shaderCache = globals::shaderCache;" "settings_llf_shadows_under_test.h")
 string(REPLACE "void LightLimitFix::DrawContactShadowSettings(" "void LLFShadowsFixture::DrawContactShadowSettings(" source "${source}")
 extract_between("${source}" "void LLFShadowsFixture::DrawContactShadowSettings(" "void LightLimitFix::DrawPerformanceSettings(" "settings_llf_contact_shadows_under_test.h")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp" source)
 extract_between("${source}"
     "\tvoid DrawNeuralIntegerSetting("
     "\tvoid DrawNeuralRenderingSharedImageSettings("
@@ -175,7 +175,11 @@ file(WRITE "${OUTPUT_DIRECTORY}/settings_constraint_warning_under_test.h" "${war
 extract_between("${source}" "void FeatureListRenderer::RenderPerformancePage(" "void FeatureListRenderer::SetSidebarVisible(" "settings_performance_navigation_under_test.h")
 
 file(READ "${PROJECT_ROOT}/src/State.cpp" source)
+extract_between("${source}" "\tvoid ApplyDefaultDisableAtBootSettings(" "\tfloat2 GetMainRenderTargetSize()" "settings_restore_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" boot_settings)
 extract_between("${source}" "bool State::CaptureSettingsSnapshot(" "void State::Load(" "settings_restore_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" snapshot_settings)
+file(WRITE "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" "${boot_settings}\n${snapshot_settings}")
 file(READ "${PROJECT_ROOT}/src/Menu/ProfilingRenderer.cpp" source)
 extract_between("${source}" "bool ProfilingRenderer::RenderEnabledControl()" "void ProfilingRenderer::RenderStatistics(" "settings_profiling_enabled_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)
@@ -191,7 +195,7 @@ file(WRITE "${OUTPUT_DIRECTORY}/settings_global_actions_under_test.h" "${body}")
 file(READ "${PROJECT_ROOT}/src/State.cpp" source)
 extract_between("${source}" "\tstd::vector<std::string> SaveUserOverrides(" "\tstd::string JoinSettingLayerNames(" "feature_settings_save_under_test.h")
 file(READ "${OUTPUT_DIRECTORY}/feature_settings_save_under_test.h" overrides)
-extract_between("${source}" "bool State::SaveFirstTimeSetupSettings(" "bool State::ValidateCache(" "feature_settings_save_under_test.h")
+extract_between("${source}" "bool State::SaveUIPreferences(" "bool State::ValidateCache(" "feature_settings_save_under_test.h")
 file(READ "${OUTPUT_DIRECTORY}/feature_settings_save_under_test.h" save)
 file(WRITE "${OUTPUT_DIRECTORY}/feature_settings_save_under_test.h" "${overrides}\n${save}")
 foreach(feature IN ITEMS DynamicCubemaps Upscaling)

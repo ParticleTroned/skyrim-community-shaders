@@ -8,13 +8,12 @@ namespace
 	constexpr State ReadyState()
 	{
 		return {
-			.vr = true,
 			.inGame = true,
 			.stabilizerActiveForSession = true,
 			.developerMode = true,
 			.foveatedVendorDispatch = true,
 			.fovOnlyCalibrated = true,
-			.foveatedCenterArea = FovOnlyFixtureScale(0.05),
+			.foveatedCenterArea = FovOnlyFixtureScale(0.0),
 			.peripheryTAAEnabled = true,
 			.peripheryTAACenterArea = kPeripheryTAACenterArea,
 			.peripheryTAAOuterScale = kPeripheryTAAOuterScale,
@@ -47,11 +46,6 @@ namespace
 			CanApplyRuntimeSettings(notInGame, Preparation::Tuning) || IsReady(notInGame, Preparation::Tuning))
 			return false;
 
-		auto notVR = ready;
-		notVR.vr = false;
-		if (CanApplyRuntimeSettings(notVR) || IsReady(notVR) ||
-			CanApplyRuntimeSettings(notVR, Preparation::Tuning) || IsReady(notVR, Preparation::Tuning))
-			return false;
 
 		auto developerModeOff = ready;
 		developerModeOff.developerMode = false;

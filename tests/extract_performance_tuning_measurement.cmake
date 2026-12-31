@@ -29,7 +29,7 @@ extract_between("${source}" "bool IsValidFeatureCostTiming"
     "void ResetFeatureCostTrace" "measurement_validity.h")
 extract_between("${source}" "void AddFeatureCostMoment"
     "bool TryGetDisplayTimingMs" "measurement_statistics.h")
-extract_between("${source}" "void ResolveFlatFeatureCostSamples"
+extract_between("${source}" "FeatureCostSampleResult AddFeatureCostFrame"
     "RE::FormID GetMeasurementCellId" "measurement_samples.h")
 extract_between("${source}" "void ApplyFeatureCostMeasurementTestState"
     "\n\tconst char* GetQualityModeId" "measurement_phases.h")

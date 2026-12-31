@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShaderCompileTiming.h"
+
 #include <cstdint>
 #include <d3d11.h>
 #include <d3dcommon.h>
@@ -54,13 +56,6 @@ namespace Util
 		bool developerMode = false;
 		std::string_view inputContract;  // Distinguish include policies without injecting compiler macros.
 		ID3DInclude* includes = nullptr;
-	};
-
-	/** @brief Optional QPC accumulator separating compiler and device creation cost. */
-	struct ShaderCompileTiming
-	{
-		uint64_t bytecodeCompilationQpcTicks = 0;
-		uint64_t d3dObjectCreationQpcTicks = 0;
 	};
 
 	/** @brief Reuse verified bytecode with exact flags and no injected macros; nullptr or standard includes only.

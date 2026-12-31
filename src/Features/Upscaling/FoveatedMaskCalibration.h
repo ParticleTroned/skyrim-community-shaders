@@ -244,6 +244,23 @@ namespace FoveatedMaskCalibration
 			   });
 	}
 
+	/** Retire outer fading without changing the saved fit or accepting edited legacy geometry. */
+	template <class Settings>
+	inline void EnforceHardOuterBoundary(Settings& settings)
+	{
+		const bool validLegacy = HasLegacyTaaProfile(settings);
+		const bool sharedBoundary = settings.foveatedMaskSetup.legacyTaa.sharedBoundary;
+		settings.foveatedDisableOuterFeather = true;
+		if (validLegacy) {
+			if (sharedBoundary)
+				settings.periphery_taa_outer_scale = settings.foveatedCenterArea;
+			settings.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(settings, sharedBoundary);
+			if (HasLegacyTaaProfile(settings))
+				return;
+		}
+		settings.foveatedMaskSetup.legacyTaa = {};
+	}
+
 	/** Independent legacy profiles expand about their vendor centre and own their outer ring. */
 	template <class Settings>
 	[[nodiscard]] inline bool UsesIndependentLegacyTaaProfile(const Settings& settings)
@@ -251,7 +268,7 @@ namespace FoveatedMaskCalibration
 		return HasLegacyTaaProfile(settings) && !settings.foveatedMaskSetup.legacyTaa.sharedBoundary;
 	}
 
-	/** Geometry edits invalidate acceptance; the debug outer-fade toggle preserves it. */
+	/** Geometry edits invalidate acceptance; retiring the outer fade preserves the saved fit. */
 	template <class Settings>
 	[[nodiscard]] inline bool HasFovOnlySetup(const Settings& settings)
 	{
@@ -274,27 +291,22 @@ namespace FoveatedMaskCalibration
 		return HasFovOnlySetup(settings) || HasLegacyTaaProfile(settings);
 	}
 
-	/** Avoid shrinking feather support when the inherited outline exceeds the ring limit. */
+	/** A hard outer boundary permits any valid centre size within it. */
 	template <class Settings>
-	[[nodiscard]] inline float MinimumInnerScale(const Settings& settings)
+	[[nodiscard]] inline float MinimumInnerScale(const Settings&)
 	{
-		const float visibleScale = FoveatedCommon::ClampCenterScale(settings.foveatedCenterArea);
-		const float feather = FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather);
-		return visibleScale + 2.0f * feather > 1.0f ? visibleScale : FoveatedCommon::kCenterScaleMin;
+		return FoveatedCommon::kCenterScaleMin;
 	}
 
 	/** Keeps the centre-to-TAA fade inside the inherited outer support. */
 	template <class Settings>
 	[[nodiscard]] inline float GetInnerFeather(const Settings& settings)
 	{
-		const float feather = FoveatedCommon::GetOuterFeather(settings.periphery_taa_center_blend_feather);
-		if (UsesIndependentLegacyTaaProfile(settings))
-			return settings.periphery_taa_center_blend_feather;
-		const float outerFeather = FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather);
-		const float support = FoveatedCommon::ClampCenterScale(settings.foveatedCenterArea) + 2.0f * outerFeather;
-		// Wide masks retain their existing centre support beyond the TAA ring's scale limit.
-		if (support > 1.0f)
-			return outerFeather;
+		const bool independentLegacy = UsesIndependentLegacyTaaProfile(settings);
+		// Independent legacy profiles may have explicitly disabled their inner transition.
+		const float feather = independentLegacy ? FoveatedCommon::ClampBlendFeather(settings.periphery_taa_center_blend_feather) :
+		                                          FoveatedCommon::GetOuterFeather(settings.periphery_taa_center_blend_feather);
+		const float support = FoveatedCommon::ClampCenterScale(independentLegacy ? settings.periphery_taa_outer_scale : settings.foveatedCenterArea);
 		const float available = std::max(0.0f, (support -
 												   FoveatedCommon::ClampCenterScale(settings.periphery_taa_center_area)) *
 												   0.5f);
@@ -306,11 +318,11 @@ namespace FoveatedMaskCalibration
 	template <class Settings>
 	inline void InheritFovOnlyBoundary(Settings& settings)
 	{
+		EnforceHardOuterBoundary(settings);
 		if (HasLegacyTaaProfile(settings))
 			return;
 		const float visibleScale = FoveatedCommon::ClampCenterScale(settings.foveatedCenterArea);
-		const float feather = FoveatedCommon::ClampBlendFeather(settings.foveatedOuterBlendFeather);
-		settings.periphery_taa_outer_scale = std::min(visibleScale + 2.0f * FoveatedCommon::GetOuterFeather(feather, settings.foveatedDisableOuterFeather), 1.0f);
+		settings.periphery_taa_outer_scale = visibleScale;
 		settings.periphery_taa_center_blend_feather = FoveatedCommon::ClampBlendFeather(settings.periphery_taa_center_blend_feather);
 		settings.periphery_taa_center_area = std::clamp(FoveatedCommon::ClampCenterScale(settings.periphery_taa_center_area),
 			MinimumInnerScale(settings), visibleScale);

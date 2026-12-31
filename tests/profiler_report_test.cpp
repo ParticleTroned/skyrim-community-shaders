@@ -21,7 +21,7 @@ namespace
 	{
 		return { { "baselineMs", baseline }, { "increaseMs", value - baseline }, { "jump", value - baseline > 3 }, { "capExceeded", false }, { "baselineSamples", 30 } };
 	}
-	Json Frame(unsigned index, bool vr = true)
+	Json Frame(unsigned index)
 	{
 		const bool first = index >= 60 && index <= 66, second = index >= 150 && index <= 153;
 		const double cpu = first ? 18 + (index % 4) * 2.0 : second ? 13.0 :
@@ -32,14 +32,11 @@ namespace
 			{ "detected", first || second }, { "eligible", true }, { "cpuComplete", true }, { "gpuComplete", true },
 			{ "cpuSelfMs", cpu }, { "gpuSelfMs", gpu }, { "cpuBaselineMs", 4.0 }, { "gpuBaselineMs", 6.0 },
 			{ "cpuIncreaseMs", cpu - 4 }, { "gpuIncreaseMs", gpu - 6 }, { "cpuJump", cpu - 4 > 3 }, { "gpuJump", gpu - 6 > 3 } };
-		if (vr) {
-			frame["native"] = { { "epoch", 1 }, { "frames", Json::array({ { { "frame", index + 2000 }, { "cpuMs", cpu + 2 }, { "gpuMs", gpu + 3 },
-																{ "cpuDetection", Detection(6, cpu + 2) }, { "gpuDetection", Detection(9, gpu + 3) }, { "dropped", 0 }, { "misPresentedJump", false } } }) } };
-			frame["engineUpdate"] = { { "updates", Json::array({ { { "endFrame", 900 + index }, { "endQpc", 9990 + index * 111 },
-													   { "eligible", true }, { "elapsedMs", cpu * 1.4 }, { "detection", Detection(5.6, cpu * 1.4) },
-													   { "cpuAccounting", { { "accountedCpuMs", 7.0 }, { "offCpuEstimateMs", cpu * 1.4 - 7 }, { "executionCycles", 1234567 } } } } }) } };
-		} else
-			frame["flat"] = { { "accepted", true }, { "presentId", 3000 + index }, { "cpuMs", cpu + 1 }, { "gpuMs", gpu + 2 }, { "cpuDetection", Detection(5, cpu + 1) }, { "gpuDetection", Detection(8, gpu + 2) } };
+		frame["native"] = { { "epoch", 1 }, { "frames", Json::array({ { { "frame", index + 2000 }, { "cpuMs", cpu + 2 }, { "gpuMs", gpu + 3 },
+															{ "cpuDetection", Detection(6, cpu + 2) }, { "gpuDetection", Detection(9, gpu + 3) }, { "dropped", 0 }, { "misPresentedJump", false } } }) } };
+		frame["engineUpdate"] = { { "updates", Json::array({ { { "endFrame", 900 + index }, { "endQpc", 9990 + index * 111 },
+												   { "eligible", true }, { "elapsedMs", cpu * 1.4 }, { "detection", Detection(5.6, cpu * 1.4) },
+												   { "cpuAccounting", { { "accountedCpuMs", 7.0 }, { "offCpuEstimateMs", cpu * 1.4 - 7 }, { "executionCycles", 1234567 } } } } }) } };
 		if (first || second) {
 			frame["incident"] = first ? 1 : 2;
 			frame["passDeltas"] = Json::array();
@@ -70,16 +67,15 @@ namespace
 								{ { "name", "PassBuilder" }, { "calls", 7906 }, { "timedCalls", 494 }, { "timingCoverage", "sampled" }, { "inclusiveMs", nullptr }, { "selfMs", nullptr }, { "longestMs", nullptr },
 									{ "sampledInclusiveMs", 0.125 }, { "sampledSelfMs", 0.062 }, { "sampledLongestMs", 0.003 } } }) } };
 
-		if (vr)
-			frame["engineUpdate"]["updates"][0]["sampledStacks"] = { { "state", "matched_samples" }, { "samplesWithStacks", 3 }, { "source", "SYNTHETIC_STACK_MARKER" } };
+		frame["engineUpdate"]["updates"][0]["sampledStacks"] = { { "state", "matched_samples" }, { "samplesWithStacks", 3 }, { "source", "SYNTHETIC_STACK_MARKER" } };
 		return frame;
 	}
-	std::string Fixture(bool vr = true)
+	std::string Fixture()
 	{
-		Json header{ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" }, { "qpcFrequency", 10000 }, { "vr", vr }, { "started", "SYNTHETIC TEST — not a game recording" },
+		Json header{ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" }, { "qpcFrequency", 10000 }, { "vr", true }, { "started", "SYNTHETIC TEST — not a game recording" },
 			{ "cpuJumpMs", 3.0 }, { "gpuJumpMs", 3.0 }, { "enableCaps", false }, { "worldDetail", true } };
 		std::string journal = header.dump() + "\n";
-		for (unsigned i = 0; i < 180; ++i) journal += Frame(i, vr).dump() + "\n";
+		for (unsigned i = 0; i < 180; ++i) journal += Frame(i).dump() + "\n";
 		return journal + Json{ { "kind", "stop" }, { "incidents", 2 }, { "frames", 180 }, { "droppedPackets", 0 }, { "nativeFrameIndexGaps", 0 }, { "failure", nullptr }, { "reason", "requested" } }.dump() + "\n";
 	}
 	Model Parse(const std::string& data, std::stop_token stop = {})
@@ -177,11 +173,6 @@ namespace
 		const auto html = Html(model);
 		Check(html.find("ID 9001; epoch 17") != std::string::npos && html.find("ID 9001; epoch 18") != std::string::npos, "epoch identity not visible");
 		Check(html.find("end QPC") != std::string::npos, "engine interval end missing from source reference");
-		auto flatHeader = Json::parse(header);
-		flatHeader["vr"] = false;
-		auto flatFrame = Frame(60, false);
-		flatFrame["flat"]["epoch"] = 23;
-		Check(Parse(flatHeader.dump() + "\n" + flatFrame.dump() + "\n" + footer).timeline[2][0].epoch == 23, "Present timing epoch missing");
 	}
 	void ShaderPreparationWithoutPassDelta(const std::string& header, const std::string& footer)
 	{
@@ -230,8 +221,6 @@ int main(int argc, char** argv)
 		for (const auto* expected : { "OpenVR CPU", "Engine update CPU", "24.000 ms", "CubemapCapture", "not a proven cause", "Off-CPU", "first saved observation", "incident-2", "cellMoved", "Grass upload work and batch reuse", "4194304", "123456", "Initial engine batches", "298.000 ms", "NativeBatch", "123456789", "No stacks are collected", "collection complete: false", "unfinished captures:", "Mask setup CPU breakdown", "GeometryFilter", "2.750 ms", "NR CPU stages and shadow uploads", "12.500 ms", "10.250 ms", "SYNTHETIC_STACK_MARKER" })
 			Check(html.find(expected) != std::string::npos, expected);
 		Check(html.find("https://") == std::string::npos && html.find("<script") == std::string::npos, "report has external or executable content");
-		const auto flat = Parse(Fixture(false));
-		Check(flat.timeline[4].empty() && flat.timeline[2][0].frame == 3000 && Html(flat).find("Present interval CPU") != std::string::npos, "flat timing source failed");
 		auto escaped = model;
 		escaped.incidents[0].passes[0][0]["pass"] = "</td><script>alert('x')</script>";
 		escaped.header["started"] = "<img src=x onerror=alert(1)>";
@@ -266,13 +255,10 @@ int main(int argc, char** argv)
 		Check(delayed.timeline[4].size() == 1 && delayed.incidents[0].worst[4].has_value() && delayed.incidents[0].passes[0].empty(), "eligible engine update lost at ineligible arrival frame");
 		auto gaps = model;
 		gaps.footer["nativeFrameIndexGaps"] = 42;
-		gaps.footer["incompleteFlatCpuFrames"] = 7;
-		gaps.footer["incompleteFlatGpuFrames"] = 8;
 		Check(Html(gaps).find("42 missing OpenVR frame IDs") != std::string::npos, "data loss not visible");
-		Check(Html(gaps).find("7 incomplete Present CPU frames") != std::string::npos && Html(gaps).find("8 incomplete Present GPU frames") != std::string::npos, "Present coverage gaps hidden");
 		std::string longJournal = header;
 		for (unsigned i = 0; i < 5000; ++i) {
-			auto frame = Frame(i, false);
+			auto frame = Frame(i);
 			frame["cpuSelfMs"] = i == 1212 ? 99 : 1;
 			longJournal += frame.dump() + "\n";
 		}

@@ -1,4 +1,3 @@
-#include "Utils/FlatFrameTiming.h"
 #include "Utils/VRFrameTiming.h"
 
 #include <array>
@@ -13,38 +12,6 @@
 #include <vector>
 
 #include "vr_live_timing_fixture.h"
-
-namespace TestCadence
-{
-	std::int64_t counter = 1000;
-	float engineSeconds = 0.01f;
-}
-struct LARGE_INTEGER
-{
-	std::int64_t QuadPart = 0;
-};
-bool QueryPerformanceFrequency(LARGE_INTEGER* frequency)
-{
-	frequency->QuadPart = 1000;
-	return true;
-}
-bool QueryPerformanceCounter(LARGE_INTEGER* counter)
-{
-	counter->QuadPart = TestCadence::counter;
-	return true;
-}
-namespace globals
-{
-	struct FrameState
-	{
-		std::uint32_t frameCount = 1;
-	} frameState;
-	auto* state = &frameState;
-}
-namespace RE
-{
-	float GetSecondsSinceLastFrame() { return TestCadence::engineSeconds; }
-}
 
 #include "vr_live_timing_under_test.h"
 
@@ -164,34 +131,6 @@ namespace
 		TestRuntime::frameIntervalSeconds = 0.01;
 		TestRuntime::clientIntervalMs = 10.0f;
 	}
-
-	void FlatCadenceAfterMenuClose()
-	{
-		float sample = 0.0f;
-		bool hasSample = false;
-		for (int i = 0; i < 60; ++i) {
-			++globals::state->frameCount;
-			TestCadence::counter += 10;
-			Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 10.0f) < 0.001f && hasSample,
-				"flat cadence must average consecutive frames");
-		}
-		globals::state->frameCount += 500;
-		TestCadence::counter += 5000;
-		TestCadence::engineSeconds = 0.02f;
-		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 20.0f) < 0.001f && hasSample && sample == 20.0f,
-			"reopening a menu must discard old averages and exclude elapsed closed-menu time");
-		++globals::state->frameCount;
-		TestCadence::counter += 30;
-		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 25.0f) < 0.001f && sample == 30.0f,
-			"consecutive cadence after reopening must include present intervals");
-		TestCadence::counter += 100;
-		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 25.0f) < 0.001f && sample == 30.0f,
-			"same-frame readers must not duplicate cadence samples");
-		globals::state->frameCount += 500;
-		TestCadence::engineSeconds = 0.0f;
-		Check(GetAverageGameFrameMs(sample, hasSample) == 0.0f && !hasSample && sample == 0.0f,
-			"an invalid reopening sample must not display a stale average");
-	}
 }
 
 int main()
@@ -199,7 +138,6 @@ int main()
 	try {
 		LiveAndRecovery();
 		ReprojectedCadence();
-		FlatCadenceAfterMenuClose();
 		TestRuntime::mode = TestRuntime::Mode::LatestOnly;
 		TestRuntime::gameFrame += 100;
 		const auto repeatedLatest = Read();

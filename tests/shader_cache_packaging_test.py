@@ -164,23 +164,23 @@ class ShaderCachePackagingTests(unittest.TestCase):
         return root
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_managed_archives_cover_se_and_vr(self) -> None:
-        for runtime in ("SE", "VR"):
-            with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary) / "runtime"
-                cache = self._managed_cache(root, runtime)
-                manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
-                self.assertEqual(manifest["runtime"], runtime)
-                self.assertEqual(manifest["optimizedRecordCount"], 2)
-                self.assertEqual(manifest["compatibilityVariants"], ["default"])
-                BUILDER.validate_cache_archive(self._archive_cache(root), shutil.which("cmake"), runtime, "CSX 3.18-VR")
+    def test_managed_vr_archive(self) -> None:
+        runtime = "VR"
+        with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "runtime"
+            cache = self._managed_cache(root, runtime)
+            manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
+            self.assertEqual(manifest["runtime"], runtime)
+            self.assertEqual(manifest["optimizedRecordCount"], 2)
+            self.assertEqual(manifest["compatibilityVariants"], ["default"])
+            BUILDER.validate_cache_archive(self._archive_cache(root), shutil.which("cmake"), runtime, "CSX 3.18-VR")
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
     def test_archive_rejects_mismatched_abi_and_invalid_manifest_shape(self) -> None:
         for invalid_manifest in ([], None, {"shaderCacheABI": "b" * 64}):
             with self.subTest(manifest=invalid_manifest), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary) / "runtime"
-                cache = self._managed_cache(root, "SE")
+                cache = self._managed_cache(root, "VR")
                 path = cache / BUILDER.PACK_MANIFEST_FILE_NAME
                 manifest = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(invalid_manifest, dict):
@@ -190,7 +190,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
                 path.write_text(json.dumps(manifest), encoding="utf-8")
                 with self.assertRaises(SystemExit):
                     BUILDER.validate_cache_archive(
-                        self._archive_cache(root), shutil.which("cmake"), "SE", "CSX 3.18-VR"
+                        self._archive_cache(root), shutil.which("cmake"), "VR", "CSX 3.18-VR"
                     )
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
@@ -235,30 +235,30 @@ class ShaderCachePackagingTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
     def test_archive_rejects_malformed_bytecode_with_valid_pack_hashes(self) -> None:
-        for runtime in ("SE", "VR"):
-            for bytecode in (make_dxbc(stage=1), make_dxbc()[:-1]):
-                with self.subTest(runtime=runtime, bytecode=bytecode), tempfile.TemporaryDirectory() as temporary:
-                    root = Path(temporary) / "runtime"
-                    cache = self._managed_cache(root, runtime)
-                    pack_manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text(encoding="utf-8"))
-                    registrations = BUILDER.compatibility_variant_manifest(REPO)["default"]["registrations"]
-                    records = [
-                        {
-                            **BUILDER.shader_pack_record_identity(path, contract, registrations),
-                            "bytecode": contents,
-                        }
-                        for path, contract, contents in (
-                            ("Water/1.pso", "1" * 32, bytecode),
-                            ("Lighting/2.pso", "3" * 32, make_dxbc()),
-                        )
-                    ]
-                    BUILDER.write_shader_pack(
-                        cache / "Optimized.A.csxpack", 1, 1, records, pack_manifest["packSetId"]
+        runtime = "VR"
+        for bytecode in (make_dxbc(stage=1), make_dxbc()[:-1]):
+            with self.subTest(runtime=runtime, bytecode=bytecode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "runtime"
+                cache = self._managed_cache(root, runtime)
+                pack_manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text(encoding="utf-8"))
+                registrations = BUILDER.compatibility_variant_manifest(REPO)["default"]["registrations"]
+                records = [
+                    {
+                        **BUILDER.shader_pack_record_identity(path, contract, registrations),
+                        "bytecode": contents,
+                    }
+                    for path, contract, contents in (
+                        ("Water/1.pso", "1" * 32, bytecode),
+                        ("Lighting/2.pso", "3" * 32, make_dxbc()),
                     )
-                    with self.assertRaisesRegex(SystemExit, "invalid packaged shader bytecode"):
-                        BUILDER.validate_cache_archive(
-                            self._archive_cache(root), shutil.which("cmake"), runtime, "CSX 3.18-VR"
-                        )
+                ]
+                BUILDER.write_shader_pack(
+                    cache / "Optimized.A.csxpack", 1, 1, records, pack_manifest["packSetId"]
+                )
+                with self.assertRaisesRegex(SystemExit, "invalid packaged shader bytecode"):
+                    BUILDER.validate_cache_archive(
+                        self._archive_cache(root), shutil.which("cmake"), runtime, "CSX 3.18-VR"
+                    )
 
     @staticmethod
     def _sample_shader_config() -> dict[str, object]:
@@ -624,7 +624,19 @@ class ShaderCachePackagingTests(unittest.TestCase):
         import yaml
         from hlslkit.compile_shaders import parse_shader_configs
 
+        def check_tasks(path: Path, macro: str) -> None:
+            grass_stages = set()
+            for source, stage, entry, defines in parse_shader_configs(str(path)):
+                values = [value for value in defines if value.partition("=")[0] in {"WETTERNESS", "WETNESS_EFFECTS"}]
+                expected = [macro] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
+                self.assertEqual(values, expected, (source, stage, entry))
+                if source == "RunGrass.hlsl":
+                    grass_stages.add(stage)
+            self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+
         for runtime, captured in BUILDER.configs_for(REPO).items():
+            with self.subTest(runtime=runtime, profile="validation"):
+                check_tasks(captured, "WETTERNESS")
             for reverse_z in (False, True):
                 with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
                     filtered = BUILDER.filter_profile_defines(
@@ -633,15 +645,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
                         feature_states={"ReverseZ": True, "Wetterness": True},
                         reverse_z_enabled=reverse_z,
                     )
-                    tasks = parse_shader_configs(str(filtered))
-                    grass_stages = set()
-                    for source, stage, entry, defines in tasks:
-                        values = [value for value in defines if value.partition("=")[0] == "WETTERNESS"]
-                        expected = ["WETTERNESS="] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
-                        self.assertEqual(values, expected, (source, stage, entry))
-                        if source == "RunGrass.hlsl":
-                            grass_stages.add(stage)
-                    self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+                    check_tasks(filtered, "WETTERNESS=")
 
     def test_profile_globals_reach_compiler_stages_without_capture_aliases(self) -> None:
         import yaml
@@ -739,12 +743,10 @@ class ShaderCachePackagingTests(unittest.TestCase):
         cases = (
             ("VR", BUILDER.SHIPPED_CACHE_PROFILE, {"ReverseZ": True}, None),
             ("VR", BUILDER.PATKA_CACHE_PROFILE, {"ReverseZ": True}, None),
-            ("SE", BUILDER.SHIPPED_CACHE_PROFILE, {"ReverseZ": True}, None),
             ("VR", BUILDER.SHIPPED_CACHE_PROFILE, {"ReverseZ": True}, True),
-            ("SE", BUILDER.SHIPPED_CACHE_PROFILE, {"ReverseZ": True}, True),
             ("VR", BUILDER.PATKA_CACHE_PROFILE, {"ReverseZ": True}, True),
             ("VR", BUILDER.SHIPPED_CACHE_PROFILE, {"ReverseZ": False}, True),
-            ("SE", BUILDER.SHIPPED_CACHE_PROFILE, {}, True),
+            ("VR", BUILDER.SHIPPED_CACHE_PROFILE, {}, True),
         )
         for runtime, profile, states, enabled in cases:
             with self.subTest(runtime=runtime, profile=profile.name, states=states, enabled=enabled), tempfile.TemporaryDirectory() as temporary:
@@ -808,50 +810,12 @@ class ShaderCachePackagingTests(unittest.TestCase):
             (BUILDER.STANDARD_CACHE_VARIANT,),
         )
 
-    def test_se_cross_modlist_overlay_adds_only_known_rungrass_variants(self) -> None:
-        config = {
-            "shaders": [
-                {
-                    "file": "RunGrass.hlsl",
-                    "configs": {
-                        "PSHADER": {"entries": []},
-                        "VSHADER": {"entries": []},
-                    },
-                }
-            ]
-        }
-        BUILDER.append_cross_modlist_variants(config)
-        stages = config["shaders"][0]["configs"]
-        self.assertEqual(
-            {
-                entry["entry"]: tuple(entry["defines"])
-                for entry in stages["PSHADER"]["entries"]
-            },
-            {
-                "Grass:Pixel:1": (),
-                "Grass:Pixel:10006": ("DO_ALPHA_TEST",),
-            },
-        )
-        self.assertEqual(
-            {
-                entry["entry"]: tuple(entry["defines"])
-                for entry in stages["VSHADER"]["entries"]
-            },
-            {
-                "Grass:Vertex:0": (),
-                "Grass:Vertex:5": (),
-                "Grass:Vertex:7": (),
-            },
-        )
-
-
-
-    def test_se_distribution_profile_excludes_only_feature_packages(self) -> None:
+    def test_vr_distribution_profile_excludes_only_feature_packages(self) -> None:
         profile = BUILDER.derive_distribution_profile(REPO)
         self.assertNotIn("WaterHorizon", profile.excluded_short_names)
-        self.assertIn("WetnessEffects", profile.excluded_short_names)
-        self.assertIn("Wetness Effects", profile.excluded_packages)
-        self.assertIn("WETNESS_EFFECTS", profile.excluded_defines)
+        self.assertNotIn("Wetterness", profile.excluded_short_names)
+        self.assertNotIn("Wetterness", profile.excluded_packages)
+        self.assertNotIn("WETTERNESS", profile.excluded_defines)
 
     def test_patka_profile_removes_disabled_feature_defines(self) -> None:
         self.assertEqual(
@@ -902,7 +866,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
         self.assertIn("WATER_EFFECTS", names)
         self.assertTrue(BUILDER.PATKA_EXCLUDED_DEFINES.isdisjoint(names))
         self.assertTrue(BUILDER.DEBUG_PROFILE_DEFINES.isdisjoint(names))
-        self.assertTrue(BUILDER.NON_SHIPPED_DEFINES.isdisjoint(names))
+        self.assertTrue(BUILDER.OBSOLETE_CAPTURE_DEFINES.isdisjoint(names))
 
     def test_patka_profile_writes_matching_feature_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -944,7 +908,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
 
     def test_patka_profile_is_vr_only_and_has_a_distinct_label(self) -> None:
         BUILDER.validate_cache_profile(BUILDER.PATKA_CACHE_PROFILE, ["VR"])
-        for runtimes in (["SE"], ["SE", "VR"]):
+        for runtimes in (["invalid"], ["invalid", "VR"]):
             with self.subTest(runtimes=runtimes):
                 with self.assertRaises(SystemExit):
                     BUILDER.validate_cache_profile(
@@ -994,16 +958,12 @@ class ShaderCachePackagingTests(unittest.TestCase):
                     "test-shader-abi",
                 )
 
-    def test_both_caches_default_to_the_release_core_identity(self) -> None:
+    def test_cache_defaults_to_the_vr_core_identity(self) -> None:
         presets = {
             "configurePresets": [
                 {
-                    "name": "ALL",
+                    "name": "VR",
                     "cacheVariables": {"CSX_VERSION": "12.345-VR"},
-                },
-                {
-                    "name": "AIO-Release",
-                    "cacheVariables": {"CSX_VERSION": "4.0-SE"},
                 },
             ]
         }
@@ -1017,17 +977,13 @@ class ShaderCachePackagingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(
-                BUILDER.default_plugin_version(source_root, "SE"),
-                "CSX 12.345.0-VR",
-            )
-            self.assertEqual(
                 BUILDER.default_plugin_version(source_root, "VR"),
                 "CSX 12.345.0-VR",
             )
             variables = presets["configurePresets"][0]["cacheVariables"]
             manifest.write_text(json.dumps({"12.345-VR": "12.345.1"}), encoding="utf-8")
-            for runtime in ("SE", "VR"):
-                self.assertEqual(BUILDER.default_plugin_version(source_root, runtime), "CSX 12.345.1-VR")
+            runtime = "VR"
+            self.assertEqual(BUILDER.default_plugin_version(source_root, runtime), "CSX 12.345.1-VR")
             for content in ('{', '[]', *(
                 json.dumps({"12.345-VR": value})
                 for value in ("", "12.345.01", "12.345.1-rc.1", "12.345.65536", "12.346.0", 1, None)
@@ -1041,7 +997,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
             manifest.write_text(json.dumps({"12.345-VR": "12.345.1"}), encoding="utf-8")
             variables["CSX_RELEASE_VERSION"] = "12.345.7"
             (source_root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
-            self.assertEqual(BUILDER.default_plugin_version(source_root, "SE"), "CSX 12.345.7-VR")
+            self.assertEqual(BUILDER.default_plugin_version(source_root, "VR"), "CSX 12.345.7-VR")
             for invalid in ("12.346.0", "12.345.65536", "12.345.01", 1, None):
                 variables["CSX_RELEASE_VERSION"] = invalid
                 (source_root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
@@ -1049,8 +1005,8 @@ class ShaderCachePackagingTests(unittest.TestCase):
                     BUILDER.default_plugin_version(source_root, "VR")
 
     def test_shipped_caches_match_local_plugin_version(self) -> None:
-        for runtime in ("SE", "VR"):
-            self.assertEqual(BUILDER.default_plugin_version(REPO, runtime), "CSX 3.21.3-VR")
+        runtime = "VR"
+        self.assertEqual(BUILDER.default_plugin_version(REPO, runtime), "CSX 3.22.0-VR")
 
     def test_runtime_remains_in_each_record_compile_state(self) -> None:
         states: list[str] = []
@@ -1061,30 +1017,29 @@ class ShaderCachePackagingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for runtime in ("SE", "VR"):
-                cache_dir = root / runtime
-                cache_dir.mkdir()
-                (cache_dir / BUILDER.INFO_FILE_NAME).write_text(
-                    "[Cache]\n"
-                    "[LightLimitFix]\n"
-                    "Enabled = true\n"
-                    "ShaderCacheABI = 1\n",
-                    encoding="utf-8",
-                )
-                BUILDER.write_shader_cache_manifest(
-                    cache_dir,
-                    root / "Shaders",
-                    runtime,
-                    {},
-                    record_manifest,
-                    "a" * 64,
-                    [],
-                )
+            runtime = "VR"
+            cache_dir = root / runtime
+            cache_dir.mkdir()
+            (cache_dir / BUILDER.INFO_FILE_NAME).write_text(
+                "[Cache]\n"
+                "[LightLimitFix]\n"
+                "Enabled = true\n"
+                "ShaderCacheABI = 1\n",
+                encoding="utf-8",
+            )
+            BUILDER.write_shader_cache_manifest(
+                cache_dir,
+                root / "Shaders",
+                runtime,
+                {},
+                record_manifest,
+                "a" * 64,
+                [],
+            )
 
         self.assertEqual(
             states,
             [
-                f"ShaderCacheABI={'a' * 64};FeatureShaderABI=LightLimitFix:1;",
                 f"VR;ShaderCacheABI={'a' * 64};FeatureShaderABI=LightLimitFix:1;",
             ],
         )
@@ -1168,30 +1123,30 @@ class LightingDetailMapWorkloadTests(unittest.TestCase):
         import yaml
         from hlslkit.compile_shaders import parse_shader_configs
 
-        for runtime in ("SE", "VR"):
-            for reverse_z in (False, True):
-                with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
-                    filtered = BUILDER.filter_profile_defines(
-                        BUILDER.configs_for(REPO)[runtime], Path(temporary) / "filtered.yaml",
-                        yaml, BUILDER.SHIPPED_CACHE_PROFILE,
-                        feature_states={"DetailMaps": True, "TruePBR": True, "ReverseZ": True},
-                        reverse_z_enabled=reverse_z,
-                    )
-                    tasks = parse_shader_configs(str(filtered))
-                    BUILDER.compile_task_defines(tasks)
-                    pixels = {entry: defines for source, stage, entry, defines in tasks
-                              if source == "Lighting.hlsl" and stage == "PSHADER"}
-                    for descriptor in (0x4009, 0x4019, 0x4039, 0x104009, 0x104019, 0x104039):
-                        key = f"Lighting:Pixel:{descriptor:X}"
-                        self.assertIn(key, pixels)
-                        defines = pixels[key]
-                        names = {value.split("=", 1)[0] for value in defines}
-                        self.assertTrue({"VC", "TRUE_PBR", "DETAIL_MAPS"} <= names)
-                        self.assertEqual("DEFERRED" in names, bool(descriptor & 0x10))
-                        self.assertEqual("DO_ALPHA_TEST" in names, bool(descriptor & 0x100000))
-                        self.assertEqual("CHARACTER_CATEGORY" in names, bool(descriptor & 0x20))
-                        self.assertEqual([value for value in defines if value.split("=", 1)[0] == "REVERSE_Z"],
-                                         ["REVERSE_Z="] if reverse_z else [])
+        runtime = "VR"
+        for reverse_z in (False, True):
+            with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
+                filtered = BUILDER.filter_profile_defines(
+                    BUILDER.configs_for(REPO)[runtime], Path(temporary) / "filtered.yaml",
+                    yaml, BUILDER.SHIPPED_CACHE_PROFILE,
+                    feature_states={"DetailMaps": True, "TruePBR": True, "ReverseZ": True},
+                    reverse_z_enabled=reverse_z,
+                )
+                tasks = parse_shader_configs(str(filtered))
+                BUILDER.compile_task_defines(tasks)
+                pixels = {entry: defines for source, stage, entry, defines in tasks
+                          if source == "Lighting.hlsl" and stage == "PSHADER"}
+                for descriptor in (0x4009, 0x4019, 0x4039, 0x104009, 0x104019, 0x104039):
+                    key = f"Lighting:Pixel:{descriptor:X}"
+                    self.assertIn(key, pixels)
+                    defines = pixels[key]
+                    names = {value.split("=", 1)[0] for value in defines}
+                    self.assertTrue({"VC", "TRUE_PBR", "DETAIL_MAPS"} <= names)
+                    self.assertEqual("DEFERRED" in names, bool(descriptor & 0x10))
+                    self.assertEqual("DO_ALPHA_TEST" in names, bool(descriptor & 0x100000))
+                    self.assertEqual("CHARACTER_CATEGORY" in names, bool(descriptor & 0x20))
+                    self.assertEqual([value for value in defines if value.split("=", 1)[0] == "REVERSE_Z"],
+                                     ["REVERSE_Z="] if reverse_z else [])
 
     def test_detail_maps_pairs_only_runtime_eligible_pixels(self) -> None:
         flag, excluded, techniques = BUILDER.lighting_detail_map_policy(REPO)
@@ -1295,8 +1250,6 @@ class ObservedVRShaderCoverageTests(unittest.TestCase):
             inputs = json.dumps(["standalone-v1", "Data/Shaders/" + source, request["profile"], "main", flags, contract], separators=(",", ":"))
             expected = combine_hashes(combine_hashes(hash_string("VR;"), hash_string("")), hash_string(inputs))
             self.assertEqual(helpers.compile_digest(request, "VR;"), expected)
-        se = helpers.release_requests("SE", {"VR": True, "Upscaling": True, "GrassOptimizations": True})
-        self.assertFalse(any(item["source"].startswith("VR/InSceneOverlay") for item in se))
 
     def test_exact_input_fxc_flags_are_not_silently_changed(self) -> None:
         import standalone_shader_cache as helpers

@@ -20,7 +20,7 @@ namespace NeuralSettingsKeyReference
 		const float coverage = std::isfinite(a_settings.foveatedCenterArea) ?
 		                           std::clamp(a_settings.foveatedCenterArea, 0.25f, 1.0f) :
 		                           1.0f;
-		const bool masked = globals::game::isVR && a_settings.foveatedVendorDispatch && coverage < 0.999f;
+		const bool masked = a_settings.foveatedVendorDispatch && coverage < 0.999f;
 		a_settings.neuralRenderingFovOnly = masked;
 		a_settings.neuralRenderingRenderscaleFov = masked;
 		uint64_t hash = 0xCBF29CE484222325ull;
@@ -112,10 +112,6 @@ namespace NeuralSettingsKeyReference
 			}
 			add(a_settings.neuralCharacterMaskTestMode);
 		}
-		if (insertionPoint == NeuralRendering::InsertionPoint::FinalLdrPreUi) {
-			addFloat(ClampFoveatedBlendFeather(
-				a_settings.neuralRenderingBlendFeather));
-		}
 
 		const auto addMaskGeometry = [&]() {
 			addFloat(ClampFoveatedCenterHorizontalScale(
@@ -129,24 +125,20 @@ namespace NeuralSettingsKeyReference
 			addFloat(ClampFoveatedMaskOffsetAdjustment(
 				a_settings.foveatedRightEyeMaskOffsetY));
 		};
-		const bool centralUsesMaskGeometry = globals::game::isVR &&
-		                                     a_settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent;
+		const bool centralUsesMaskGeometry = a_settings.neuralRenderingCentralAreaPercent < NeuralRendering::kMaximumCentralAreaPercent;
 		if (centralUsesMaskGeometry) {
 			addMaskGeometry();
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
 		}
-		const bool foveatedRequested = globals::game::isVR && a_settings.foveatedVendorDispatch &&
+		const bool foveatedRequested = a_settings.foveatedVendorDispatch &&
 		                               FoveatedCommon::IsActiveCoverage(a_settings.foveatedCenterArea);
 		add(foveatedRequested);
-		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, a_settings.neuralRenderingFovOnly, globals::game::isVR, a_settings.neuralRenderingRenderscaleFov))
+		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, a_settings.neuralRenderingFovOnly, a_settings.neuralRenderingRenderscaleFov))
 			return hash;
 
-		addFloat(FoveatedBlendPolicy::EffectiveFalloff(
-			globals::game::isVR && a_settings.foveatedBlendCurveEnabled, a_settings.foveatedBlendFalloff));
 		const bool visualizeMask =
 			a_settings.foveatedPeripheryMaskVisualization;
 		add(visualizeMask);
-		add(a_settings.foveatedDisableOuterFeather);
 
 		if (!centralUsesMaskGeometry)
 			addMaskGeometry();
@@ -164,7 +156,6 @@ namespace NeuralSettingsKeyReference
 				centerArea));
 		} else {
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
-			addFloat(ClampFoveatedBlendFeather(a_settings.foveatedOuterBlendFeather));
 		}
 		return hash;
 	}

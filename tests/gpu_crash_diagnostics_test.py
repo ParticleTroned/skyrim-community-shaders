@@ -34,16 +34,18 @@ class GpuCrashDiagnosticsTests(unittest.TestCase):
         source = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
         driver = (ROOT / "tests/vr_device_loss_test.cpp").read_text(encoding="utf-8")
         # Execute the production admission up to the unchanged legacy handling.
+        recovery = (ROOT / "src/Features/Upscaling/VRRenderScaleRecovery.cpp").read_text(encoding="utf-8")
         admission = block(source, "void Upscaling::MarkSubmitStageDeviceLost(")
         admission = admission.split("\tVRVendorRelatchPolicy::InvalidateStartupNativeFallbackRetry(", 1)[0]
         admission += "(void)loggedResult; ++legacyHandlingCalls; }"
+        relatch = (ROOT / "src/Features/Upscaling/Detail/VRRelatch.h").read_text(encoding="utf-8")
         implementations = [
-            re.search(r"constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = [^;]+;", source).group(),
+            re.search(r"constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = [^;]+;", relatch).group(),
             block(source, "bool IsD3DDeviceRemovedResult("),
             block(source, "bool IsD3DDeviceRemovedReason("),
             block(source, "HRESULT GetD3DDeviceRemovedReason("),
             block(source, "[[noreturn]] void RaiseVRRenderScaleTerminalFailure("),
-            block(source, "[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss("),
+            block(recovery, "[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss("),
             admission,
             block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfNeeded("),
             block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfDeviceRemoved("),
@@ -62,7 +64,7 @@ class GpuCrashDiagnosticsTests(unittest.TestCase):
                 cwd=directory, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            for mode in ("healthy", "fallback", "se", "ae", "optional_provider", "missing_device",
+            for mode in ("healthy", "fallback", "optional_provider", "missing_device",
                          "idle", "transition", "removed", "reset", "invalid_call",
                          "driver_error", "no_frame", "empty_context", "no_logger",
                          "log_throws", "flush_throws", "logging_off", "concurrent", "legacy_exception"):
@@ -113,7 +115,6 @@ struct State { std::uint32_t frameCount = 91; } frame;
 namespace globals {
     State* state = &frame;
     namespace d3d { Device* device = &primary; }
-    namespace game { bool isVR = true; }
     namespace features { Upscaling upscaling; }
 }
 int writes = 0, flushes = 0;
@@ -148,7 +149,6 @@ int main(int argc, char** argv) {
     Require(writes == 0 && flushes == 0 && primary.queries == 0 &&
         globals::features::upscaling.queries == 0, "Healthy Present performed diagnostic work");
     if (mode == "missing") globals::d3d::device = nullptr;
-    if (mode == "flat") globals::game::isVR = false;
     if (mode == "other_error") primary.reason = S_OK;
     const HRESULT firstResult = mode == "other_error" ? E_POINTER : REMOVED;
     if (mode == "concurrent") {
@@ -167,11 +167,11 @@ int main(int argc, char** argv) {
         primary.queries == (mode == "missing" ? 0 : 1), "Incorrect primary-device query");
     Require(recordedReason == static_cast<std::uint32_t>(mode == "missing" ? E_POINTER : primary.reason),
         "Incorrect device-removal reason");
-    Require(globals::features::upscaling.queries == (mode == "flat" ? 0 : 1),
+    Require(globals::features::upscaling.queries == 1,
         "Incorrect transition snapshot work");
-    Require(recordedState == (mode == "flat" ? "not-applicable" : "Applying") &&
-        recordedEpoch == (mode == "flat" ? 0u : 37u) &&
-        recordedRevision == (mode == "flat" ? 0u : 19u), "Incorrect transition state");
+    Require(recordedState == "Applying" &&
+        recordedEpoch == 37u &&
+        recordedRevision == 19u, "Incorrect transition state");
     std::cout << "First Present failure case passed: " << mode << '\n';
 }
 '''.replace("PRODUCTION_HELPER", helper)
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
                 cwd=directory, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            for mode in ("vr", "flat", "missing", "concurrent", "other_error"):
+            for mode in ("vr", "missing", "concurrent", "other_error"):
                 with self.subTest(mode=mode):
                     result = subprocess.run([str(executable), mode], capture_output=True,
                                             text=True, timeout=15)
@@ -194,25 +194,24 @@ int main(int argc, char** argv) {
     def test_native_production_isolation(self):
         with tempfile.TemporaryDirectory(prefix="csx-gpu-diagnostics-gate-") as directory:
             unit = Path(directory) / "unit.cpp"
-            for runtime in ("SE", "AE", "VR"):
-                for name in SHARED + DIAGNOSTICS:
-                    source = (ROOT / name).read_text(encoding="utf-8")
-                    source = re.sub(r"^\s*#\s*(?:include|pragma)\b[^\n]*", "", source, flags=re.M)
-                    unit.write_text(source, encoding="utf-8")
-                    for enabled in (False, True):
-                        result = subprocess.run(
-                            [self.compiler, "/nologo", "/EP", "/TP", "/utf-8",
-                             f"/DENABLE_SKYRIM_{runtime}=1",
-                             "/DDEVBENCH_BRIDGE_ENABLED" if enabled else "/UDEVBENCH_BRIDGE_ENABLED",
-                             str(unit)], capture_output=True, text=True, timeout=30,
-                        )
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        diagnostics = re.search(r"GpuCrash|gpuCrash|gpu_crash|crashDiagnostic", result.stdout)
-                        self.assertEqual(bool(diagnostics), enabled, (runtime, name, enabled))
-                        if not enabled and name in DIAGNOSTICS:
-                            self.assertFalse(result.stdout.strip(), (runtime, name))
-                        if name == "src/Hooks.cpp":
-                            self.assertIn("LogFirstPresentFailure", result.stdout)
+            for name in SHARED + DIAGNOSTICS:
+                source = (ROOT / name).read_text(encoding="utf-8")
+                source = re.sub(r"^\s*#\s*(?:include|pragma)\b[^\n]*", "", source, flags=re.M)
+                unit.write_text(source, encoding="utf-8")
+                for enabled in (False, True):
+                    result = subprocess.run(
+                        [self.compiler, "/nologo", "/EP", "/TP", "/utf-8",
+                         "/DENABLE_SKYRIM_VR=1",
+                         "/DDEVBENCH_BRIDGE_ENABLED" if enabled else "/UDEVBENCH_BRIDGE_ENABLED",
+                         str(unit)], capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    diagnostics = re.search(r"GpuCrash|gpuCrash|gpu_crash|crashDiagnostic", result.stdout)
+                    self.assertEqual(bool(diagnostics), enabled, (name, enabled))
+                    if not enabled and name in DIAGNOSTICS:
+                        self.assertFalse(result.stdout.strip(), name)
+                    if name == "src/Hooks.cpp":
+                        self.assertIn("LogFirstPresentFailure", result.stdout)
 
 
 if __name__ == "__main__":

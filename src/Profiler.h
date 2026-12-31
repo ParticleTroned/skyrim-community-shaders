@@ -1,7 +1,6 @@
 #pragma once
 
 #include "RenderTargetStats.h"
-#include "Utils/FlatFrameTiming.h"
 #include "Utils/PassTimingCapture.h"
 #include "Utils/ProfilerTiming.h"
 
@@ -172,8 +171,6 @@ public:
 		virtual void Boundary(uint32_t frame) noexcept = 0;
 		virtual void Cpu(uint32_t frame, const std::vector<TimerResult>& timers, bool complete) noexcept = 0;
 		virtual void Resolved(uint32_t frame, const std::vector<TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept = 0;
-		/** Flat Present samples can be updated later when their GPU query resolves. */
-		virtual void FlatTiming(const Util::FlatFrameTiming::Sample&, uint64_t, bool, bool) noexcept {}
 		/** Completed queue contributions; may run on a submission thread and must not re-enter Profiler. */
 		virtual void ExternalGpu(uint64_t, std::string_view, uint32_t, float) noexcept {}
 		virtual void Stop(const char* reason) noexcept = 0;
@@ -183,8 +180,7 @@ public:
 	bool HasFrameObserver() const { return frameObserver != nullptr; }
 	bool IsFrameObserver(const FrameObserver* observer) const { return frameObserver == observer; }
 
-	/** @brief Flat timing is opt-in; VR retains the original pass capture lifecycle. */
-	void Initialize(ID3D11Device* device, ID3D11DeviceContext* context, bool flatRuntime = false);
+	void Initialize(ID3D11Device* device, ID3D11DeviceContext* context);
 	void Release();
 	/** Disabling cancels unresolved GPU samples; published histories remain available. */
 	void SetUserEnabled(bool a_enabled);
@@ -264,14 +260,6 @@ public:
 	bool BeginCpuPass(std::string_view name);
 	void EndCpuPass();
 	void EndFrame(uint32_t a_frameCount);
-	/** @brief Closes flat timing before Present; true grants ownership of the matching completion. */
-	bool BeginFlatPresent(uint32_t frameCount, UINT flags, bool supported = true);
-	/** @brief Accepts or rejects that Present, then starts the next flat frame. */
-	void CompleteFlatPresent(HRESULT result);
-	/** Render-thread demand for whole-frame counters until the next Present, without pass capture. */
-	void RequestFlatTiming();
-	/** @brief Null on VR; flat history retains source IDs while GPU queries are pending. */
-	const Util::FlatFrameTiming::History* GetFlatTiming() const { return flatTiming ? &flatTiming->history : nullptr; }
 
 	/** @brief Owner-thread view; false leaves statistics unspecified and avoids calculating them. */
 	const std::vector<TimerResult>& GetResults(bool includeStatistics = true) const;
@@ -353,10 +341,6 @@ private:
 	{
 		RenderTargetStats::Frame renderTargets;
 		winrt::com_ptr<ID3D11Query> disjoint;
-		winrt::com_ptr<ID3D11Query> wholeFrameBegin;
-		winrt::com_ptr<ID3D11Query> wholeFrameEnd;
-		uint64_t flatPresentId = 0;
-		bool wholeFrameStarted = false;
 		struct TimerPair
 		{
 			winrt::com_ptr<ID3D11Query> begin;
@@ -384,7 +368,6 @@ private:
 		uint32_t capturedFrame = 0;
 		uint64_t captureSessionId = 0;
 		bool capturedCpu = false;
-		bool capturedGpu = false;
 		bool gpuTimingsIncomplete = false;
 		bool timerGrowthFailed = false;
 		bool cpuTimingsIncomplete = false;
@@ -407,24 +390,6 @@ private:
 	void StopRenderTargetCapture();
 
 	FrameQueries frames[kFrameLatency];
-	struct FlatTiming
-	{
-		Util::FlatFrameTiming::History history;
-		Util::FlatFrameTiming::Sample pending;
-		double cpuBeginMs = 0.0;
-		double presentStartMs = 0.0;
-		uint32_t pendingSlot = 0;
-		uint64_t pendingEpoch = 0;
-		bool presentPending = false;
-		bool pendingEnabled = false;
-		bool hasQuerySlot = false;
-		bool supported = true;
-		bool requested = false;
-		bool liveActive = false;
-	};
-	std::unique_ptr<FlatTiming> flatTiming;
-	uint64_t flatSourceEpoch = 0;
-	double ReadFlatClockMs() const;
 	uint32_t writeFrame = 0;
 	uint32_t readFrame = 0;
 	bool initialized = false;

@@ -84,8 +84,7 @@ namespace SIE
 																								   (descriptor & 8 ? "RENDER_SHADOWMASK" : descriptor & 4 ? "RENDER_SHADOWMAP" :
 																																							"RENDER_DEPTH"),
 					"");
-			if (descriptor & 1)
-				definitions.emplace_back("VR", "1");
+			definitions.emplace_back("VR", "1");
 			if (descriptor & 2)
 				definitions.emplace_back("REVERSE_Z", "1");
 			if (descriptor & 32)
@@ -284,6 +283,8 @@ int main(int argc, char** argv)
 				Require(culling->vertex == cached.vertex && culling->domain == cached.domain && offset->hull == culling->hull,
 					"Patch reuse lost stage sharing across culling and offset-depth variants");
 			}
+			// The cancellation deadline measures worker handoff, excluding cold FXC compilation.
+			Require(pipelines.Get(utility, 3), "VR Reverse Z patch-reuse shaders failed to compile");
 			const auto warmed = compiles.load();
 			for (bool enabled : { false, true, true, false }) {
 				pipelines.SetReusePatchSurface(enabled);
@@ -353,7 +354,7 @@ int main(int argc, char** argv)
 				pipelines.Clear();
 				Require(pipelines.Size() == 0 && pipelines.Get(utility, 0), "Cache clear did not reset native variant capacity");
 			}
-			for (uint32_t descriptor = 0; descriptor < 4; ++descriptor) {
+			for (uint32_t descriptor : { 1u, 3u }) {
 				TerrainTessellationPipelines pipelines;
 				const auto before = compiles.load();
 				const auto* offset = pipelines.Get(utility, descriptor, true);
@@ -369,8 +370,7 @@ int main(int argc, char** argv)
 					Require(pipelines.Get(utility, descriptor, bool(draw % 2)) == (draw % 2 ? offset : normal), "Warm draw replaced its cached pipeline");
 				Require(compiles - before == 4 && SIE::ShaderCache::lookups == lookups, "Warm draws compiled or reconstructed shader definitions");
 				Defines definitions{ { "RENDER_DEPTH", "" }, { "OFFSET_DEPTH", "" } };
-				if (descriptor & 1)
-					definitions.emplace_back("VR", "1");
+				definitions.emplace_back("VR", "1");
 				if (descriptor & 2)
 					definitions.emplace_back("REVERSE_Z", "1");
 				for (const auto& [target, entry] : { std::pair{ "vs_5_0", "TerrainVS" }, std::pair{ "hs_5_0", "TerrainHS" }, std::pair{ "ds_5_0", "TerrainDS" } }) {
@@ -391,7 +391,7 @@ int main(int argc, char** argv)
 				Require(compiles == beforeCulling + 2, "Culling modes recompiled shared native stages");
 			}
 			RE::BSShader decalShader{ { RE::BSShader::Type::Lighting } };
-			for (uint32_t permutation = 0; permutation < 4; ++permutation) {
+			for (uint32_t permutation : { 1u, 3u }) {
 				TerrainTessellationPipelines pipelines;
 				for (bool mask : { false, true }) {
 					Require(pipelines.Get(decalShader, 16 | permutation, false, mask, true)->pass == TerrainTessellationPipelines::Pass::Decal,
@@ -404,12 +404,12 @@ int main(int argc, char** argv)
 						"Footprint material pipeline is unavailable");
 				}
 			}
-			for (bool vr : { false, true }) {
+			{
 				TerrainTessellationPipelines materialPipelines;
 				for (auto* shader : { &utility, &decalShader })
 					for (bool decal : { false, true })
 						for (uint32_t cull : { 0u, 1u, 2u }) {
-							const uint32_t descriptor = uint32_t(vr) | (decal && shader == &decalShader ? 16u : 0u);
+							const uint32_t descriptor = 1u | (decal && shader == &decalShader ? 16u : 0u);
 							const auto* original = materialPipelines.Get(*shader, descriptor, false, true, decal, cull);
 							const auto* material = materialPipelines.Get(*shader, descriptor, false, true, decal, cull, true);
 							Require(original && material && original->vertex == material->vertex && original->domain != material->domain && original->hull != material->hull,
@@ -417,7 +417,7 @@ int main(int argc, char** argv)
 						}
 			}
 
-			for (uint32_t descriptor : { 4u, 5u, 8u, 9u, 36u, 37u }) {
+			for (uint32_t descriptor : { 5u, 9u, 37u }) {
 				TerrainTessellationPipelines shadows;
 				const auto* material = shadows.Get(utility, descriptor, false, false, false, 2, true);
 				Require(material && bool(material->patchCulling) == ((descriptor & 32) == 0),
@@ -692,7 +692,7 @@ int main(int argc, char** argv)
 			Require(!warming.Waiting() && prewarmCalls == 4, "Paused prewarm lost a recorded stage or did not resume");
 		}
 		std::cout << (argc > 1 ? "Passed async fallback, cancellation, publication, stage failure, warm reuse and prewarm validation\n" :
-								 "Passed flat/VR standard/reverse depth stage sharing and DXBC checks, plus async lifecycle and prewarm validation\n");
+								 "Passed VR standard/reverse depth stage sharing and DXBC checks, plus async lifecycle and prewarm validation\n");
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

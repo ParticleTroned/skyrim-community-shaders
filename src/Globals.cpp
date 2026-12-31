@@ -52,7 +52,6 @@
 #include "Features/WaterEffects.h"
 #include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Menu.h"
 #include "Menu/ProfilerRecordingUI.h"
@@ -125,7 +124,6 @@ namespace globals
 		VR vr{};
 		WaterEffects waterEffects{};
 		PerformanceOverlay performanceOverlay{};
-		WetnessEffects wetnessEffects{};
 		ExtendedTranslucency extendedTranslucency{};
 		Upscaling upscaling{};
 		RenderDoc renderDoc{};
@@ -148,7 +146,6 @@ namespace globals
 		RE::BSShaderManager::State* smState = nullptr;
 		RE::TES* tes = nullptr;
 		RE::TESWaterSystem* waterSystem = nullptr;
-		bool isVR = false;
 		RE::MemoryManager* memoryManager = nullptr;
 		RE::INISettingCollection* iniSettingCollection = nullptr;
 		RE::INIPrefSettingCollection* iniPrefSettingCollection = nullptr;
@@ -222,7 +219,6 @@ namespace globals
 			graphicsState = RE::BSGraphics::State::GetSingleton();
 			renderer = RE::BSGraphics::Renderer::GetSingleton();
 			smState = &RE::BSShaderManager::State::GetSingleton();
-			isVR = REL::Module::IsVR();
 			iniSettingCollection = RE::INISettingCollection::GetSingleton();
 			iniPrefSettingCollection = RE::INIPrefSettingCollection::GetSingleton();
 			gameSettingCollection = RE::GameSettingCollection::GetSingleton();
@@ -231,9 +227,9 @@ namespace globals
 				bAllowScreenShot = nullptr;
 			RefreshTES();
 			waterSystem = RE::TESWaterSystem::GetSingleton();
-			cameraNear = (float*)(REL::RelocationID(517032, 403540).address() + 0x40);
-			cameraFar = (float*)(REL::RelocationID(517032, 403540).address() + 0x44);
-			deltaTime = (float*)REL::RelocationID(523660, 410199).address();
+			cameraNear = (float*)(REL::ID(517032).address() + 0x40);
+			cameraFar = (float*)(REL::ID(517032).address() + 0x44);
+			deltaTime = (float*)REL::ID(523660).address();
 
 			currentPixelShader = GET_INSTANCE_MEMBER_PTR(currentPixelShader, shadowState);
 			currentVertexShader = GET_INSTANCE_MEMBER_PTR(currentVertexShader, shadowState);
@@ -241,9 +237,9 @@ namespace globals
 
 			ui = RE::UI::GetSingleton();
 			calendar = RE::Calendar::GetSingleton();
-			perFrame = { REL::RelocationID(524768, 411384) };
+			perFrame = { REL::ID(524768) };
 
-			currentAccumulator = { REL::RelocationID(527650, 414600) };
+			currentAccumulator = { REL::ID(527650) };
 		}
 
 		{
@@ -271,7 +267,7 @@ namespace globals
 		calendar = RE::Calendar::GetSingleton();
 		utilityShader = RE::BSUtilityShader::GetSingleton();
 		waterSystem = RE::TESWaterSystem::GetSingleton();
-		bEnableVolumetricLighting = reinterpret_cast<bool*>(REL::RelocationID(527940, 414913).address());
+		bEnableVolumetricLighting = reinterpret_cast<bool*>(REL::ID(527940).address());
 
 		bEnableLandFade = iniSettingCollection->GetSetting("bEnableLandFade:Display");
 
@@ -289,19 +285,13 @@ namespace globals
 	}
 
 	/// Copy a proven upload source before Unmap invalidates its CPU access.
-	void CacheFramebuffer(const void* data)
+	void CacheFramebuffer(const FrameBufferVR& buffer)
 	{
 		using namespace game;
-		if (REL::Module::IsVR()) {
-			auto frameBufferVR = static_cast<const FrameBufferVR*>(data);
-			frameBufferCached.vr = *frameBufferVR;
-		} else {
-			auto frameBuffer = static_cast<const FrameBuffer*>(data);
-			frameBufferCached.nonVR = *frameBuffer;
-		}
+		frameBufferCached.vr = buffer;
 		mappedFrameBuffer = nullptr;
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		if (game::isVR && state && features::upscaling.IsNeuralRenderingEnabled())
+		if (state && features::upscaling.IsNeuralRenderingEnabled())
 			features::upscaling.RecordNeuralCaptureCamera(state->frameCount);
 #endif
 	}
@@ -309,21 +299,12 @@ namespace globals
 	/// Correct the CPU copy and upload it before Unmap, avoiding repeated reads from WC memory.
 	void CacheMappedFramebuffer(void* data)
 	{
-		using namespace game;
-		static_assert(std::is_trivially_copyable_v<FrameBuffer> && std::is_trivially_copyable_v<FrameBufferVR>);
-		if (isVR) {
-			FrameBufferVR corrected;
-			Util::CopyFromMappedBuffer(&corrected, data, sizeof(corrected));
-			if (features::reverseZ.FixupMappedFrameBufferVR(corrected))
-				std::memcpy(data, &corrected, sizeof(corrected));
-			CacheFramebuffer(&corrected);
-		} else {
-			FrameBuffer corrected;
-			Util::CopyFromMappedBuffer(&corrected, data, sizeof(corrected));
-			if (features::reverseZ.FixupMappedFrameBuffer(corrected))
-				std::memcpy(data, &corrected, sizeof(corrected));
-			CacheFramebuffer(&corrected);
-		}
+		static_assert(std::is_trivially_copyable_v<FrameBufferVR>);
+		FrameBufferVR corrected;
+		Util::CopyFromMappedBuffer(&corrected, data, sizeof(corrected));
+		if (features::reverseZ.FixupMappedFrameBufferVR(corrected))
+			std::memcpy(data, &corrected, sizeof(corrected));
+		CacheFramebuffer(corrected);
 	}
 
 	static bool vrFrameBufferUploadHookReady = false;
@@ -335,10 +316,11 @@ namespace globals
 		if (context == d3d::context && resource == *game::perFrame && subresource == 0) {
 			game::mappedFrameBuffer = nullptr;
 			if (source && destination) {
-				auto corrected = *static_cast<const FrameBufferVR*>(source);
+				FrameBufferVR corrected;
+				std::memcpy(&corrected, source, sizeof(corrected));
 				if (features::reverseZ.FixupMappedFrameBufferVR(corrected))
 					std::memcpy(destination, &corrected, sizeof(corrected));
-				CacheFramebuffer(&corrected);
+				CacheFramebuffer(corrected);
 			}
 		}
 		context->Unmap(resource, subresource);
@@ -347,13 +329,13 @@ namespace globals
 	void InstallVRFrameBufferUploadHook()
 	{
 		static bool installed = false;
-		if (!game::isVR || installed)
+		if (installed)
 			return;
 		if (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15) {
 			logger::error("VR frame-buffer upload observer unavailable for this runtime");
 			return;
 		}
-		const auto upload = REL::RelocationID(75472, 0).address();
+		const auto upload = REL::ID(75472).address();
 		constexpr std::array<std::uint8_t, 8> mapResult{ 0xFF, 0x50, 0x70, 0x48, 0x8B, 0x44, 0x24, 0x40 };
 		// Validate the copy and argument setup so the CPU source stays intact until Unmap.
 		constexpr std::array<std::uint8_t, 120> sourceCopy{

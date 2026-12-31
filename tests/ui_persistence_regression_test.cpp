@@ -71,6 +71,7 @@ namespace Util::FileHelpers
 namespace SettingsSerialization
 {
 	std::string Serialize(const json& values) { return values.dump(1); }
+	bool WriteCheckedPatchAtomic(const std::filesystem::path&, const json&, const json&, std::string&);
 	bool WriteMigratedFileAtomic(const std::filesystem::path&, const json&, const json&, std::string&);
 }
 #include "ui_settings_migration.h"
@@ -185,11 +186,23 @@ static void CheckSettingsMigration()
 	Require(std::filesystem::create_directories(root), "migration owns a fresh test directory");
 	const auto path = root / "SettingsUser.json";
 	const auto backup = root / "SettingsUser.json.legacy.bak";
-	const std::string original = "{\r\n  \"enabled\": false, \"unknown\": [0, null]\r\n}\r\n";
-	std::ofstream(path, std::ios::binary) << original;
-	const auto source = json::parse(original);
-	const json converted{ { "enabled", false }, { "unknown", { 0, nullptr } }, { "format", 1 } };
 	std::string error;
+	const std::string ambiguous = R"({"Disable at Boot":{"Upscaling":true},"Disable at Boot":null,"enabled":false,"unknown":[0,null]})";
+	std::ofstream(path, std::ios::binary) << ambiguous;
+	const auto recoverable = json::parse(ambiguous);
+	auto source = recoverable;
+	source["Menu"] = { { "FirstTimeSetupCompleted", true }, { "ToggleKey", 35 }, { "CSEditorToggleKey", 0 } };
+	Require(!SettingsSerialization::WriteCheckedPatchAtomic(path, recoverable, source, error) && !error.empty() && Bytes(path) == ambiguous,
+		"setup cannot collapse duplicate boot sections before migration");
+	std::ofstream(path, std::ios::binary) << recoverable;
+	Require(SettingsSerialization::WriteCheckedPatchAtomic(path, recoverable, source, error) &&
+				json::parse(Bytes(path)) == source && !std::filesystem::exists(backup),
+		"checked setup preserves the boot section and defers the backup to migration");
+	const auto original = Bytes(path);
+	Require(!SettingsSerialization::WriteCheckedPatchAtomic(path, recoverable, source, error) && Bytes(path) == original,
+		"setup must reject a stale source");
+	auto converted = source;
+	converted["Disable at Boot"] = json::object();
 	Require(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), "make migration replacement fail");
 	const bool failedWrite = SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error);
 	SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -209,7 +222,7 @@ static void CheckSettingsMigration()
 	std::ofstream(path, std::ios::binary | std::ios::trunc) << duplicate;
 	Require(!SettingsSerialization::WriteMigratedFileAtomic(path, json::parse(duplicate), converted, error) && Bytes(path) == duplicate,
 		"ambiguous duplicate keys are retained instead of collapsed by migration");
-	const auto chunked = std::string("{\"enabled\":false,\"unknown\":[0,null]}") + std::string(8192, ' ');
+	const auto chunked = source.dump() + "\r\n" + std::string(8192, ' ');
 	std::ofstream(path, std::ios::binary | std::ios::trunc) << chunked;
 	Require(SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error) &&
 				Bytes(root / "SettingsUser.json.legacy.2.bak") == chunked,

@@ -1,0 +1,6 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/Features/TerrainShadows.h" header)
+file(READ "${PROJECT_ROOT}/src/Features/TerrainShadows.cpp" source)
+extract_between("${header}" "struct HeightMapMetadata" "public:" "terrain_heightmap_members.h")
+extract_between("${source}" "void TerrainShadows::ParseHeightmapPath(" "void TerrainShadows::CompileComputeShaders(" "terrain_heightmap_setup.h")

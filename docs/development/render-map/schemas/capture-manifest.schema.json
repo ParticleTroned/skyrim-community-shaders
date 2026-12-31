@@ -127,7 +127,6 @@
                         "opencomposite-openxr",
                         "virtualdesktop-vdxr",
                         "valve-null-hmd",
-                        "flat",
                         "unknown"
                     ]
                 },

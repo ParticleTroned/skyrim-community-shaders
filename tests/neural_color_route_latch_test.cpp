@@ -65,28 +65,23 @@ namespace
 	{
 		const char* name;
 		RenderingMode mode;
-		bool fovOnly;
 		InsertionPoint insertion;
 		ComputeSubrect region;
 	};
 
 	// Geometry fixtures enter the shared colour stage; they do not render the game routes.
 	constexpr std::array transactionCases{
-		TransactionCase{ "A full", RenderingMode::FullResolution, false, InsertionPoint::FinalLdrPreUi, { 0u, 0u, 64u, 40u } },
-		TransactionCase{ "A FOV", RenderingMode::FullResolution, true, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "B legacy centre migrated", RenderingMode::Foveated, false, InsertionPoint::UpscaledCenter, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "B final", RenderingMode::Foveated, false, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "C full", RenderingMode::ReducedResolution, false, InsertionPoint::UpscaledCenter, { 0u, 0u, 32u, 20u } },
-		TransactionCase{ "C FOV", RenderingMode::ReducedResolution, true, InsertionPoint::UpscaledCenter, { 3u, 5u, 17u, 9u } },
+		TransactionCase{ "A full", RenderingMode::FullResolution, InsertionPoint::FinalLdrPreUi, { 0u, 0u, 64u, 40u } },
+		TransactionCase{ "A FOV", RenderingMode::FullResolution, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "B legacy centre migrated", RenderingMode::Foveated, InsertionPoint::UpscaledCenter, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "B final", RenderingMode::Foveated, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "C full", RenderingMode::ReducedResolution, InsertionPoint::UpscaledCenter, { 0u, 0u, 32u, 20u } },
+		TransactionCase{ "C FOV", RenderingMode::ReducedResolution, InsertionPoint::UpscaledCenter, { 3u, 5u, 17u, 9u } },
 	};
 
-	void CheckTransaction(const TransactionCase& fixture, bool stereo, bool submit, bool actorCrop)
+	void CheckTransaction(const TransactionCase& fixture, bool submit, bool actorCrop)
 	{
 		LatchState state;
-		Require(IsRenderingConfigurationSupported(stereo, fixture.mode),
-			"Fixture must represent a supported runtime configuration");
-		Require(stereo || (!submit && !RequiresFoveatedMask(fixture.mode, fixture.fovOnly, stereo, fixture.fovOnly)),
-			"The supported mono fixture must use a main route without VR FOV");
 		const auto insertion = ResolveInsertionPoint(fixture.mode, static_cast<std::uint32_t>(fixture.insertion));
 		Require(insertion == (fixture.mode == RenderingMode::ReducedResolution ? InsertionPoint::UpscaledCenter : InsertionPoint::FinalLdrPreUi),
 			"Foveated colour work must select the late profile even with a legacy early selection");
@@ -107,7 +102,7 @@ namespace
 		Color::liveConfiguration.settings.lightingPreservation = 0.75f;
 		++Color::liveConfiguration.revision;
 
-		const std::uint32_t eyeCount = stereo ? 2u : 1u;
+		const std::uint32_t eyeCount = 2u;
 		std::array<Color::Work, 4> work{};
 		const std::size_t regionCount = eyeCount;
 		for (std::size_t region = 0; region < regionCount; ++region) {
@@ -199,23 +194,12 @@ int main()
 			for (const bool submit : { false, true })
 				for (const bool actorCrop : { 0u, 1u, 2u }) {
 					try {
-						CheckTransaction(fixture, true, submit, actorCrop);
+						CheckTransaction(fixture, submit, actorCrop);
 					} catch (const std::exception& error) {
 						throw std::runtime_error(std::string(fixture.name) + ": " + error.what());
 					}
 					++transactions;
 				}
-			if (fixture.mode == RenderingMode::Foveated)
-				Require(!IsRenderingConfigurationSupported(false, fixture.mode),
-					"Flat runtimes must reject the VR-only foveated route");
-		}
-		for (const auto& fixture : transactionCases) {
-			if (fixture.fovOnly || fixture.mode == RenderingMode::Foveated)
-				continue;
-			for (const std::uint32_t characterRegions : { 0u, 1u, 2u }) {
-				CheckTransaction(fixture, false, false, characterRegions);
-				++transactions;
-			}
 		}
 		CheckReconstructionPreflight();
 		NeuralRendering::LatchState interleaved;

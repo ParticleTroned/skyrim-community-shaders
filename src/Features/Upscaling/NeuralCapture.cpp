@@ -26,7 +26,7 @@ void Upscaling::SetNeuralExecutionContext(NeuralRendering::RendererApplyArgs& ar
 	args.peripheralCompressionPercent = settings.neuralRenderingPeripheralCompressionPercent;
 	args.peripheralMask = {};
 	if (args.peripheralCompressionPercent && NeuralRendering::RequiresFoveatedMask(*args.renderingMode, settings.neuralRenderingFovOnly,
-												 globals::game::isVR, settings.neuralRenderingRenderscaleFov)) {
+												 settings.neuralRenderingRenderscaleFov)) {
 		const auto profile = GetActiveUpscalingFoveatedProfile();
 		const auto& offset = profile.centerOffsets[args.featureSlot % NeuralRendering::kEyeCount];
 		const float scale = profile.available ? profile.sharedVisibleScale : 0.0f;
@@ -35,13 +35,13 @@ void Upscaling::SetNeuralExecutionContext(NeuralRendering::RendererApplyArgs& ar
 	}
 
 	args.pressureResolutionEnabled = settings.neuralRenderingPressureResolutionEnabled;
-	args.parallelEyes = globals::game::isVR && settings.neuralRenderingParallelEyes && settings.neuralRenderingBatchedStereo;
+	args.parallelEyes = settings.neuralRenderingParallelEyes && settings.neuralRenderingBatchedStereo;
 	args.centralArea = {
 		settings.neuralRenderingCentralAreaPercent, settings.neuralRenderingCentralFeatherPixels,
-		globals::game::isVR ? FoveatedCommon::ClampCenterHorizontalScale(settings.foveatedCenterHorizontalScale) : 1.0f,
+		FoveatedCommon::ClampCenterHorizontalScale(settings.foveatedCenterHorizontalScale),
 		{}, dlssCrop.fullOutput
 	};
-	if (globals::game::isVR) {
+	{
 		const auto offsets = GetResolvedFoveatedMaskCenterOffsets(false);
 		const auto& offset = offsets[args.featureSlot % NeuralRendering::kEyeCount];
 		args.centralArea.offset = { offset.x, offset.y };
@@ -76,8 +76,6 @@ void Upscaling::SetNeuralExecutionContext(NeuralRendering::RendererApplyArgs& ar
 #	include <algorithm>
 #	include <cstring>
 #	include <memory>
-
-void to_json(nlohmann::json&, const Upscaling::Settings&);
 
 namespace
 {
@@ -118,7 +116,7 @@ void Upscaling::RecordNeuralCaptureCamera(uint32_t frame) noexcept
 		return;
 	std::scoped_lock lock(neuralCaptureMutex);
 	neuralCaptureCamera.viewSourceFrame = frame;
-	const auto eyeCount = globals::game::isVR ? 2u : 1u;
+	const auto eyeCount = 2u;
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 		const auto& view = globals::game::frameBufferCached.GetCameraView(eye);
 		const auto& projection = globals::game::frameBufferCached.GetCameraProjUnjittered(eye);
@@ -372,7 +370,7 @@ nlohmann::json Upscaling::SerializeNeuralCaptureRecord(const NeuralCaptureRecord
 		{ "schemaVersion", 1 }, { "sourceTransactionId", record.sourceTransactionId },
 		{ "publicationSequence", route.sequence },
 		{ "frame", route.frame }, { "sourceWorldFrame", world }, { "generation", route.generation },
-		{ "route", GetNeuralStereoRouteRoleName(route.role) }, { "logicalEyeCount", globals::game::isVR ? 2u : 1u },
+		{ "route", GetNeuralStereoRouteRoleName(route.role) }, { "logicalEyeCount", 2u },
 		{ "mode", NeuralRendering::GetRenderingModeName(mode) }, { "fovOnly", record.settings.neuralRenderingFovOnly },
 		{ "renderscaleFov", record.settings.neuralRenderingRenderscaleFov },
 		{ "characterSelectionEnabled", (record.settings.neuralCharacterRenderingEnabled || record.settings.neuralCharacterSceneStrengthsEnabled) && record.settings.neuralCharacterVisualIsolationEnabled },
@@ -396,7 +394,7 @@ nlohmann::json Upscaling::SerializeNeuralCaptureRecord(const NeuralCaptureRecord
 		{ "workOutcome", { workOutcome(0), workOutcome(1) } },
 		{ "producerBoundary", { { "pairComplete", route.pairComplete }, { "committedEyeMask", route.committedEyeMask },
 								  { "bypassedEyeMask", route.bypassedEyeMask }, { "disposition", GetNeuralStereoPairDispositionName(route.disposition) },
-								  { "outcome", !route.requested || route.bypassedEyeMask == NeuralRendering::RequiredEyeMask(globals::game::isVR) ? "NoWork" :
+								  { "outcome", !route.requested || route.bypassedEyeMask == NeuralRendering::RequiredEyeMask() ? "NoWork" :
 											   route.disposition == NeuralStereoPairDisposition::NeuralPair                                       ? "successful" :
 																																					"fallback" } } },
 		{ "timingPolicy", "inclusive_scopes_overlap_do_not_sum_cpu_gpu_or_distinct_queue_clocks" },

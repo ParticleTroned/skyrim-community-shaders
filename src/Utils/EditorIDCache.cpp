@@ -1,7 +1,6 @@
 #include "EditorIDCache.h"
 
 #include <atomic>
-#include <cstring>
 #include <exception>
 #include <mutex>
 #include <shared_mutex>
@@ -12,11 +11,9 @@
 namespace
 {
 	constexpr std::size_t kSetFormEditorIDIndex = 0x33;
-	constexpr std::uintptr_t kWeatherEditorIDReadOffset = 0x403;
 	std::shared_mutex cacheMutex;
 	std::unordered_map<std::uint32_t, std::string> editorIds;
 	std::atomic_bool cacheFailed{ false };
-	std::atomic_bool invalidWeatherIDReported{ false };
 
 	void DisableCache(const char* reason)
 	{
@@ -49,27 +46,6 @@ namespace
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	struct TESWeather_Load_ReadEditorID
-	{
-		static bool thunk(RE::TESFile* file, void* buffer, std::uint32_t size)
-		{
-			const bool read = func(file, buffer, size);
-			if (read && file && file->currentform.formID != 0) {
-				const auto* begin = static_cast<const char*>(buffer);
-				const auto* end = begin && size ? static_cast<const char*>(std::memchr(begin, '\0', size)) : nullptr;
-				if (end) {
-					Store(file->currentform.formID, std::string_view(begin, static_cast<std::size_t>(end - begin)));
-				} else {
-					Store(file->currentform.formID, {});
-					if (!invalidWeatherIDReported.exchange(true, std::memory_order_relaxed))
-						logger::warn("[EditorIDCache] Ignoring an unterminated weather editor ID");
-				}
-			}
-			return read;
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
 	template <class... Forms>
 	void HookSetFormEditorID()
 	{
@@ -84,9 +60,6 @@ void Util::EditorIDCache::Install(bool nativeMaterialHooksInstalled)
 	if (!nativeMaterialHooksInstalled)
 		HookSetFormEditorID<RE::TESWeather, RE::BGSLightingTemplate, RE::BGSTextureSet, RE::TESLandTexture, RE::BGSMaterialObject>();
 
-	// AE's newer weather loader reads EDID directly instead of calling SetFormEditorID.
-	if (REL::Module::IsAE() && REL::Module::get().version() >= SKSE::RUNTIME_SSE_1_6_1170)
-		stl::write_thunk_call<TESWeather_Load_ReadEditorID>(REL::RelocationID(0, 20396).address() + kWeatherEditorIDReadOffset);
 	logger::info("[EditorIDCache] Installed");
 }
 

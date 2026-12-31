@@ -15,6 +15,26 @@ extract_between(
     "bool ScreenSpaceGI::ShadersOK()"
     "ocu_shader_batch_under_test.h"
 )
+string(FIND "${_ssgi}" "bool ScreenSpaceGI::RequiredShadersOK()" _readiness_start)
+string(FIND "${_ssgi}" "void ScreenSpaceGI::UpdateSB(" _readiness_end)
+if(_readiness_start EQUAL -1 OR _readiness_end LESS _readiness_start)
+    message(FATAL_ERROR "SSGI shader readiness and prewarm methods were not found")
+endif()
+math(EXPR _readiness_length "${_readiness_end} - ${_readiness_start}")
+string(SUBSTRING "${_ssgi}" ${_readiness_start} ${_readiness_length} _readiness)
+file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_readiness}")
+extract_between("${_ssgi}" "namespace ScreenSpaceGIDetail" "\nnamespace\n{" "ssgi_mask_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_mask_under_test.h" _mask)
+file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_mask}\nusing ScreenSpaceGIDetail::FoveatedMask;\n")
+extract_between("${_ssgi}" "bool ScreenSpaceGI::UseStereoReprojection(" "bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask)" "ssgi_stereo_route_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_stereo_route_under_test.h" _stereo_route)
+extract_between("${_ssgi}" "constexpr int kResolutionModeMin" "constexpr int kNumSlicesMin" "ssgi_resolution_limits_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_resolution_limits_under_test.h" _limits)
+extract_between("${_ssgi}" "int ClampResolutionMode(" "int ClampResourceProfile(" "ssgi_resolution_mode_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_resolution_mode_under_test.h" _resolution_mode)
+extract_between("${_ssgi}" "bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask, " "bool ScreenSpaceGI::RequiredShadersOK()" "ssgi_runtime_ready_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_runtime_ready_under_test.h" _runtime_ready)
+file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_stereo_route}\n${_limits}\n${_resolution_mode}\n${_runtime_ready}")
 extract_between(
     "${_ssgi}"
     "void ScreenSpaceGI::SetOCUEffectFoveationEnabled("
@@ -32,4 +52,12 @@ extract_between(
     "void PublishAcceptedDraw("
     "const API* GetAcceptedDrawAPI()"
     "accepted_draw_publish_under_test.h"
+)
+
+extract_between(
+    "${_ssgi}"
+    "	// Stateless masked AO resolves directly"
+    "
+	outputAoIdx = inputAoTexIdx;"
+    "ssgi_masked_submit_under_test.h"
 )

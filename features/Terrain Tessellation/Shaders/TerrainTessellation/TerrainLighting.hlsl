@@ -23,9 +23,7 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 	result.Color = input.Color;
 	result.Weights1 = input.LandBlendWeights1;
 	result.Weights2 = input.LandBlendWeights2;
-#ifdef VR
 	result.InstanceID = input.InstanceID;
-#endif
 	return result;
 }
 
@@ -42,9 +40,7 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 	input.Color = samplePosition.Color;
 	input.LandBlendWeights1 = samplePosition.Weights1;
 	input.LandBlendWeights2 = samplePosition.Weights2;
-#ifdef VR
 	input.InstanceID = samplePosition.InstanceID;
-#endif
 	VS_OUTPUT result = TerrainNativeVertex(input);
 #ifdef TERRAIN_TESSELLATION
 	result.TerrainMaterial = material;

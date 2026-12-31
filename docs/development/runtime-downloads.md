@@ -24,7 +24,6 @@ AUTO_PLUGIN_DEPLOYMENT=OFF
 Use `pwsh ./tools/cmake.ps1 --preset <preset>` with separate `-D` arguments,
 for example `-D SKIP_RUNTIME_DOWNLOADS=ON`. Then build only the
 `CommunityShaders` target through the same launcher and build preset.
-The option applies equally to SE, AE and VR configurations.
 
 Skip mode performs no upscaler runtime downloads or SDK archive extraction.
 It reuses FidelityFX DLLs only when their hashes match the pinned values.

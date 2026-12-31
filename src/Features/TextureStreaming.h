@@ -14,7 +14,6 @@ struct TextureStreaming : Feature
 	~TextureStreaming();
 	std::string GetName() override { return "Texture Streaming"; }
 	std::string GetShortName() override { return "TextureStreaming"; }
-	bool SupportsVR() override { return true; }
 	bool IsCore() const override { return true; }
 	std::string_view GetCategory() const override { return FeatureCategories::kDisplay; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override;

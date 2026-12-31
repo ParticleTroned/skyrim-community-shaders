@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -36,6 +37,20 @@ namespace SettingsMigrations
 		return true;
 	}
 
+	/** A missing boot section inherits defaults and needs no repair. */
+	inline bool HasMalformedBootSettings(const nlohmann::json& settings)
+	{
+		const auto boot = settings.find("Disable at Boot");
+		return boot != settings.end() && !boot->is_object();
+	}
+
+	/** An empty overlay preserves inherited switches in both legacy and managed profiles. */
+	inline void NormalizeBootSettings(nlohmann::json& settings)
+	{
+		if (HasMalformedBootSettings(settings))
+			settings["Disable at Boot"] = nlohmann::json::object();
+	}
+
 	/** Preserve a legacy Reverse Z startup disable as its single depth-mode setting. */
 	inline void MigrateReverseZStartup(nlohmann::json& settings)
 	{
@@ -65,6 +80,40 @@ namespace SettingsMigrations
 	{
 		return a_value.is_number_integer() && a_value.get<double>() >= 0 &&
 		       a_value.get<double>() <= std::numeric_limits<uint32_t>::max();
+	}
+
+	/** Resolve older Wetterness fields before an inherited current key can mask a personal choice. */
+	inline void MigrateWetternessSettings(nlohmann::json& settings)
+	{
+		if (!settings.is_object())
+			return;
+		const auto migrateToggle = [&](const char* alias, const char* current) {
+			const auto legacy = settings.find(alias);
+			if (legacy == settings.end())
+				return;
+			if (!settings.contains(current) && (legacy->is_boolean() || IsFiniteUtilityNumber(*legacy))) {
+				const bool enabled = legacy->is_boolean() ? legacy->get<bool>() : legacy->get<double>() != 0.0;
+				settings[current] = enabled ? 1u : 0u;
+			}
+			settings.erase(legacy);
+		};
+		migrateToggle("EnableWetnessEffects", "EnableWetterness");
+		// The original switch selects Simple (0) or Textured (1).
+		migrateToggle("EnableProceduralPuddleNoise", "PuddleMaskMode");
+		for (const auto* alias : { "WetnessFadeRange", "WetnessDistanceFadeRange" }) {
+			if (const auto legacy = settings.find(alias); legacy != settings.end()) {
+				if (!settings.contains("WetternessFadeRange") && IsFiniteUtilityNumber(*legacy))
+					settings["WetternessFadeRange"] = *legacy;
+				settings.erase(legacy);
+			}
+		}
+	}
+
+	/** Only aliases inside Wetterness belong to it. Standalone packages keep separate settings. */
+	inline void MigrateWetternessRootLayer(nlohmann::json& layer)
+	{
+		if (auto settings = layer.find("Wetterness"); settings != layer.end())
+			MigrateWetternessSettings(*settings);
 	}
 
 	inline constexpr std::string_view kAdaptiveBalanceSettingsName = "Visuals";

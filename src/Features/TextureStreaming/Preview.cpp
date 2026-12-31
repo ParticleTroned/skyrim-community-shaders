@@ -85,8 +85,8 @@ namespace StreamingTextures::Preview
 		if (beginOriginal || endOriginal)
 			return;
 		try {
-			beginOriginal = reinterpret_cast<BeginFunction>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(50881, 51754) }.address());
-			endOriginal = reinterpret_cast<EndFunction>(REL::Relocation<std::uintptr_t>{ RELOCATION_ID(50883, 51756) }.address());
+			beginOriginal = reinterpret_cast<BeginFunction>(REL::ID(50881).address());
+			endOriginal = reinterpret_cast<EndFunction>(REL::ID(50883).address());
 			const auto begin = Util::AttachDetour(reinterpret_cast<void**>(&beginOriginal), reinterpret_cast<void*>(&Begin));
 			if (begin.error != NO_ERROR) {
 				logger::warn("[TextureStreaming] Preview begin hook unavailable ({}); menu-event protection retained", begin.error);
@@ -110,21 +110,14 @@ namespace StreamingTextures::Preview
 			return output;
 		// Retained models cover native previews even when their menu has no standard event name.
 		if (const auto* manager = RE::Inventory3DManager::GetSingleton()) {
-			if (globals::game::isVR)
-				AddModels(manager->GetVRRuntimeData(), output);
-			else
-				AddModels(manager->GetRuntimeData(), output);
+			AddModels(manager->GetVRRuntimeData(), output);
 		}
 		if (!output.complete)
 			return output;
 		if (ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME))
 			if (const auto mist = ui->GetMenu<RE::MistMenu>()) {
-				if (globals::game::isVR) {
-					if (const auto* data = mist->GetVRRuntimeData())
-						AddRoot(data->loadScreen3DModelNode.get(), output);
-				} else {
-					AddRoot(mist->GetRuntimeData().loadScreenModel.get(), output);
-				}
+				if (const auto* data = mist->GetVRRuntimeData())
+					AddRoot(data->loadScreen3DModelNode.get(), output);
 			}
 		return output;
 	}

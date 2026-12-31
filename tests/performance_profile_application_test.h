@@ -15,15 +15,6 @@
 #include <functional>
 #include <map>
 
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
-
 struct Feature
 {
 	std::string name;
@@ -47,13 +38,13 @@ struct Feature
 	static const auto& GetFeatureList() { return features; }
 	std::string GetShortName() const { return name; }
 	std::string GetName() const { return name == "TextureStreaming" ? "Texture Streaming" : name; }
-	void SaveSettings(nlohmann::json& value)
+	virtual void SaveSettings(nlohmann::json& value)
 	{
 		value = settings;
 		value.update(transient);
 	}
-	void SaveBaseSettings(nlohmann::json& value) { value = settings; }
-	void LoadSettings(nlohmann::json& value)
+	virtual void SaveBaseSettings(nlohmann::json& value) { value = settings; }
+	virtual void LoadSettings(nlohmann::json& value)
 	{
 		settings = value;
 		if (loadFailures > 0) {
@@ -69,9 +60,9 @@ struct Feature
 	virtual const char* GetPresetConflictReason() const { return profileConflictReason; }
 	bool IsHiddenFromUserView() const { return false; }
 	bool IsInMenu() const { return inMenu; }
-	bool IsPerformanceToggleEnabled() const { return settings["enabled"]; }
+	virtual bool IsPerformanceToggleEnabled() const { return settings["enabled"]; }
 	const char* GetPerformanceToggleBlockReason() const { return toggleBlockReason; }
-	void SetPerformanceToggleEnabled(bool a_enabled)
+	virtual void SetPerformanceToggleEnabled(bool a_enabled)
 	{
 		if (!rejectToggle)
 			settings["enabled"] = a_enabled;
@@ -90,21 +81,21 @@ struct Feature
 		}
 		settings = a_settings;
 	}
-	std::vector<std::string> GetPerformancePresetNames() const
+	virtual std::vector<std::string> GetPerformancePresetNames() const
 	{
 		if (name == "Upscaling")
 			return {};
 		return name == "ScreenSpaceGI" ? std::vector<std::string>{ "AO only", "AO + GI", "Reference" } : std::vector<std::string>{ "Performance", "Balanced", "Quality", "Hoshipa" };
 	}
-	std::string GetPerformancePresetName() const
+	virtual std::string GetPerformancePresetName() const
 	{
 		++presetReads;
 		const auto names = GetPerformancePresetNames();
 		const auto preset = settings["preset"].get<std::string>();
 		return std::ranges::find(names, preset) == names.end() ? std::string{} : preset;
 	}
-	std::string_view ResolveAutomaticPerformancePreset(std::string_view a_name) const { return automaticPresetOverride.empty() ? a_name : std::string_view(automaticPresetOverride); }
-	bool ApplyPerformancePreset(std::string_view a_name)
+	virtual std::string_view ResolveAutomaticPerformancePreset(std::string_view a_name) const { return automaticPresetOverride.empty() ? a_name : std::string_view(automaticPresetOverride); }
+	virtual bool ApplyPerformancePreset(std::string_view a_name)
 	{
 		settings["preset"] = a_name;
 		if (name == "ScreenSpaceGI" && settings.contains("AOPower")) {
@@ -226,7 +217,7 @@ namespace globals
 			result = globalSettings;
 			result["Disable at Boot"] = disabled;
 			for (auto* feature : Feature::features)
-				result[feature->GetName()] = feature->settings;
+				feature->SaveBaseSettings(result[feature->GetName()]);
 			return true;
 		}
 		bool ApplySettingsSnapshot(const nlohmann::json& settings, std::string&)
@@ -234,8 +225,12 @@ namespace globals
 			if (settings.contains("Disable at Boot"))
 				disabled = settings["Disable at Boot"].get<decltype(disabled)>();
 			for (auto* feature : Feature::features)
-				if (settings.contains(feature->GetName()))
-					Presets::Overlay(feature->settings, settings[feature->GetName()]);
+				if (settings.contains(feature->GetName())) {
+					nlohmann::json current;
+					feature->SaveBaseSettings(current);
+					Presets::Overlay(current, settings[feature->GetName()]);
+					feature->LoadSettings(current);
+				}
 			for (const auto& [key, value] : settings.items())
 				if (globalSettings.contains(key))
 					globalSettings[key] = value;

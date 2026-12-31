@@ -22,14 +22,6 @@ namespace SKSE::stl
 	};
 }
 
-namespace REL
-{
-	struct Module
-	{
-		static inline bool vr = false;
-		static bool IsVR() { return vr; }
-	};
-}
 namespace logger
 {
 	void info(const char*) {}
@@ -66,11 +58,6 @@ struct SettingsWindowLayout
 	bool constrainedByTopStatusWindow = false;
 };
 #include "menu_canvas_bounds_under_test.h"
-
-struct OverlayRenderer
-{
-	static bool MoveWindowBelowShaderCompilationStatus(ImVec2&, const ImVec2&, const ImVec2&) { return false; }
-};
 
 constexpr uint32_t VK_CONTROL = 17, VK_SHIFT = 16, VK_END = 35;
 struct InputCombo
@@ -145,10 +132,10 @@ struct Menu
 	{
 #include "menu_recovery_focus_under_test.h"
 	}
+	bool vrMenuLayoutUnlocked = false;
 	ImRect DrawGeometry(ImVec2 windowPos, ImVec2 windowSizeForOverlap, SettingsWindowLayout defaultWindowLayout, bool willBeDocked = false)
 	{
 		const std::string title = "Layout recovery###CommunityShaders";
-		const bool vrMenuLayoutUnlocked = false;
 		const bool useSteamVRWindowControls = false, useOpenCompositeStableHeader = false;
 		const auto layoutCond = resetLayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
 		const auto defaultWindowPos = defaultWindowLayout.center;
@@ -258,20 +245,17 @@ bool CheckWindowGeometry()
 {
 	bool passed = true;
 	Menu menu;
-	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
-		for (ImVec2 canvas : { ImVec2(640, 480), ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
-			ImGui::GetIO().DisplaySize = canvas;
-			ImGui::GetStyle().WindowMinSize = { 8000, 8000 };
-			ImGui::NewFrame();
-			const auto window = menu.DrawGeometry({ -5000, 9000 }, { 64, 64 },
-				{ { canvas.x * .5f, canvas.y * .5f }, { canvas.x - 16, canvas.y - 16 } });
-			passed &= Check(window.Min.x >= 8 && window.Min.y >= 8 && window.Max.x <= canvas.x - 8 && window.Max.y <= canvas.y - 8,
-				"production window bounds override oversized saved theme minima on desktop and VR");
-			passed &= Check(ImGui::GetStyle().WindowMinSize.x == 8000,
-				"window constraints restore style before rendering child panels");
-			ImGui::Render();
-		}
+	for (ImVec2 canvas : { ImVec2(640, 480), ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
+		ImGui::GetIO().DisplaySize = canvas;
+		ImGui::GetStyle().WindowMinSize = { 8000, 8000 };
+		ImGui::NewFrame();
+		const auto window = menu.DrawGeometry({ -5000, 9000 }, { 64, 64 },
+			{ { canvas.x * .5f, canvas.y * .5f }, { canvas.x - 16, canvas.y - 16 } });
+		passed &= Check(window.Min.x >= 8 && window.Min.y >= 8 && window.Max.x <= canvas.x - 8 && window.Max.y <= canvas.y - 8,
+			"production window bounds override oversized saved theme minima on desktop and VR");
+		passed &= Check(ImGui::GetStyle().WindowMinSize.x == 8000,
+			"window constraints restore style before rendering child panels");
+		ImGui::Render();
 	}
 	ImGui::GetIO().DisplaySize = { 1920, 1080 };
 	ImGui::GetStyle().WindowMinSize = { 32, 32 };
@@ -292,7 +276,6 @@ bool CheckWindowGeometry()
 	passed &= Check(statusBounded.Min.y >= 800 && statusBounded.Max.y <= 1072,
 		"canvas repair cannot move a tall saved menu back over compilation or RenderDoc status");
 	ImGui::Render();
-	REL::Module::vr = false;
 	return passed;
 }
 
@@ -300,28 +283,22 @@ bool CheckWindowHeight()
 {
 	bool passed = true;
 	Menu menu;
-	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
-		for (ImVec2 canvas : { ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
-			ImGui::GetIO().DisplaySize = canvas;
-			menu.resetLayout = true;
-			for (const float top : { 100.0f, 400.0f, 320.0f, 160.0f }) {
-				if (!vr && top != 100)
-					continue;
-				ImGui::NewFrame();
-				const float font = ImGui::GetFontSize();
-				const ImVec2 center{ 800, top + 300 };
-				const auto bounds = menu.DrawGeometry(center, { 1200, 600 }, { center, { 1200, 600 }, top != 100 });
-				passed &= Check(bounds.Min.x == 200 && bounds.Min.y == top && bounds.GetWidth() == 1200,
-					"desktop and headset height extension preserves the top edge and width");
-				passed &= Check(bounds.Max.y == canvas.y - MenuUI::Layout::CanvasPadding,
-					"desktop and headset retain the extra height as compilation status changes");
-				passed &= Check(ImGui::GetFontSize() == font, "height extension does not scale typography");
-				ImGui::Render();
-			}
+	for (ImVec2 canvas : { ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
+		ImGui::GetIO().DisplaySize = canvas;
+		menu.resetLayout = true;
+		for (const float top : { 100.0f, 400.0f, 320.0f, 160.0f }) {
+			ImGui::NewFrame();
+			const float font = ImGui::GetFontSize();
+			const ImVec2 center{ 800, top + 300 };
+			const auto bounds = menu.DrawGeometry(center, { 1200, 600 }, { center, { 1200, 600 }, top != 100 });
+			passed &= Check(bounds.Min.x == 200 && bounds.Min.y == top && bounds.GetWidth() == 1200,
+				"desktop and headset height extension preserves the top edge and width");
+			passed &= Check(bounds.Max.y == canvas.y - MenuUI::Layout::CanvasPadding,
+				"desktop and headset retain the extra height as compilation status changes");
+			passed &= Check(ImGui::GetFontSize() == font, "height extension does not scale typography");
+			ImGui::Render();
 		}
 	}
-	REL::Module::vr = false;
 	ImGui::GetIO().DisplaySize = { 1920, 1080 };
 	return passed;
 }
@@ -329,7 +306,6 @@ bool CheckWindowHeight()
 bool CheckStatusHeightRestoration()
 {
 	bool passed = true;
-	REL::Module::vr = true;
 	ImGui::GetIO().DisplaySize = { 1920, 1620 };
 	Menu menu;
 	const SettingsWindowLayout defaults{ { 960, 810 }, { 1800, 1200 } };
@@ -375,7 +351,6 @@ bool CheckStatusHeightRestoration()
 			"status dismissal repairs corrupt saved geometry before extending its height");
 		ImGui::Render();
 	}
-	REL::Module::vr = false;
 	ImGui::GetIO().DisplaySize = { 1920, 1080 };
 	return passed;
 }
@@ -385,20 +360,23 @@ bool CheckDockingRecovery()
 	Menu menu;
 	bool passed = true;
 	ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-	for (int frame = 0; frame < 4; ++frame) {
-		ImGui::NewFrame();
-		const auto dockSpace = ImGui::DockSpaceOverViewport();
-		if (frame == 0)
-			ImGui::SetNextWindowDockID(dockSpace, ImGuiCond_Always);
-		menu.resetLayout = frame != 0;
-		menu.resetMenuDocking = frame == 3;
-		menu.DrawGeometry({ 960, 540 }, { 1900, 1000 }, { { 960, 540 }, { 1800, 900 } }, frame != 0);
-		const auto* window = ImGui::FindWindowByName("###CommunityShaders");
-		if (frame == 2)
-			passed &= Check(window->DockIsActive, "display-size layout reset preserves usable desktop docking");
-		if (frame == 3)
-			passed &= Check(!window->DockIsActive, "explicit emergency recovery detaches the docked menu");
-		ImGui::Render();
+	menu.vrMenuLayoutUnlocked = true;
+	for (bool emergency : { false, true }) {
+		for (int frame = 0; frame < 4; ++frame) {
+			ImGui::NewFrame();
+			const auto dockSpace = ImGui::DockSpaceOverViewport();
+			if (frame == 0)
+				ImGui::SetNextWindowDockID(dockSpace, ImGuiCond_Always);
+			menu.resetLayout = frame == 2;
+			menu.resetMenuDocking = frame == 2 && emergency;
+			menu.DrawGeometry({ 960, 540 }, { 1900, 1000 }, { { 960, 540 }, { 1800, 900 } }, frame == 1 || frame == 2);
+			const auto* window = ImGui::FindWindowByName("###CommunityShaders");
+			if (frame == 1)
+				passed &= Check(window->DockIsActive, "unlocked menu can dock before a reset");
+			if (frame == 3)
+				passed &= Check(!window->DockIsActive, "layout reset and emergency recovery both detach the docked menu");
+			ImGui::Render();
+		}
 	}
 	return passed;
 }
@@ -558,20 +536,17 @@ int main()
 	menu.ApplyPendingLayoutReset();
 	passed &= Check(menu.pendingLayoutReset && !menu.open, "recovery waits until outside an ImGui frame");
 	ImGui::Render();
-	for (const bool vr : { false, true }) {
-		REL::Module::vr = vr;
-		menu.pendingLayoutReset = true;
-		menu.ApplyPendingLayoutReset();
-		passed &= Check(GImGui->OpenPopupStack.empty() && !GImGui->MovingWindow && !GImGui->ActiveId,
-			"recovery dismisses blocking modals and cancels active drags");
-		passed &= Check(!menu.pendingLayoutReset && menu.open && menu.resetLayout && menu.pendingFontReload &&
-							menu.settings.UseResolutionFont && menu.settings.GlobalScale == 0 && menu.settings.Theme.FontSize == 27 &&
-							menu.settings.Theme.FontRoles[0].SizeScale == 1 && menu.featureSearch.empty() && !menu.settingToggleKey,
-			"recovery restores navigation, typography and geometry");
-		passed &= Check(menu.settings.untouchedGraphicsSetting == 42 && menu.baseline && menu.dirty && menu.cancelledMeasurement,
-			"recovery preserves graphics settings and tracks unsaved changes");
-	}
-	passed &= Check(globals::features::vr.resets == 1 && FeatureListRenderer::resets == 2, "headset reset is VR-only");
+	menu.pendingLayoutReset = true;
+	menu.ApplyPendingLayoutReset();
+	passed &= Check(GImGui->OpenPopupStack.empty() && !GImGui->MovingWindow && !GImGui->ActiveId,
+		"recovery dismisses blocking modals and cancels active drags");
+	passed &= Check(!menu.pendingLayoutReset && menu.open && menu.resetLayout && menu.pendingFontReload &&
+						menu.settings.UseResolutionFont && menu.settings.GlobalScale == 0 && menu.settings.Theme.FontSize == 27 &&
+						menu.settings.Theme.FontRoles[0].SizeScale == 1 && menu.featureSearch.empty() && !menu.settingToggleKey,
+		"recovery restores navigation, typography and geometry");
+	passed &= Check(menu.settings.untouchedGraphicsSetting == 42 && menu.baseline && menu.dirty && menu.cancelledMeasurement,
+		"recovery preserves graphics settings and tracks unsaved changes");
+	passed &= Check(globals::features::vr.resets == 1 && FeatureListRenderer::resets == 1, "recovery resets both headset and feature list layout");
 	ImGui::DestroyContext();
 	if (passed)
 		std::puts("Menu recovery, sidebar bounds, canvas fitting and single-application zoom passed.");

@@ -61,13 +61,8 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 luminance)
 float2 ClampBloomSampleUV(float2 a_uv, uint a_eyeIndex, uint a_bloomWidth)
 {
 	const float halfTexelX = 0.5 / max(float(a_bloomWidth), 1.0);
-#		ifdef VR
 	const float eyeMinX = 0.5 * a_eyeIndex;
 	const float eyeMaxX = eyeMinX + 0.5;
-#		else
-	const float eyeMinX = 0.0;
-	const float eyeMaxX = 1.0;
-#		endif
 	a_uv = Stereo::ClampToEyeUV(a_uv, a_eyeIndex);
 	a_uv.x = clamp(a_uv.x, eyeMinX + halfTexelX, eyeMaxX - halfTexelX);
 	return a_uv;
@@ -84,7 +79,7 @@ float3 SampleVanillaBloomEnhanced(float2 a_uv, out float3 a_vanillaBloom)
 		uint bloomHeight = 1;
 		ImageTex.GetDimensions(bloomWidth, bloomHeight);
 		// Normalized 5x5 separable Gaussian kernel. The outer samples are one
-		// Halo Radius from the center, matching the corrected SE implementation.
+		// Halo radius from the centre.
 		static const uint BLOOM_GAUSSIAN_KERNEL_SIZE = 5;
 		static const uint BLOOM_GAUSSIAN_KERNEL_CENTER = 2;
 		static const float BLOOM_GAUSSIAN_RADIUS_SCALE = 0.5;
@@ -98,12 +93,10 @@ float3 SampleVanillaBloomEnhanced(float2 a_uv, out float3 a_vanillaBloom)
 		float2 sampleStep =
 			(SharedData::bloomSettings.HaloRadius * BLOOM_GAUSSIAN_RADIUS_SCALE) /
 			max(float2(bloomWidth, bloomHeight), float2(1.0, 1.0));
-#		ifdef VR
 		// The VR texture is side-by-side, so its reported width covers both eyes.
 		// Convert X to per-eye pixels and retain eye-boundary clamping so both
 		// runtimes use the same kernel without cross-eye sampling.
 		sampleStep.x *= 2.0;
-#		endif
 		uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(a_uv);
 		float3 wide = 0.0;
 

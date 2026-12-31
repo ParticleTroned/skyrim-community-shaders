@@ -89,9 +89,9 @@ function(check_runtime_modules)
     list(LENGTH STREAMLINE_RUNTIME_PAYLOAD_MISSING _streamline_count)
     list(LENGTH STREAMLINE_RUNTIME_FILES _streamline_local_count)
     if(
-        NOT _ffx_count EQUAL 5
+        NOT _ffx_count EQUAL 4
         OR NOT _streamline_count EQUAL 13
-        OR NOT _ffx_local_count EQUAL 3
+        OR NOT _ffx_local_count EQUAL 2
         OR NOT _streamline_local_count EQUAL 1
     )
         message(
@@ -104,13 +104,11 @@ function(check_runtime_modules)
             message(FATAL_ERROR "Missing AMD runtime notices must block packaging")
         endif()
     endforeach()
-    foreach(_sdk IN ITEMS FidelityFX-SDK AntiLag2-SDK)
-        file(SHA256 "${PROJECT_ROOT}/extern/${_sdk}/LICENSE.txt" _original_hash)
-        file(SHA256 "${FFX_RUNTIME_DIRECTORY}/${_sdk}.LICENSE.txt" _staged_hash)
-        if(NOT _original_hash STREQUAL _staged_hash)
-            message(FATAL_ERROR "AMD source SDK licences must remain byte-identical")
-        endif()
-    endforeach()
+    file(SHA256 "${PROJECT_ROOT}/extern/FidelityFX-SDK/LICENSE.txt" _original_hash)
+    file(SHA256 "${FFX_RUNTIME_DIRECTORY}/FidelityFX-SDK.LICENSE.txt" _staged_hash)
+    if(NOT _original_hash STREQUAL _staged_hash)
+        message(FATAL_ERROR "AMD source SDK licence must remain byte-identical")
+    endif()
     file(SHA256 "${PROJECT_ROOT}/extern/FidelityFX-SDK/Third_party_notices.txt" _original_hash)
     file(SHA256 "${FFX_RUNTIME_DIRECTORY}/FidelityFX-SDK.NOTICES.txt" _staged_hash)
     if(NOT _original_hash STREQUAL _staged_hash)
@@ -149,9 +147,9 @@ function(check_runtime_modules)
     list(LENGTH STREAMLINE_RUNTIME_PAYLOAD_MISSING _streamline_count)
     list(LENGTH STREAMLINE_RUNTIME_FILES _streamline_local_count)
     if(
-        NOT _ffx_count EQUAL 5
+        NOT _ffx_count EQUAL 4
         OR NOT _streamline_count EQUAL 13
-        OR NOT _ffx_local_count EQUAL 3
+        OR NOT _ffx_local_count EQUAL 2
         OR NOT _streamline_local_count EQUAL 1
     )
         message(FATAL_ERROR "Stale or unverified runtime payload was accepted")
@@ -185,17 +183,24 @@ string(REPLACE "set(CMAKE_SOURCE_DIR \"${PROJECT_ROOT}\")"
 file(WRITE "${_root}/renderdoc-policy.cmake" "${_renderdoc_policy}")
 run_cmake("RenderDoc DLL does not match" -P "${_root}/renderdoc-policy.cmake")
 
-# A language-free fixture checks install ordering without building any target.
+# A language-free fixture checks incremental notice staging and install ordering.
 set(_fixture "${_root}/install project")
 file(MAKE_DIRECTORY "${_fixture}")
+file(WRITE "${_fixture}/License.txt" "original notice")
 file(
     WRITE "${_fixture}/CMakeLists.txt"
     "cmake_minimum_required(VERSION 4.2)\nproject(RuntimeInstall NONE)\n"
+    "include(\"${PROJECT_ROOT}/cmake/RuntimePayload.cmake\")\n"
+    "csx_stage_runtime_notice(STREAMLINE \"${_root}/install build\" \"${_fixture}/License.txt\" nvapi.license.txt)\n"
     "install(SCRIPT \"${_root}/payload/runtime_payload_install_guard.cmake\" ALL_COMPONENTS)\n"
     "install(CODE \"file(WRITE \\\"${_root}/install-mutated\\\" \\\"changed\\\")\")\n"
     "install(CODE \"file(WRITE \\\"${_root}/skse-installed\\\" \\\"ok\\\")\" COMPONENT SKSE)\n"
 )
 run_cmake(pass -S "${_fixture}" -B "${_root}/install build")
+expect_content("${_root}/install build/nvapi.license.txt" "original notice")
+file(WRITE "${_fixture}/License.txt" "updated @SDK@ notice")
+run_cmake(pass --build "${_root}/install build" --config Release)
+expect_content("${_root}/install build/nvapi.license.txt" "updated @SDK@ notice")
 run_cmake("FidelityFX runtime payload" --install "${_root}/install build")
 expect_absent("${_root}/install-mutated")
 run_cmake("FidelityFX runtime payload" --install "${_root}/install build" --component FidelityFXRuntime)

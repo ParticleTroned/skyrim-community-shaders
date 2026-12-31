@@ -519,11 +519,10 @@ if(NOT _minimum_fields EQUAL 1 OR _additional_fields OR NOT _field_count EQUAL 3
 endif()
 string(FIND "${_bridge}" "ValidateWandSettings(wandUpdate)" _wand_validate)
 string(FIND "${_bridge}" "return RunOnMainThread([action, path, enabled, resolution," _wand_dispatch)
-string(FIND "${_bridge}" "action == \"set_wand_settings\" && !globals::game::isVR" _wand_runtime_guard)
 string(FIND "${_bridge}" "vr.settings.WandAimPitchTrimDegrees = pitch;" _wand_apply)
-if(_wand_validate EQUAL -1 OR _wand_dispatch EQUAL -1 OR _wand_runtime_guard EQUAL -1 OR _wand_apply EQUAL -1 OR
-    _wand_validate GREATER _wand_dispatch OR _wand_dispatch GREATER _wand_runtime_guard OR _wand_runtime_guard GREATER _wand_apply)
-    message(FATAL_ERROR "Wand mutation must follow complete validation, main-thread dispatch and a VR guard")
+if(_wand_validate EQUAL -1 OR _wand_dispatch EQUAL -1 OR _wand_apply EQUAL -1 OR
+    _wand_validate GREATER _wand_dispatch OR _wand_dispatch GREATER _wand_apply)
+    message(FATAL_ERROR "Wand mutation must follow complete validation and main-thread dispatch")
 endif()
 foreach(_field IN ITEMS ocuPointerAvailable ocuPointerValid ocuPointerGeneration ocuPointerFrameId ocuPointerOwnedHands)
     string(JSON _field_type GET "${_descriptor}" outputSchema "$defs" wandStatus properties "${_field}" type)

@@ -48,7 +48,7 @@ namespace Util::OpenCompositeTiming
 
 	bool IsRuntime()
 	{
-		return globals::game::isVR && globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
+		return globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
 	}
 
 	Snapshot RequestSnapshot(bool includeSamples)

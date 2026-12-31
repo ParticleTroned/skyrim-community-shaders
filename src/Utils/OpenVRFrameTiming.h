@@ -4,7 +4,6 @@
 
 #include <cstdint>
 
-#ifdef ENABLE_SKYRIM_VR
 namespace Util::OpenVRFrameTiming
 {
 	/** @brief Resolves Skyrim VR's compositor without propagating a stale runtime pointer fault. */
@@ -70,4 +69,3 @@ namespace Util::OpenVRFrameTiming
 		return count <= a_capacity ? count : 0;
 	}
 }
-#endif

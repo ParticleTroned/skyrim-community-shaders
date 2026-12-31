@@ -15,9 +15,8 @@ namespace
 	{
 		return UseFixedWorld(1) &&
 		       !UseFixedWorld(0) &&
-		       ShouldLockDesktopCanvas(true, false) &&
-		       !ShouldLockDesktopCanvas(true, true) &&
-		       !ShouldLockDesktopCanvas(false, false) &&
+		       ShouldLockDesktopCanvas(false) &&
+		       !ShouldLockDesktopCanvas(true) &&
 		       ShouldAllowOverlayDrag(true, true) &&
 		       !ShouldAllowOverlayDrag(false, true) &&
 		       !ShouldAllowOverlayDrag(true, false);

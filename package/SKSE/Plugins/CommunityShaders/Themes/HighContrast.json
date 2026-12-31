@@ -43,7 +43,6 @@
         "ShowActionIcons": true,
         "UseMonochromeIcons": false,
         "TooltipHoverDelay": 0.5,
-        "BackgroundBlurEnabled": false,
         "Palette": {
             "Background": [0.0, 0.0, 0.0, 0.95],
             "Text": [1.0, 1.0, 1.0, 1.0],

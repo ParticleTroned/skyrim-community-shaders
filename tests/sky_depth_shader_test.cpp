@@ -34,7 +34,7 @@ namespace
 		bool moonEligible;
 	};
 
-	ComPtr<ID3DBlob> Compile(const Technique& technique, bool vr, bool reverse, const char* stage,
+	ComPtr<ID3DBlob> Compile(const Technique& technique, bool reverse, const char* stage,
 		std::span<const char* const> features = {}, const char* sourceOverride = nullptr)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { std::strcmp(stage, "ps_5_0") == 0 ? "PSHADER" : "VSHADER", "1" } };
@@ -42,8 +42,7 @@ namespace
 			defines.push_back({ define, "1" });
 		for (const auto* feature : features)
 			defines.push_back({ feature, "1" });
-		if (vr)
-			defines.push_back({ "VR", "1" });
+		defines.push_back({ "VR", "1" });
 		if (reverse)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
@@ -57,9 +56,7 @@ RWStructuredBuffer<float4> Result : register(u0);
 [numthreads(1, 1, 1)] void main() {
     VS_INPUT input = (VS_INPUT)0;
     input.Position = float4(0, 0, 1, 1);
-#if defined(VR)
     input.InstanceID = Eye;
-#endif
     Result[0] = SkyMain(input).Position;
 }
 )";
@@ -76,12 +73,12 @@ RWStructuredBuffer<float4> Result : register(u0);
 		return code;
 	}
 
-	unsigned Run(ID3D11Device* device, ID3D11DeviceContext* context, const Technique& technique, bool vr, bool reverse)
+	unsigned Run(ID3D11Device* device, ID3D11DeviceContext* context, const Technique& technique, bool reverse)
 	{
 		for (const auto& features : { std::vector<const char*>{}, { "CLOUD_SHADOWS" },
 				 { "CLOUD_SHADOWS", "DEFERRED" }, { "CLOUD_SHADOWS", "DEFERRED", "CHARACTER_CATEGORY" } }) {
-			Compile(technique, vr, reverse, "vs_5_0", features);
-			auto pixel = Compile(technique, vr, reverse, "ps_5_0", features);
+			Compile(technique, reverse, "vs_5_0", features);
+			auto pixel = Compile(technique, reverse, "ps_5_0", features);
 			ComPtr<ID3D11ShaderReflection> reflection;
 			Check(D3DReflect(pixel->GetBufferPointer(), pixel->GetBufferSize(), IID_PPV_ARGS(&reflection)));
 			D3D11_SHADER_DESC desc{};
@@ -96,7 +93,7 @@ RWStructuredBuffer<float4> Result : register(u0);
 				clouds |= std::strcmp(define, "CLOUDS") == 0;
 			Require(writesDepth == (reverse && clouds), "Only reverse-Z clouds should write pixel depth");
 		}
-		auto code = Compile(technique, vr, reverse, "cs_5_0");
+		auto code = Compile(technique, reverse, "cs_5_0");
 		ComPtr<ID3D11ComputeShader> shader;
 		Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
 		Util::SetResourceName(shader.Get(), "SkyDepthTest::CS");
@@ -132,7 +129,7 @@ RWStructuredBuffer<float4> Result : register(u0);
 		for (uint32_t reversedEyes : { 0u, 1u, 2u, 3u })
 			for (bool moon : { false, true })
 				for (float clipW : { -64.0f, -0.5f, 0.0f, 0.5f, 1.0f, 64.0f })
-					for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+					for (uint32_t eye = 0; eye < 2u; ++eye) {
 						context->ClearState();
 						std::array<Matrix, 2> world{}, projection{};
 						for (uint32_t i = 0; i < 2; ++i) {
@@ -141,16 +138,10 @@ RWStructuredBuffer<float4> Result : register(u0);
 							projection[i][10] = (reversedEyes & (1u << i)) ? -1.0f : 1.0f;
 							projection[i][14] = 1;
 						}
-						if (vr)
-							geometry.SetVariable("WorldViewProj", world);
-						else
-							geometry.SetVariable("WorldViewProj", world[0]);
+						geometry.SetVariable("WorldViewProj", world);
 						geometry.Bind(context);
 						if (frame) {
-							if (vr)
-								frame->SetVariable("FrameBuffer::CameraProj", projection);
-							else
-								frame->SetVariable("FrameBuffer::CameraProj", projection[0]);
+							frame->SetVariable("FrameBuffer::CameraProj", projection);
 							frame->Bind(context);
 						}
 						if (permutation) {
@@ -196,7 +187,6 @@ RWStructuredBuffer<float4> Result : register(u0);
 			Behind
 		};
 		ID3D11DeviceContext* context;
-		bool vr;
 		bool reverseFeature;
 		ComPtr<ID3D11VertexShader> vertex;
 		ComPtr<ID3D11PixelShader> pixel;
@@ -209,8 +199,8 @@ RWStructuredBuffer<float4> Result : register(u0);
 		std::array<ComPtr<ID3D11DepthStencilState>, 3> depthStates;
 		std::unique_ptr<ConstantBuffer> geometry, frame, input, stereo;
 
-		CloudRasterFixture(ID3D11Device* device, ID3D11DeviceContext* context, const Technique& technique, bool vr, bool reverseFeature) :
-			context(context), vr(vr), reverseFeature(reverseFeature)
+		CloudRasterFixture(ID3D11Device* device, ID3D11DeviceContext* context, const Technique& technique, bool reverseFeature) :
+			context(context), reverseFeature(reverseFeature)
 		{
 			const char* source = R"(
 #define main SkyMain
@@ -220,9 +210,7 @@ cbuffer TestInput : register(b0) { float4 Vertices[3]; uint Eye; };
 VS_OUTPUT main(uint vertex : SV_VertexID) {
     VS_INPUT input = (VS_INPUT)0;
     input.Position = Vertices[vertex];
-#if defined(VR)
     input.InstanceID = Eye;
-#endif
     return SkyMain(input);
 }
 )";
@@ -236,8 +224,8 @@ PS_OUTPUT main(PS_INPUT input) {
     return output;
 }
 )";
-			auto vertexCode = Compile(technique, vr, reverseFeature, "vs_5_0", {}, source);
-			auto pixelCode = Compile(technique, vr, reverseFeature, "ps_5_0", {}, pixelSource);
+			auto vertexCode = Compile(technique, reverseFeature, "vs_5_0", {}, source);
+			auto pixelCode = Compile(technique, reverseFeature, "ps_5_0", {}, pixelSource);
 			Check(device->CreateVertexShader(vertexCode->GetBufferPointer(), vertexCode->GetBufferSize(), nullptr, &vertex));
 			Util::SetResourceName(vertex.Get(), "SkyDepthTest::CloudVS");
 			Check(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(), nullptr, &pixel));
@@ -247,7 +235,7 @@ PS_OUTPUT main(PS_INPUT input) {
 			if (reverseFeature)
 				frame = std::make_unique<ConstantBuffer>(device, reflection.Get(), "FrameBuffer::PerFrame");
 			input = std::make_unique<ConstantBuffer>(device, reflection.Get(), "TestInput");
-			if (vr) {
+			{
 				stereo = std::make_unique<ConstantBuffer>(device, reflection.Get(), "VRValues");
 				stereo->SetVariable("StereoEnabled", 1.0f);
 				stereo->SetVariable("EyeOffsetScale", std::array{ -0.5f, 0.5f });
@@ -258,10 +246,7 @@ PS_OUTPUT main(PS_INPUT input) {
 				matrix[0] = matrix[5] = matrix[10] = 1;
 				matrix[14] = 1;
 			}
-			if (vr)
-				geometry->SetVariable("WorldViewProj", world);
-			else
-				geometry->SetVariable("WorldViewProj", world[0]);
+			geometry->SetVariable("WorldViewProj", world);
 
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = desc.Height = size;
@@ -332,17 +317,13 @@ PS_OUTPUT main(PS_INPUT input) {
 				projections[i][14] = 1;
 			}
 			if (frame) {
-				if (vr)
-					frame->SetVariable("FrameBuffer::CameraProj", projections);
-				else
-					frame->SetVariable("FrameBuffer::CameraProj", projections[0]);
+				frame->SetVariable("FrameBuffer::CameraProj", projections);
 			}
 			// WorldViewProj maps input z to clip w, so the third vertex can sit behind the camera.
 			const float lowerW = placement == Placement::Behind ? -1.0f : 1.0f;
 			const float upperW = placement == Placement::Front ? 1.0f : -0.5f;
 			input->SetVariable("Vertices", std::array<float, 12>{ -2, -1, lowerW, 1, 2, -1, lowerW, 1, 0, 1, upperW, 1 });
-			if (vr)
-				input->SetVariable("Eye", eye);
+			input->SetVariable("Eye", eye);
 			for (auto* constants : { geometry.get(), frame.get(), input.get(), stereo.get() }) {
 				if (!constants)
 					continue;
@@ -379,10 +360,10 @@ PS_OUTPUT main(PS_INPUT input) {
 					continue;
 				}
 				Require(coveragePixels[i] == 1 && !invisible, "Occluded or behind-camera clouds wrote scene colour");
-				Require(!vr || (i % size < size / 2) == (eye == 0), "Cloud draw crossed into the other eye");
+				Require((i % size < size / 2) == (eye == 0), "Cloud draw crossed into the other eye");
 				if (!std::isfinite(value) || value != expected)
 					std::cerr << "Cloud depth: " << std::hexfloat << value << " expected " << expected << std::defaultfloat
-							  << "; VR=" << vr << " eye=" << eye << " reversedEyes=" << reversedEyes << " placement=" << int(placement) << '\n';
+							  << "; eye=" << eye << " reversedEyes=" << reversedEyes << " placement=" << int(placement) << '\n';
 				Require(std::isfinite(value) && value == expected, "Rasterized cloud depth lost sky ordering or selected the wrong eye");
 				++covered;
 			}
@@ -395,17 +376,16 @@ PS_OUTPUT main(PS_INPUT input) {
 		unsigned checked = 0;
 		for (const auto& defines : { std::vector<const char*>{ "TEX", "CLOUDS" },
 				 { "TEX", "CLOUDS", "TEXLERP" }, { "TEX", "CLOUDS", "TEXFADE" } })
-			for (bool vr : { false, true })
-				for (bool reverseFeature : { false, true }) {
-					CloudRasterFixture fixture(device, context, Technique{ defines, 0, false }, vr, reverseFeature);
-					for (uint32_t reversedEyes : { 0u, 1u, 2u, 3u })
-						for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye)
-							for (auto placement : { CloudRasterFixture::Placement::Front, CloudRasterFixture::Placement::Crossing, CloudRasterFixture::Placement::Behind })
-								for (bool foreground : { true, false }) {
-									fixture.Draw(eye, reversedEyes, placement, foreground);
-									++checked;
-								}
-				}
+			for (bool reverseFeature : { false, true }) {
+				CloudRasterFixture fixture(device, context, Technique{ defines, 0, false }, reverseFeature);
+				for (uint32_t reversedEyes : { 0u, 1u, 2u, 3u })
+					for (uint32_t eye = 0; eye < 2u; ++eye)
+						for (auto placement : { CloudRasterFixture::Placement::Front, CloudRasterFixture::Placement::Crossing, CloudRasterFixture::Placement::Behind })
+							for (bool foreground : { true, false }) {
+								fixture.Draw(eye, reversedEyes, placement, foreground);
+								++checked;
+							}
+			}
 		return checked;
 	}
 }
@@ -424,13 +404,12 @@ int main()
 			Technique{ { "DITHER" }, 0, false }, Technique{ { "HORIZFADE" }, 0, false }, Technique{ { "OCCLUSION" }, 0, false }
 		};
 		unsigned checked = 0;
-		for (bool vr : { false, true })
-			for (bool reverse : { false, true })
-				for (const auto& technique : techniques)
-					checked += Run(device.Get(), context.Get(), technique, vr, reverse);
+		for (bool reverse : { false, true })
+			for (const auto& technique : techniques)
+				checked += Run(device.Get(), context.Get(), technique, reverse);
 		const auto rasterized = CheckCloudRasterization(device.Get(), context.Get());
-		std::cout << checked << " production sky depth cases, 288 VS/PS permutations and " << rasterized
-				  << " cloud rasterization cases passed on WARP (SE/AE and VR)\n";
+		std::cout << checked << " production sky depth cases, 144 VS/PS permutations and " << rasterized
+				  << " cloud rasterization cases passed on WARP (VR)\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -57,7 +57,6 @@
 #include "Features/WaterEffects.h"
 #include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "LegacyUtilityCompatibility.h"
 #include "Menu.h"
@@ -71,14 +70,6 @@
 
 void Feature::Load(json& o_json)
 {
-	// AIO packages can contain feature INIs for every runtime. Keep an
-	// unsupported feature unloaded unless developer mode explicitly exposes it.
-	if (REL::Module::IsVR() && !SupportsVR() && !globals::state->IsDeveloperMode()) {
-		loaded = false;
-		logger::info("{} does not support VR, feature disabled", GetShortName());
-		return;
-	}
-
 	// Convert string to wstring
 	auto ini_filename = std::format("{}.ini", GetShortName());
 	std::wstring ini_filename_w;
@@ -286,94 +277,59 @@ void Feature::WriteDiskCacheInfo(CSimpleIniA& a_ini)
 		a_ini.Delete(ini_name.c_str(), "ShaderCacheABI");
 }
 
-namespace
-{
-	const std::vector<Feature*>& GetAllFeatures()
-	{
-		static std::vector<Feature*> features = {
-			&globals::features::reverseZ,
-			&globals::features::truePBR,
-			&globals::features::foliageLighting,
-			&globals::features::adaptiveBrightness,
-			&globals::features::grassLighting,
-			&globals::features::grassOptimizations,
-			&globals::features::grassCollision,
-			&globals::features::screenSpaceShadows,
-			&globals::features::extendedMaterials,
-			&globals::features::wetnessEffects,
-			&globals::features::wetterness,
-			&globals::features::lightLimitFix,
-			&globals::features::dynamicCubemaps,
-			&globals::features::cloudShadows,
-			&globals::features::waterEffects,
-			&globals::features::performanceOverlay,
-			&globals::features::subsurfaceScattering,
-			&globals::features::terrainShadows,
-			&globals::features::terrainTessellation,
-			&globals::features::screenSpaceGI,
-			&globals::features::skylighting,
-			&globals::features::skySync,
-			&globals::features::terrainBlending,
-			&globals::features::terrainHelper,
-			&globals::features::interiorSun,
-			&globals::features::volumetricLighting,
-			&globals::features::volumetricShadows,
-			&globals::features::lodBlending,
-			&globals::features::inverseSquareLighting,
-			&globals::features::skin,
-			&globals::features::hairSpecular,
-			&globals::features::furShells,
-			&globals::features::detailMaps,
-			&globals::features::snowCover,
-			&globals::features::seasonalWeather,
-			&globals::features::terrainVariation,
-			&globals::features::ibl,
-			&globals::features::extendedTranslucency,
-			&globals::features::upscaling,
-			&NeuralRenderingFeature::Instance(),
-			&TextureStreaming::Instance(),
-			&globals::features::renderDoc,
-			&globals::features::csEditor,
-			&globals::features::weatherPicker,
-			&globals::features::screenshotFeature,
-			&globals::features::linearLighting,
-			&globals::features::unifiedWater,
-			&globals::features::waterHorizon
-		};
-		return features;
-	}
-}
-
 const std::vector<Feature*>& Feature::GetFeatureList()
 {
-	if (REL::Module::IsVR()) {
-		// Helper function to build VR feature list
-		static auto BuildVRList = []() -> std::vector<Feature*> {
-			auto v = GetAllFeatures();
-			v.push_back(&globals::features::vr);
-
-			// In developer mode, keep all features for testing
-			// In production mode, filter to VR-compatible only
-			if (!globals::state->IsDeveloperMode()) {
-				std::erase_if(v, [](Feature* a) { return !a->SupportsVR(); });
-			}
-			return v;
-		};
-
-		// Cache the VR feature list but invalidate when developer mode changes
-		static std::vector<Feature*> featuresVR;
-		static bool cachedDevMode = false;
-
-		bool currentDevMode = globals::state->IsDeveloperMode();
-		if (featuresVR.empty() || currentDevMode != cachedDevMode) {
-			featuresVR = BuildVRList();
-			cachedDevMode = currentDevMode;
-		}
-
-		return featuresVR;
-	} else {
-		return GetAllFeatures();
-	}
+	static const std::vector<Feature*> features = {
+		&globals::features::reverseZ,
+		&globals::features::truePBR,
+		&globals::features::foliageLighting,
+		&globals::features::adaptiveBrightness,
+		&globals::features::grassLighting,
+		&globals::features::grassOptimizations,
+		&globals::features::grassCollision,
+		&globals::features::screenSpaceShadows,
+		&globals::features::extendedMaterials,
+		&globals::features::wetterness,
+		&globals::features::lightLimitFix,
+		&globals::features::dynamicCubemaps,
+		&globals::features::cloudShadows,
+		&globals::features::waterEffects,
+		&globals::features::performanceOverlay,
+		&globals::features::subsurfaceScattering,
+		&globals::features::terrainShadows,
+		&globals::features::terrainTessellation,
+		&globals::features::screenSpaceGI,
+		&globals::features::skylighting,
+		&globals::features::skySync,
+		&globals::features::terrainBlending,
+		&globals::features::terrainHelper,
+		&globals::features::interiorSun,
+		&globals::features::volumetricLighting,
+		&globals::features::volumetricShadows,
+		&globals::features::lodBlending,
+		&globals::features::inverseSquareLighting,
+		&globals::features::skin,
+		&globals::features::hairSpecular,
+		&globals::features::furShells,
+		&globals::features::detailMaps,
+		&globals::features::snowCover,
+		&globals::features::seasonalWeather,
+		&globals::features::terrainVariation,
+		&globals::features::ibl,
+		&globals::features::extendedTranslucency,
+		&globals::features::upscaling,
+		&NeuralRenderingFeature::Instance(),
+		&TextureStreaming::Instance(),
+		&globals::features::renderDoc,
+		&globals::features::csEditor,
+		&globals::features::weatherPicker,
+		&globals::features::screenshotFeature,
+		&globals::features::linearLighting,
+		&globals::features::unifiedWater,
+		&globals::features::waterHorizon,
+		&globals::features::vr
+	};
+	return features;
 }
 
 Feature* Feature::FindFeatureByShortName(const std::string& shortName)
@@ -391,12 +347,10 @@ Feature* Feature::FindRegisteredFeatureByShortName(const std::string& shortName)
 {
 	if (auto* legacy = LegacyUtilityCompatibility::Find(shortName, false))
 		return legacy;
-	for (auto* feature : GetAllFeatures()) {
+	for (auto* feature : GetFeatureList()) {
 		if (feature->GetShortName() == shortName)
 			return feature;
 	}
-	if (shortName == "VR")
-		return &globals::features::vr;
 	return nullptr;
 }
 

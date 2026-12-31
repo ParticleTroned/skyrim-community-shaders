@@ -4,7 +4,13 @@
 
 #include "Buffer.h"
 #include "OCUEffectFoveationClient.h"
+#include "ScreenSpaceGIFoveationPolicy.h"
 #include <algorithm>
+
+namespace ScreenSpaceGIDetail
+{
+	struct FoveatedMask;
+}
 
 namespace Util
 {
@@ -14,7 +20,7 @@ namespace Util
 struct ScreenSpaceGI : Feature
 {
 private:
-	Util::RuntimeToggle runtimeToggle{ !REL::Module::IsVR() };
+	Util::RuntimeToggle runtimeToggle{ false };
 	static constexpr std::string_view MOD_ID = "130375";
 
 public:
@@ -22,7 +28,6 @@ public:
 	bool IsEnabledRequested() const { return runtimeToggle.Get(); }
 	void SetEnabled(bool enabled) { runtimeToggle.Set(enabled); }
 
-	bool inline SupportsVR() override { return true; }
 
 	virtual inline std::string GetName() override { return "Screen Space GI"; }
 	virtual inline std::string GetShortName() override { return "ScreenSpaceGI"; }
@@ -34,10 +39,8 @@ public:
 	{
 		std::string desc =
 			"Adds indirect lighting and shading where nearby surfaces block light.";
-		if (REL::Module::IsVR()) {
-			desc +=
-				"\nIn VR, use AO only for lowest cost, AO + GI for a lighter GI baseline, or Reference for highest quality. Half/Quarter Res can reduce cost further.";
-		}
+		desc +=
+			"\nIn VR, use AO only for lowest cost, AO + GI for a lighter GI baseline, or Reference for highest quality. Half/Quarter Res can reduce cost further.";
 		return std::make_pair(
 			desc,
 			std::vector<std::string>{
@@ -75,6 +78,8 @@ public:
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
 	/** Reports whether the feature is loaded and its current effect switch is on. */
 	bool IsRuntimeEnabled() const;
+	/** Reports saved FOV intent and whether the current configuration admits masked AO. */
+	ScreenSpaceGIFoveation::Status GetFoveationStatus() const;
 	/** Stage shared-mask selection and synchronize its shader settings. */
 	void SetFoveationEnabled(bool a_enabled);
 	void DrawFoveationSettings();
@@ -91,6 +96,8 @@ public:
 	virtual void SetupRenderTargetResources() override;
 	virtual void ClearShaderCache() override;
 	bool CompileComputeShaders(Util::ShaderCompileTiming* a_timing = nullptr, bool a_prepareCache = false);
+
+	/** Checks the prepared native shader cohort, independently of the current render route. */
 	bool RequiredShadersOK() const;
 	bool ShadersOK();
 	/** @brief Compiles the currently admitted SSGI permutation set before relatch. */
@@ -99,14 +106,21 @@ public:
 	void DrawSSGI();
 	/** @brief Applies native SSAO compatibility before world rendering, even when this feature is unloaded. */
 	void SyncVanillaSSAO();
-	void UpdateSB();
 
+private:
+	bool UseStereoReprojection(bool a_runGI) const;
+	bool ShadersOK(const ScreenSpaceGIDetail::FoveatedMask& a_mask) const;
+	bool ShadersOK(const ScreenSpaceGIDetail::FoveatedMask& a_mask, bool a_runGI, bool a_useStereoReproject) const;
+	void UpdateSB(const ScreenSpaceGIDetail::FoveatedMask& a_mask);
+
+public:
 	//////////////////////////////////////////////////////////////////////////////////
 
 	bool recompileFlag = false;
 	uint outputAoIdx = 0;
 	uint outputIlIdx = 0;
 	bool idleOutputsCleared = false;
+	bool previousGeometryActive = false;
 	std::atomic_bool queuedResetHistory{ true };
 
 	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -129,7 +143,6 @@ public:
 	{
 		uint frameWidth = 0;
 		uint frameHeight = 0;
-		bool isVR = false;
 		float scale = -1.0f;
 		float feather = -1.0f;
 		float horizontalScale = 1.0f;
@@ -142,21 +155,20 @@ public:
 
 	struct Settings
 	{
-		bool Enabled = !REL::Module::IsVR();
-		bool EnableGI = REL::Module::IsVR() ? false : true;  // AO only for VR by default
+		bool Enabled = false;
+		bool EnableGI = false;  // AO only for VR by default
 		bool EnableExperimentalSpecularGI = false;
-		bool EnableVanillaSSAO = false;
-		bool AOInteriorsOnly = REL::Module::IsVR() ? true : false;
-		bool ILInteriorsOnly = REL::Module::IsVR() ? true : false;
+		bool AOInteriorsOnly = true;
+		bool ILInteriorsOnly = true;
 		// performance/quality
-		uint NumSlices = REL::Module::IsVR() ? 3u : 4u;
-		uint NumSteps = REL::Module::IsVR() ? 6u : 8u;  // AO preset for VR
+		uint NumSlices = 3u;
+		uint NumSteps = 6u;  // AO preset for VR
 		bool EnableAdaptiveSampling = true;
-		int ResolutionMode = REL::Module::IsVR() ? 0 : 1;  // Full Res for VR, Half Res for SE/AE
-		int ResourceProfile = REL::Module::IsVR() ? kResourceProfileAOOnly : kResourceProfileFullGI;
-		float VRCullDistance = REL::Module::IsVR() ? 1500.0f : 0.0f;  // Distance culling is VR-only
-		float CenterFullResMaskScale = 0.0f;                          // runtime cache; SSGI FOV derives this from the shared VR foveation profile
-		bool EnableFoveated = REL::Module::IsVR() ? true : false;
+		int ResolutionMode = 0;
+		int ResourceProfile = kResourceProfileAOOnly;
+		float VRCullDistance = 1500.0f;  // Distance culling is VR-only
+		float CenterFullResMaskScale = 0.0f;  // runtime cache; SSGI FOV derives this from the shared VR foveation profile
+		bool EnableFoveated = true;
 		bool ExperimentalOCUEffectFoveation = false;
 		bool EnableStereoSync = false;    // VR-only bilateral cross-eye stabilization pass
 		bool UseStereoReproject = false;  // VR-only exact cross-eye transfer for AO/diffuse GI when compatible
@@ -170,20 +182,20 @@ public:
 		float GISaturation = 0.8f;
 		float GIDistanceCompensation = 0.f;
 		// mix
-		float AOPower = REL::Module::IsVR() ? 1.8f : 1.0f;
+		float AOPower = 1.8f;
 		float GIStrength = 1.0f;
 		// denoise
-		bool EnableTemporalDenoiser = REL::Module::IsVR() ? false : true;
-		bool EnableBlur = REL::Module::IsVR() ? false : true;
+		bool EnableTemporalDenoiser = false;
+		bool EnableBlur = false;
 		float DepthDisocclusion = .1f;
-		float NormalDisocclusion = .1f;
+		float NormalDisocclusion = .1f;  // Legacy preset key; temporal rejection uses depth.
 		uint MaxAccumFrames = 16;
 		float BlurRadius = 2.f;
 		float DistanceNormalisation = 2.f;
 		bool operator==(const Settings&) const = default;
 	} settings;
 
-	int activeResourceProfile = REL::Module::IsVR() ? kResourceProfileAOOnly : kResourceProfileFullGI;
+	int activeResourceProfile = kResourceProfileAOOnly;
 	bool resourceProfileLatched = false;
 
 	/** Latch once after startup presets; target/device rebuilds keep this session's allocation policy. */
@@ -279,9 +291,6 @@ public:
 	eastl::unique_ptr<Texture2D> texIlCoCg[2] = { nullptr };
 	eastl::unique_ptr<Texture2D> texGiSpecular[2] = { nullptr };
 	eastl::unique_ptr<Texture2D> texCenterAo = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterIlY = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterIlCoCg = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterGiSpecular = nullptr;
 
 	inline std::tuple<ID3D11ShaderResourceView*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*> GetOutputTextures()
 	{
@@ -311,17 +320,13 @@ public:
 	winrt::com_ptr<ID3D11ComputeShader> giAOOnlyOCUEffectCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giEye0OnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giAOOnlyEye0OnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerGIMaskedCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> centerGIMaskedAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> blurCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> stereoSyncCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> stereoSyncAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> reprojectCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> reprojectAOOnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerStereoSyncCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerStereoSyncAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleAOOnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerBlendCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> centerBlendAOOnlyCompute = nullptr;
 };

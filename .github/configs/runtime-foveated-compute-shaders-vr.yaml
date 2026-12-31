@@ -1,18 +1,4 @@
-warnings:
-    x4000:use of potentially uninitialized variable (loadcacheddepthclamped):
-        code: X4000
-        message: use of potentially uninitialized variable (LoadCachedDepthClamped)
-        instances:
-            peripherytaacs.hlsl:212,62:
-                entries:
-                    - Upscaling:Compute:PeripheryTAA
-    x4000:use of potentially uninitialized variable (loadcachedcurrentcolorclamped):
-        code: X4000
-        message: use of potentially uninitialized variable (LoadCachedCurrentColorClamped)
-        instances:
-            peripherytaacs.hlsl:220,66:
-                entries:
-                    - Upscaling:Compute:PeripheryTAA
+warnings: {}
 errors: {}
 shaders:
     - file: ClearHMDMaskCS.hlsl
@@ -33,16 +19,10 @@ shaders:
               entries:
                   - entry: Upscaling:Compute:EncodeTextures
                     defines: []
-                  - entry: Upscaling:Compute:EncodeTexturesDLSS
-                    defines:
-                        - DLSS
                   - entry: Upscaling:Compute:EncodeTexturesDLSSDepthOutput
                     defines:
                         - DLSS
                         - DEPTH_OUTPUT
-                  - entry: Upscaling:Compute:EncodeTexturesFSR
-                    defines:
-                        - FSR
                   - entry: Upscaling:Compute:EncodeTexturesFSRDepthOutput
                     defines:
                         - FSR
@@ -82,3 +62,23 @@ shaders:
               entries:
                   - entry: Upscaling:Compute:SubmitStageStretch
                     defines: []
+    - file: RCAS.hlsl
+      configs:
+          CSHADER:
+              common_defines: *runtime_vr_compute_defines
+              entries:
+                  - entry: Upscaling:Compute:RCAS
+                    defines: []
+                  - entry: Upscaling:Compute:MotionAdaptiveRCAS
+                    defines:
+                        - MOTION_ADAPTIVE=1
+    - file: LumaSharpen.hlsl
+      configs:
+          CSHADER:
+              common_defines: *runtime_vr_compute_defines
+              entries:
+                  - entry: Upscaling:Compute:LumaSharpen
+                    defines: []
+                  - entry: Upscaling:Compute:MotionAdaptiveLumaSharpen
+                    defines:
+                        - MOTION_ADAPTIVE=1

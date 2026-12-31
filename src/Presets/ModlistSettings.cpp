@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace Presets::ModlistSettings
 {
@@ -21,9 +22,35 @@ namespace Presets::ModlistSettings
 						"VRNeuralRenderingToggleKeys", "VROverlayCloseKeys", "VROverlayOpenKeys", "WandAimPitchTrimDegrees", "attachMode",
 						"comboTimeout", "dragHighlightColor", "kAutoHideSeconds", "menuOverlayPath", "mouseDeadzone", "mouseSpeed" } },
 			{ "Performance Overlay", { "BackgroundOpacity", "Position", "PositionSet", "ShowBorder", "ShowCSPasses", "ShowDrawCalls",
-										 "ShowFPS", "ShowInOverlay", "ShowPostFGFrameTimeGraph", "ShowPreFGFrameTimeGraph", "ShowRenderTargets", "ShowVRAM", "TextSize" } },
+										 "ShowFPS", "ShowInOverlay", "ShowPreFGFrameTimeGraph", "ShowRenderTargets", "ShowVRAM", "TextSize" } },
 			{ "Weather Picker", { "Enabled", "Position", "PositionSet", "ShowInOverlay" } }
 		};
+
+		// Prior VR exports included this inert preference even when the overlay was hidden.
+		constexpr auto kRetiredOverlayKey = "ShowPostFGFrameTimeGraph";
+
+		void RemoveRetiredFlag(Json& parent, const char* section, const char* key)
+		{
+			auto values = parent.find(section);
+			if (values == parent.end())
+				return;
+			const auto flag = values->find(key);
+			if (flag == values->end() || !flag->is_boolean())
+				return;
+			values->erase(flag);
+			if (values->empty())
+				parent.erase(values);
+		}
+
+		void RemoveRetiredThemeFlag(Json& settings)
+		{
+			auto menu = settings.find("Menu");
+			if (menu == settings.end() || !menu->contains("Theme"))
+				return;
+			RemoveRetiredFlag(*menu, "Theme", "BackgroundBlurEnabled");
+			if (menu->empty())
+				settings.erase(menu);
+		}
 
 		bool Key(const Json& value)
 		{
@@ -62,20 +89,27 @@ namespace Presets::ModlistSettings
 				for (const auto& [key, value] : values.items())
 					if (Owns(section, key))
 						result[section][key] = value;
+		RemoveRetiredThemeFlag(result);
 		return result;
 	}
 
 	bool ValidateInterface(const Json& settings, const Json& schema, std::string& error)
 	{
-		if (!settings.is_object() || SelectInterface(settings) != settings || !Bounded(settings)) {
+		if (!settings.is_object() || !Bounded(settings)) {
 			error = "Interface settings contain unsupported fields or values.";
 			return false;
 		}
 		for (const auto& [section, values] : settings.items()) {
+			if (!values.is_object() || values.empty()) {
+				error = "Invalid interface section: /" + section;
+				return false;
+			}
 			for (const auto& [key, value] : values.items()) {
 				const auto path = "/" + section + "/" + key;
 				bool valid = true;
-				if (section == "Menu" && key.ends_with("Key")) {
+				if (!Owns(section, key)) {
+					valid = false;
+				} else if (section == "Menu" && key.ends_with("Key")) {
 					valid = Key(value) || (value.is_array() && value.size() <= 4 && std::ranges::all_of(value, Key));
 				} else if (section == "VR" && key.ends_with("Keys")) {
 					valid = Key(value) || (value.is_array() && value.size() <= 4);
@@ -86,8 +120,10 @@ namespace Presets::ModlistSettings
 															 binding["Device"] == "Keyboard" || binding["Device"] == "Mouse" || binding["Device"] == "Gamepad" ||
 															 (binding["Device"].is_number_integer() && binding["Device"] >= 0 && binding["Device"] <= 5)) &&
 														 Key(binding["Key"]) && binding["Key"] <= 0xffff);
-				} else {
-					valid = schema.contains(section) && schema[section].contains(key) && ValidatePatch(value, schema[section][key], error, path);
+				} else if (!schema.contains(section) || !schema[section].contains(key)) {
+					valid = false;
+				} else if (!ValidatePatch(value, schema[section][key], error, path)) {
+					return false;
 				}
 				if (value.is_number() && key == "GlobalScale")
 					valid &= value >= -1 && value <= 1;
@@ -100,6 +136,16 @@ namespace Presets::ModlistSettings
 			}
 		}
 		return true;
+	}
+
+	Json ReadInterface(Json settings, const Json& schema)
+	{
+		RemoveRetiredFlag(settings, "Performance Overlay", kRetiredOverlayKey);
+		RemoveRetiredThemeFlag(settings);
+		std::string error;
+		if (!ValidateInterface(settings, schema, error))
+			throw std::runtime_error(error);
+		return settings;
 	}
 
 	Json PortableInterface(Json settings)
@@ -122,14 +168,11 @@ namespace Presets::ModlistSettings
 		const auto id = document.value("visualProfile", std::string{});
 		if (!id.empty() && !IsPackId(id))
 			throw std::runtime_error("Invalid modlist visual profile identifier.");
-		const auto preferences = document.value("interface", Json::object());
-		std::string error;
-		if (!ValidateInterface(preferences, interfaceSchema, error))
-			throw std::runtime_error(error);
+		auto preferences = ReadInterface(document.value("interface", Json::object()), interfaceSchema);
 		if (id.empty() && preferences.empty())
 			throw std::runtime_error("The modlist settings package is empty.");
 		if (document.contains("interface"))
-			document["interface"] = PortableInterface(preferences);
+			document["interface"] = PortableInterface(std::move(preferences));
 		return document;
 	}
 
@@ -143,7 +186,8 @@ namespace Presets::ModlistSettings
 			if (!fields.contains(section) || !values.is_object())
 				return false;
 			for (const auto& [key, value] : values.items()) {
-				(void)value;
+				if (section == "Performance Overlay" && key == kRetiredOverlayKey && value.is_boolean())
+					continue;
 				if (!Owns(section, key) && !(section == "Menu" && key == "FirstTimeSetupCompleted"))
 					return false;
 			}

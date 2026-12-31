@@ -27,7 +27,7 @@ that game-development context.
 -   **Minimal churn:** Do not reformat unrelated code, rename adjacent symbols, or mix opportunistic cleanup into the requested change.
 -   **DRY review:** Search the full codebase for an existing utility or pattern before adding another implementation.
 -   **Complete work:** Do not ship TODO, FIXME, placeholders, swallowed errors, or known partial implementations unless the user explicitly requests a plan or scaffold.
--   **Runtime safety:** Evaluate SE, AE, and VR behavior. Keep runtime-specific divergence small, explicit, and localized.
+-   **Runtime safety:** Target Skyrim VR 1.4.15. Preserve VR layouts, hooks, stereo rendering and shared single-view passes.
 -   **Graphics safety:** Name D3D11 resources through `Util::SetResourceName` and D3D12 objects through existing helpers or `SetName`; use RAII for graphics and ImGui state.
 -   **Threads and lifetime:** Synchronize shared settings, own worker shutdown, and retire GPU resources only after valid completion.
 -   **Validation:** Test in proportion to risk, record exact evidence, and never claim validation that did not run.
@@ -38,7 +38,7 @@ that game-development context.
 
 ### Runtime and render safety
 
--   Flag shared C++ or HLSL changes that assume one Skyrim runtime. Safe path: use the established runtime detection, relocation, cached accessor, and `VR` permutation patterns with the divergence kept local.
+-   Flag edition switches in C++ or HLSL. Use verified VR relocations and keep cached game accessors valid across loading and device transitions.
 -   Flag a new D3D11 resource without the repository's resource-name path, or state mutation without deterministic restoration. Safe path: use `Util::SetResourceName` or the named wrappers and RAII for resource and state ownership.
 -   Flag user-controlled shader dimensions, counts, paths, or ranges that reach allocation or dispatch unchecked. Safe path: validate at the configuration boundary and fail closed or retain the previous valid state.
 
@@ -271,8 +271,7 @@ to its attribution in commit messages, PR descriptions, and write-ups:
 -   Validate user-controlled shader parameters, buffer sizes, texture sizes, counts, paths, and configuration ranges before allocating or dispatching.
 -   Check register/buffer conflicts when adding shader resources. Consider render resolution, VR frame budgets, thread affinity, and render-thread ownership.
 -   A genuinely new concern shared under `package/Shaders/Common/` should default to a focused new `.hlsli` file instead of growing an unrelated shared header. This limits validation fan-out and merge conflicts; it does not require retroactively splitting existing headers.
--   Universal code must consider SE, AE, and VR. Use the established CommonLib relocation/accessor patterns and runtime checks; keep VR-only branches small and localized.
--   For HLSL, use the existing `VR` permutation checks. For shared C++, prefer runtime detection and existing cached state, except where early initialization requires direct module detection.
+-   Use the pinned CommonLib VR layout and verified Address Library IDs or VR offsets. Preserve the shader cache’s VR compile identity and validate mono and stereo passes.
 -   A performance claim requires comparable measurements in a controlled scene. Express the result relative to the relevant frame budget; otherwise use `refactor` rather than `perf`.
 
 ## Validation and long-running work

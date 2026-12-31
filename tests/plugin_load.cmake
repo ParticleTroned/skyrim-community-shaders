@@ -21,3 +21,17 @@ target_sources(
         "${_plugin_load_test_dir}/commonlib_trampoline_under_test.h"
 )
 target_include_directories(plugin_load_test PRIVATE "${_plugin_load_test_dir}")
+
+# Exercise DLL initialization and shutdown outside the game, including global destructors.
+file(MAKE_DIRECTORY "${_plugin_load_test_dir}")
+add_executable(
+    plugin_query_test EXCLUDE_FROM_ALL
+    tools/dll-load-smoke/host.cpp tools/dll-load-smoke/host.rc
+)
+target_compile_features(plugin_query_test PRIVATE cxx_std_20)
+add_dependencies(plugin_query_test ${PROJECT_NAME})
+add_test(NAME PluginQuery COMMAND plugin_query_test "$<TARGET_FILE:${PROJECT_NAME}>")
+set_tests_properties(
+    PluginQuery
+    PROPERTIES LABELS "ControllerTests" TIMEOUT 20 WORKING_DIRECTORY "${_plugin_load_test_dir}"
+)

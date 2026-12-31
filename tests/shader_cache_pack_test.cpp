@@ -230,7 +230,7 @@ namespace
 		std::ofstream(first, std::ios::binary).close();
 		std::ofstream(second, std::ios::binary).close();
 		std::string error;
-		const auto contract = ParseManifestContract(MakeVariantManifest(), "VR", &error);
+		const auto contract = ParseManifestContract(MakeVariantManifest(), &error);
 		assert(contract && contract->optimizedExactKeyHashes.size() == 3);
 		{
 			Store seed(first, second, Lane::Optimized, contract->packSetId);
@@ -344,6 +344,12 @@ int main(int argc, char** argv)
 	static_assert(ShouldUseLoosePersistence(true, false));
 	static_assert(!ShouldUseLoosePersistence(true, true));
 	static_assert(HasRequiredInfoMetadata("CSX 3.18-VR", "shader-abi"));
+	using enum ResetDisposition;
+	static_assert(CombineLaneResets(Complete, Complete) == Complete);
+	static_assert(CombineLaneResets(Complete, CommittedDegraded) == CommittedDegraded);
+	static_assert(CombineLaneResets(FailedBeforeCommit, FailedBeforeCommit) == FailedBeforeCommit);
+	static_assert(CombineLaneResets(FailedBeforeCommit, Complete) == PartiallyCommitted);
+	static_assert(CombineLaneResets(CommittedDegraded, FailedBeforeCommit) == PartiallyCommitted);
 	static_assert(!HasRequiredInfoMetadata("", "shader-abi"));
 	static_assert(!HasRequiredInfoMetadata("CSX 3.18-VR", ""));
 	static_assert(ClassifyLayoutMembers({ false, false, false, false, false, false }) == LayoutState::Absent);
@@ -410,7 +416,7 @@ int main(int argc, char** argv)
 		std::string error;
 		std::ifstream manifestFile(std::filesystem::path(argv[1]).parent_path() / "PackManifest.json");
 		const auto manifest = nlohmann::json::parse(manifestFile);
-		auto contract = ParseManifestContract(manifest, manifest.at("runtime").get<std::string>(), &error);
+		auto contract = ParseManifestContract(manifest, &error);
 		assert(contract && contract->packSetId == ParsePackSetId(argv[4]));
 		Store external(argv[1], argv[2], Lane::Optimized, contract->packSetId, std::move(contract->optimizedExactKeyHashes));
 		const bool opened = external.Open(&error);
@@ -438,7 +444,7 @@ int main(int argc, char** argv)
 		std::string manifestError;
 		const auto valid = MakePackManifest();
 		InstallationIssue installationIssue = InstallationIssue::InvalidPack;
-		const auto contract = ParseManifestContract(valid, "VR", &manifestError, &installationIssue);
+		const auto contract = ParseManifestContract(valid, &manifestError, &installationIssue);
 		assert(installationIssue == InstallationIssue::None);
 		assert(contract);
 		assert(contract->files[0].lane == Lane::Optimized);
@@ -446,11 +452,11 @@ int main(int argc, char** argv)
 		assert(contract->files[0].recordCount == 3);
 		auto previousSeedAbi = valid;
 		previousSeedAbi["shaderCacheABI"] = "previous-build-abi";
-		assert(ParseManifestContract(previousSeedAbi, "VR", &manifestError));
+		assert(ParseManifestContract(previousSeedAbi, &manifestError));
 		auto expectRejected = [&](nlohmann::json manifest) {
 			manifestError.clear();
-			installationIssue = InstallationIssue::FlatCacheInVR;
-			assert(!ParseManifestContract(manifest, "VR", &manifestError, &installationIssue));
+			installationIssue = InstallationIssue::WrongRuntime;
+			assert(!ParseManifestContract(manifest, &manifestError, &installationIssue));
 			assert(!manifestError.empty());
 			assert(installationIssue == InstallationIssue::InvalidPack);
 		};
@@ -472,18 +478,12 @@ int main(int argc, char** argv)
 		malformed["depthVariants"]["bad"] = MakeVariantManifest()["depthVariants"]["on"];
 		expectRejected(malformed);
 
-		for (const auto* runtime : { "SE", "VR" }) {
-			auto manifest = valid;
-			manifest["runtime"] = runtime;
-			const bool cacheIsVR = std::string_view(runtime) == "VR";
-			const auto* otherRuntime = cacheIsVR ? "SE" : "VR";
-			assert(!ParseManifestContract(manifest, otherRuntime, &manifestError, &installationIssue));
-			assert(installationIssue == (cacheIsVR ? InstallationIssue::VRCacheInFlat : InstallationIssue::FlatCacheInVR));
-			assert(manifestError.find("was built for") != std::string::npos);
-			assert(ParseManifestContract(manifest, runtime, &manifestError, &installationIssue));
-			assert(installationIssue == InstallationIssue::None && manifestError.empty());
-		}
-		for (const auto& runtime : { nlohmann::json(nullptr), nlohmann::json(true), nlohmann::json(7), nlohmann::json(""), nlohmann::json("AE") }) {
+		auto foreign = valid;
+		foreign["runtime"] = "XX";
+		assert(!ParseManifestContract(foreign, &manifestError, &installationIssue));
+		assert(installationIssue == InstallationIssue::WrongRuntime);
+		assert(manifestError.find("was built for XX but this install requires VR") != std::string::npos);
+		for (const auto& runtime : { nlohmann::json(nullptr), nlohmann::json(true), nlohmann::json(7), nlohmann::json(""), nlohmann::json("V!") }) {
 			auto invalidRuntime = valid;
 			invalidRuntime["runtime"] = runtime;
 			expectRejected(std::move(invalidRuntime));
@@ -491,10 +491,9 @@ int main(int argc, char** argv)
 		auto missingRuntime = valid;
 		missingRuntime.erase("runtime");
 		expectRejected(std::move(missingRuntime));
-		auto damagedOppositeRuntime = valid;
-		damagedOppositeRuntime["runtime"] = "SE";
-		damagedOppositeRuntime["files"].erase("Developer.B.csxpack");
-		expectRejected(std::move(damagedOppositeRuntime));
+		auto damagedForeign = foreign;
+		damagedForeign["files"].erase("Developer.B.csxpack");
+		expectRejected(std::move(damagedForeign));
 
 		auto zeroIdentity = valid;
 		zeroIdentity["packSetId"] = std::string(32, '0');
@@ -557,7 +556,8 @@ int main(int argc, char** argv)
 		};
 		for (const auto& testCase : corpus["cases"]) {
 			auto manifest = MakePackManifest();
-			for (const auto& [pointer, value] : testCase.value("manifestOverrides", nlohmann::json::object()).items())
+			const auto manifestOverrides = testCase.value("manifestOverrides", nlohmann::json::object());
+			for (const auto& [pointer, value] : manifestOverrides.items())
 				manifest[nlohmann::json::json_pointer(pointer)] = value;
 			for (const auto& pointerValue : testCase.value("manifestRemovals", nlohmann::json::array())) {
 				const auto pointer = pointerValue.get<std::string>();
@@ -568,7 +568,7 @@ int main(int argc, char** argv)
 			}
 
 			std::string diagnostic;
-			const auto contract = ParseManifestContract(manifest, "VR", &diagnostic);
+			const auto contract = ParseManifestContract(manifest, &diagnostic);
 			bool accepted = false;
 			if (contract) {
 				std::array<PackFileState, 4> states{
@@ -577,7 +577,8 @@ int main(int argc, char** argv)
 					PackFileState{ TestPackSetId(), Lane::Developer, true, 1, 0 },
 					PackFileState{ TestPackSetId(), Lane::Developer, true, 0, 0 },
 				};
-				for (const auto& [name, overrides] : testCase.value("fileOverrides", nlohmann::json::object()).items()) {
+				const auto fileOverrides = testCase.value("fileOverrides", nlohmann::json::object());
+				for (const auto& [name, overrides] : fileOverrides.items()) {
 					auto& state = states[fileIndex(name)];
 					if (const auto found = overrides.find("packSetId"); found != overrides.end())
 						state.packSetId = ParsePackSetId(found->get_ref<const std::string&>());
@@ -1300,14 +1301,14 @@ int main(int argc, char** argv)
 		assert(store.Append(MakeEntry("water|provider=1", "water|source=new|provider=1", 0x22), &error));
 		assert(store.Append(MakeEntry("water|provider=2", "water|source=new|provider=2", 0x33), &error));
 		assert(store.Checkpoint(&error));
-		const auto contract = ParseManifestContract(MakePackManifest(), "VR", &error);
+		const auto contract = ParseManifestContract(MakePackManifest(), &error);
 		assert(contract);
 		assert(ValidateOptimizedStore(store, *contract, &error));
 		auto swappedManifest = MakePackManifest();
 		std::swap(
 			swappedManifest["files"]["Optimized.A.csxpack"],
 			swappedManifest["files"]["Optimized.B.csxpack"]);
-		const auto swappedContract = ParseManifestContract(swappedManifest, "VR", &error);
+		const auto swappedContract = ParseManifestContract(swappedManifest, &error);
 		assert(swappedContract);
 		assert(!ValidateOptimizedStore(store, *swappedContract, &error));
 
@@ -1350,7 +1351,7 @@ int main(int argc, char** argv)
 	// the new generation while the previous generation remains searchable.
 	assert(recovered.Compact(&error));
 	{
-		const auto contract = ParseManifestContract(MakePackManifest(), "VR", &error);
+		const auto contract = ParseManifestContract(MakePackManifest(), &error);
 		assert(contract);
 		assert(ValidateOptimizedStore(recovered, *contract, &error));
 	}
@@ -1447,7 +1448,7 @@ int main(int argc, char** argv)
 	// make any record from the prior generation visible again.
 	assert(recovered.Reset(&error) == ResetDisposition::Complete);
 	{
-		const auto contract = ParseManifestContract(MakePackManifest(), "VR", &error);
+		const auto contract = ParseManifestContract(MakePackManifest(), &error);
 		assert(contract);
 		assert(ValidateOptimizedStore(recovered, *contract, &error));
 	}

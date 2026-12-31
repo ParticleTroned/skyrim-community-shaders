@@ -24,11 +24,6 @@ on:
                 type: boolean
                 required: false
                 default: true
-            include-se-ae:
-                description: "Include SE/AE shader cache (disable for VR-only testing)"
-                type: boolean
-                required: false
-                default: true
 
 permissions:
     contents: read
@@ -129,12 +124,11 @@ jobs:
                   path: feature-version-audit-latest.md
 
     shader-cache:
-        name: Build Prebuilt Shader Caches
+        name: Build Prebuilt VR Shader Cache
         if: github.event.action != 'published'
         uses: ./.github/workflows/shader-cache.yaml
         with:
             target_ref: ${{ github.ref }}
-            runtime: ${{ (github.event_name != 'workflow_dispatch' || inputs.include-se-ae == true) && 'both' || 'VR' }}
 
     release:
         name: Post Release for Draft, Manual Run, or Tag
@@ -183,13 +177,6 @@ jobs:
               uses: actions/download-artifact@v7
               with:
                   name: dist-artifacts
-                  path: dist/
-
-            - name: Download SE shader cache
-              if: github.event_name != 'workflow_dispatch' || inputs.include-se-ae == true
-              uses: actions/download-artifact@v7
-              with:
-                  name: ShaderCache-SE
                   path: dist/
 
             - name: Download VR shader cache
@@ -248,10 +235,8 @@ jobs:
               shell: pwsh
               env:
                   RELEASE_TAG: ${{ steps.combined_notes.outputs.release_tag }}
-                  INCLUDE_SE_AE: ${{ github.event_name != 'workflow_dispatch' || inputs.include-se-ae == true }}
               run: |
                   $ErrorActionPreference = 'Stop'
-                  $includeSeAe = [bool]::Parse($env:INCLUDE_SE_AE)
 
                   function Get-SingleArchive {
                       param(
@@ -287,10 +272,6 @@ jobs:
                   }
 
                   $aio = Get-SingleArchive 'CSX_AIO-*.7z' 'AIO archive'
-                  $se = $null
-                  if ($includeSeAe) {
-                      $se = Get-SingleArchive 'ShaderCache-SE-*.7z' 'SE shader-cache archive'
-                  }
                   $vr = Get-SingleArchive 'ShaderCache-VR-*.7z' 'VR shader-cache archive'
 
                   $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP)
@@ -322,15 +303,6 @@ jobs:
                           '--output', $stagedRoot,
                           '--version', $env:RELEASE_TAG
                       )
-                      $cacheRoots = @('ShaderCache-VR')
-                      if ($includeSeAe) {
-                          $seRoot = Join-Path $workRoot 'se'
-                          Expand-CMakeArchive $se $seRoot
-                          $fomodArgs += @('--include-se-ae', '--se-cache', $seRoot)
-                          $cacheRoots += 'ShaderCache-SE-AE'
-                      } else {
-                          $fomodArgs += '--no-include-se-ae'
-                      }
                       & python @fomodArgs
                       if ($LASTEXITCODE -ne 0) {
                           throw 'FOMOD staging failed.'
@@ -370,25 +342,23 @@ jobs:
                           'fomod/info.xml',
                           'Core/SKSE/Plugins/CommunityShaders.dll'
                       )
-                      foreach ($cacheRoot in $cacheRoots) {
-                          foreach ($member in @(
-                              'Info.ini',
-                              'PackManifest.json',
-                              'Optimized.A.csxpack',
-                              'Optimized.B.csxpack',
-                              'Developer.A.csxpack',
-                              'Developer.B.csxpack'
-                          )) {
-                              $requiredEntries += "$cacheRoot/ShaderCache/$member"
-                          }
+                      foreach ($member in @(
+                          'Info.ini',
+                          'PackManifest.json',
+                          'Optimized.A.csxpack',
+                          'Optimized.B.csxpack',
+                          'Developer.A.csxpack',
+                          'Developer.B.csxpack'
+                      )) {
+                          $requiredEntries += "ShaderCache-VR/ShaderCache/$member"
                       }
                       foreach ($required in $requiredEntries) {
                           if ($required -notin $entries) {
                               throw "FOMOD archive is missing $required."
                           }
                       }
-                      if (-not $includeSeAe -and ($entries -match '^ShaderCache-SE-AE(/|$)')) {
-                          throw 'VR-only FOMOD archive contains an excluded SE/AE cache.'
+                      if ($entries -match '^ShaderCache-(?!VR(/|$))') {
+                          throw 'VR-only FOMOD archive contains an unexpected shader cache.'
                       }
 
                       try {

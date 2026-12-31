@@ -24,17 +24,6 @@ try {
 	if (ResolveFramedSize(0, 5000, true) || ResolveFramedSize(5000, 8, true) ||
 		ResolveFramedSize(16385, 5000, true) || ResolveFramedSize(5000, 16385, true))
 		throw std::runtime_error("invalid framing source dimensions were accepted");
-	if (SelectSettingsCaptureSource("hmd_submission", true) != "hmd_submission" ||
-		SelectSettingsCaptureSource("hmd_submission", false) != "desktop_mirror" ||
-		SelectSettingsCaptureSource("desktop_mirror", true) != "desktop_mirror")
-		throw std::runtime_error("settings capture source ignored the active runtime");
-	const auto hmd = ResolveCaptureSource("hmd_submission", "reject", true);
-	const auto desktopFallback = ResolveCaptureSource("hmd_submission", "desktop_mirror", false);
-	if (!hmd || hmd.resolved != "hmd_submission" || hmd.fallbackUsed ||
-		!desktopFallback || desktopFallback.resolved != "desktop_mirror" || !desktopFallback.fallbackUsed ||
-		ResolveCaptureSource("hmd_submission", "reject", false) ||
-		ResolveCaptureSource("unknown", "reject", true))
-		throw std::runtime_error("capture source availability or fallback policy is invalid");
 	const std::filesystem::path stillDirectory = "still-invalid";
 	const std::filesystem::path sequenceDirectory = "frame-valid";
 	if (SelectConfiguredCaptureDirectory(stillDirectory, sequenceDirectory, false) != stillDirectory ||

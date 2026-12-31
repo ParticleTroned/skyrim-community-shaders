@@ -343,6 +343,7 @@ void Upscaling::RequestPerfModeRenderTargetRecreate(
 			.providerNeutralRecovery = a_providerNeutralNativeRecovery,
 			.vendorEvaluationSelected =
 				IsVendorUpscalingMethod(configuredMethod),
+			.reducedStartupTargets = startupRenderTargetSize.IsReduced(),
 		})) {
 		return;
 	}

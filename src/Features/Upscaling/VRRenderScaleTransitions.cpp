@@ -2948,6 +2948,15 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 				"VR fixed-resolution vendor method change",
 				transitionOrigin);
 		}
+		// Render Scale may never have latched, so nothing above asks for a relatch.
+		// Targets that still have the reduced startup size must return to native.
+		if (startupRenderTargetSize.IsReduced() &&
+			!pendingPerfModeRenderTargetRecreate.load(
+				std::memory_order_acquire)) {
+			RequestPerfModeRenderTargetRecreate(
+				"native targets after reduced startup",
+				transitionOrigin);
+		}
 		if (pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire))
 			SetVRRenderScaleTransitionState(VRRenderScaleTransitionState::WaitingForSafePoint, "inactive target relatch queued");
 		else {

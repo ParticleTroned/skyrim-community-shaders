@@ -2289,6 +2289,13 @@ namespace
 
 		admission.renderScaleActive = false;
 		admission.nativeRestoreRecovery = true;
+		if (!AllowsPhysicalRelatch(admission))
+			return false;
+
+		// FSR to TAA or None before Render Scale latched: nothing is active or
+		// eligible and no vendor is selected, but the startup targets are reduced.
+		admission = {};
+		admission.reducedStartupTargets = true;
 		return AllowsPhysicalRelatch(admission);
 	}
 

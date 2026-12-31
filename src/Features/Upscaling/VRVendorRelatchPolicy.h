@@ -1809,10 +1809,12 @@ namespace VRVendorRelatchPolicy
 		bool nativeRestoreRecovery = false;
 		bool providerNeutralRecovery = false;
 		bool vendorEvaluationSelected = false;
+		bool reducedStartupTargets = false;
 	};
 
 	// Fixed-resolution vendor evaluation owns a physical provider contract even
-	// though the reduced render-target latch is inactive.
+	// though the reduced render-target latch is inactive. Reduced startup targets
+	// are a physical contract too: without a relatch, TAA or None would keep them.
 	[[nodiscard]] constexpr bool AllowsPhysicalRelatch(
 		const PhysicalRelatchAdmission& a_state) noexcept
 	{
@@ -1822,7 +1824,8 @@ namespace VRVendorRelatchPolicy
 		       a_state.postLoadRecovery ||
 		       a_state.nativeRestoreRecovery ||
 		       a_state.providerNeutralRecovery ||
-		       a_state.vendorEvaluationSelected;
+		       a_state.vendorEvaluationSelected ||
+		       a_state.reducedStartupTargets;
 	}
 
 	struct VendorEvaluationGenerationSelection

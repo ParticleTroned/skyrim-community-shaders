@@ -63,13 +63,16 @@ int main()
 	uint32_t width = 7, height = 9;
 	{
 		Size size;
+		Require(!size.IsReduced(), "No reduced targets exist before the first query");
 		Require(!size.IsDecided() && !size.TryGet(width, height) && width == 7 && height == 9,
 			"An undecided size must leave the query untouched");
 		Require(size.Decide(true, 2940, 2940, 1960, 1960), "The first admitted query must win");
 		Require(size.TryGet(width, height) && width == 1960 && height == 1960, "The admitted size must be reported");
 		Require(!size.Decide(true, 2940, 2940, 1470, 1470) && size.TryGet(width, height) && width == 1960,
 			"A later quality change must not relabel existing targets");
+		Require(size.IsReduced(), "Admitted startup targets must count as reduced");
 		size.Retire();
+		Require(!size.IsReduced(), "Recreated targets must no longer count as reduced");
 		Require(!size.TryGet(width, height), "Recreated targets must retire the startup size");
 		Require(!size.Decide(true, 2940, 2940, 1960, 1960) && !size.TryGet(width, height),
 			"A retired startup size must stay retired");
@@ -77,6 +80,7 @@ int main()
 	{
 		Size size;
 		Require(!size.Decide(false, 2940, 2940, 1960, 1960) && size.IsDecided(), "A rejected first query is final");
+		Require(!size.IsReduced(), "A rejected query leaves native targets");
 		Require(!size.Decide(true, 2940, 2940, 1960, 1960) && !size.TryGet(width, height),
 			"Enabling the option later must wait for a restart");
 	}

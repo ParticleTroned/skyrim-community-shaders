@@ -48,6 +48,9 @@ public:
 
 	[[nodiscard]] bool IsDecided() const noexcept { return decided.load(std::memory_order_acquire); }
 
+	/** True while the targets that exist still have the reduced startup size. */
+	[[nodiscard]] bool IsReduced() const noexcept { return size.load(std::memory_order_acquire) != 0; }
+
 	/** Fills in the startup size. Returns false and changes nothing if there is none. */
 	bool TryGet(uint32_t& a_width, uint32_t& a_height) const noexcept
 	{

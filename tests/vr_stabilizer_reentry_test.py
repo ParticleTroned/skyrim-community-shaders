@@ -1046,8 +1046,33 @@ void CheckFSRRetentionConfigReload() {
         RequireRecoveryReleased();
     }
 }
+void CheckFSRRetentionRoutes() {
+    using Route = Upscaling::VRPostLoadCompositorHoldRoute;
+    using State_ = Upscaling::VRRenderScaleTransitionState;
+    for (auto state : {State_::Active, State_::Stabilizing})
+        for (auto route : {Route::None, Route::MainMenuLoad, Route::InGameLoad, Route::RenderTransition}) {
+            Reset();
+            auto& u = globals::features::upscaling;
+            u.vrFpsStabilizerSessionConfig.upscalingSwitchingEnabled = false;
+            u.configuredMethod = Upscaling::UpscaleMethod::kFSR;
+            u.vrRenderScaleTransitionController.applied.method = u.configuredMethod;
+            u.vrRenderScaleTransitionController.stable.method = u.configuredMethod;
+            u.vrRenderScaleTransitionController.state = state;
+            u.vrRenderScalePostMutationSerializationEpoch = 0;
+            u.vrPostLoadCompositorHoldRoute = route;
+            const bool loadRoute = route == Route::MainMenuLoad || route == Route::InGameLoad;
+            Require(u.TryRetainFSRForCompletedSaveLoad(Upscaling::UpscaleMethod::kFSR, 3) ==
+                    (loadRoute && state == State_::Active),
+                "FSR retention accepted the wrong route or an unproven state");
+            RequireRecoveryReleased();
+        }
+    Reset();
+    globals::features::upscaling.vrPostLoadCompositorHoldRoute = Route::InGameLoad;
+}
 int main() {
     try {
+        CheckStartupRenderTargetSize();
+        CheckFSRRetentionRoutes();
         CheckRecreationCallbacks();
         CheckReadinessOwnership();
         CheckExceptionCleanup();
@@ -1071,7 +1096,6 @@ int main() {
 }
 '''
 
-        CheckStartupRenderTargetSize();
 
 class VRStabilizerReentryTests(unittest.TestCase):
     def test_renderdoc_preference_does_not_change_live_upscaling(self):

@@ -1761,6 +1761,8 @@ public:
 	UpscaleMethod GetLegacyDLSSPreferredUpscaleMethodForAPI() const;
 	UpscaleMethod GetRuntimeUpscaleMethod() const;
 	void UpdateVRStartupMainMenuRenderState();
+	/** Before the first save load: make the transition controller Active, so FSR can be kept over that load. */
+	void ServiceVRPreLoadRenderScaleReadiness();
 	bool IsVRStartupMainMenuRenderStateActive() const noexcept
 	{
 		return vrStartupMainMenuRenderStateActive.load(std::memory_order_acquire);
@@ -1877,10 +1879,10 @@ public:
 	void RecordTrueHMDRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight);
 	bool TryGetPerfModeOpenVRRenderTargetSize(uint32_t& a_width, uint32_t& a_height, bool a_allowCreate = false);
 	bool ConsumePerfModeBootLatchCreate();
-	bool AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const;
-	bool UseActiveFoveatedPeripheryTAAProfile() const;
 	/** Decide on the first size query whether Skyrim creates its startup targets at the Render Scale size. */
 	bool DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight);
+	bool AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const;
+	bool UseActiveFoveatedPeripheryTAAProfile() const;
 	bool IsActiveUpscalingFoveatedProfileAvailable() const;
 	bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod upscaleMethod) const;
 	/** Tests FOV execution readiness using the effective runtime upscaler. */
@@ -2735,6 +2737,9 @@ public:
 	bool previousHistoryFSRRuntimeFsr4Active = false;
 	std::atomic<uint64_t> vrVendorWorkGateState{ 0 };
 	std::atomic<bool> vrStartupMainMenuObserved{ false };
+	// For ServiceVRPreLoadRenderScaleReadiness(); render thread only.
+	uint32_t vrPreLoadReadinessRequests = 0;    // Attempts made in this session
+	uint64_t vrPreLoadReadinessNextTickMs = 0;  // Earliest time of the next attempt; 0 = not scheduled yet
 	std::atomic<bool> vrStartupMainMenuRenderStateDefined{ false };
 	std::atomic<bool> vrStartupMainMenuRenderStateActive{ false };
 	std::atomic<bool> vrStartupRenderScaleDirectHandoffActive{ false };

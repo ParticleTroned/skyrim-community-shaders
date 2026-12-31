@@ -179,6 +179,31 @@ namespace
 		       HasRetainedSaveLoadDestination(matched);
 	}
 	static_assert(CoversRetainedSaveLoadDestination());
+	static_assert(IsRetainableSaveLoadRoute(true, false));
+	static_assert(IsRetainableSaveLoadRoute(false, true));
+	static_assert(!IsRetainableSaveLoadRoute(false, false));
+
+	constexpr bool CoversPreLoadReadiness()
+	{
+		constexpr PreLoadReadiness ready{ true, true, true, true, true, false, 0 };
+		if (!ShouldRequestPreLoadReadiness(ready))
+			return false;
+		for (auto field : { &PreLoadReadiness::outsideWorld, &PreLoadReadiness::fsrConfigured,
+				 &PreLoadReadiness::renderScaleActive, &PreLoadReadiness::controllerIdle,
+				 &PreLoadReadiness::applyAllowed, &PreLoadReadiness::stabilizerSyncActive }) {
+			auto state = ready;
+			state.*field = !(state.*field);
+			if (ShouldRequestPreLoadReadiness(state))
+				return false;
+		}
+		auto state = ready;
+		state.requestsMade = kPreLoadReadinessMaxRequests - 1;
+		if (!ShouldRequestPreLoadReadiness(state))
+			return false;
+		state.requestsMade = kPreLoadReadinessMaxRequests;
+		return !ShouldRequestPreLoadReadiness(state) && !ShouldRequestPreLoadReadiness({});
+	}
+	static_assert(CoversPreLoadReadiness());
 
 	static_assert(!ShouldDeferPresentationSuccessor(0, 0, false));
 	static_assert(ShouldDeferPresentationSuccessor(7, 0, false));

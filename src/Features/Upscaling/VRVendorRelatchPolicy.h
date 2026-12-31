@@ -554,6 +554,48 @@ namespace VRVendorRelatchPolicy
 		}
 	};
 
+	/**
+	 * A save load may keep the running provider from either entry route. The route
+	 * only says who armed the compositor hold; exact resources, Active state and a
+	 * fresh destination frame are still proven separately before anything is kept.
+	 */
+	[[nodiscard]] constexpr bool IsRetainableSaveLoadRoute(bool a_mainMenuLoad, bool a_inGameLoad) noexcept
+	{
+		return a_mainMenuLoad || a_inGameLoad;
+	}
+
+	inline constexpr std::uint32_t kPreLoadReadinessMaxRequests = 3;  // Attempts per session
+	inline constexpr std::uint64_t kPreLoadReadinessSettleMs = 1000;  // Wait before the first attempt
+	inline constexpr std::uint64_t kPreLoadReadinessRetryMs = 2000;   // Pause between attempts
+
+	struct PreLoadReadiness
+	{
+		bool outsideWorld = false;          // No save or new game is running
+		bool fsrConfigured = false;         // Only FSR can be kept over a load
+		bool renderScaleActive = false;     // Render Scale is really in use, not just switched on
+		bool controllerIdle = false;        // Nobody has published the settings yet
+		bool applyAllowed = false;          // CSX has no reason to refuse a change right now
+		bool stabilizerSyncActive = false;  // VR FPS Stabilizer is in charge of the settings
+		std::uint32_t requestsMade = 0;     // Attempts so far
+	};
+
+	/**
+	 * The transition controller stays Idle until the first load, because the startup
+	 * contract is only latched before it and never published. A provider can only
+	 * be kept over a load from Active, so the unchanged profile is published before
+	 * the load. Bounded: a refused request must not repeat every frame.
+	 */
+	[[nodiscard]] constexpr bool ShouldRequestPreLoadReadiness(const PreLoadReadiness& a_state) noexcept
+	{
+		return a_state.outsideWorld &&
+		       a_state.fsrConfigured &&
+		       a_state.renderScaleActive &&
+		       a_state.controllerIdle &&
+		       a_state.applyAllowed &&
+		       !a_state.stabilizerSyncActive &&
+		       a_state.requestsMade < kPreLoadReadinessMaxRequests;
+	}
+
 	struct RetainedSaveLoadDestination
 	{
 		std::uint64_t loadingSerial = 0;

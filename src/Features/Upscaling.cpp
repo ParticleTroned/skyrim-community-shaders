@@ -2584,6 +2584,8 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 		CompleteVRLoadingMenuCloseOutsideLocks(reconciledClose);
 	}
 	UpdateVRStartupMainMenuRenderState();
+	// Get ready for the first save load, so FSR can be kept over it.
+	ServiceVRPreLoadRenderScaleReadiness();
 
 	// Deferred recovery owns only its immediately published stable contract. Let
 	// it complete or be superseded before unrelated maintenance, independently of

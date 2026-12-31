@@ -1873,7 +1873,6 @@ struct IDXGISwapChain_Present
 
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
-
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	if defined(NVPERF_ENABLED)
 		NvPerf::OnPresentBegin();
@@ -2241,7 +2240,7 @@ struct BSShaderRenderTargets_Create
 				g_renderTargetRecreationMutex);
 			if (globals::state)
 				globals::state->InvalidateRenderTargetResourcePublication();
-			func();
+			globals::features::upscaling.CreateEngineTargetsWithOwnership([] { func(); });
 			PrepareCreatedRenderTargets();
 		}
 		if (!CanSetupRenderingResources())
@@ -2972,7 +2971,6 @@ namespace Hooks
 
 	bool ShouldSkipInvalidVRLightingMaterial(RE::BSRenderPass* a_pass, uint32_t a_technique)
 	{
-
 		VRLightingMaterialSnapshot snapshot;
 		VRLightingMaterialRejection rejection;
 #if defined(_MSC_VER)

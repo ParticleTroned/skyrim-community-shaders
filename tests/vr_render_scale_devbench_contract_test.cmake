@@ -360,6 +360,7 @@ foreach(_action IN ITEMS
     cpu_performance_stop
     cpu_performance_reset
 	fsr_shared_guides
+	set_startup_target_cleanup
 	gpu_performance_status
 	gpu_performance_start
 	gpu_performance_stop

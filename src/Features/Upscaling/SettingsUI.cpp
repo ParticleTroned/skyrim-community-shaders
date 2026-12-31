@@ -117,6 +117,12 @@ namespace
 		}
 		if (auto _tt = Util::HoverTooltipWrapper())
 			DrawVRRenderScaleModeTooltip();
+
+		Util::Widgets::Checkbox("Release Replaced Startup Buffers", &a_upscaling.settings.releaseStartupTargets);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextUnformatted("Free render buffers that Skyrim VR replaces during startup and the first Render Scale rebuild.");
+			ImGui::TextUnformatted("Save settings and restart Skyrim VR to apply. Disable this if another mod releases the same buffers.");
+		}
 	}
 
 	void DrawVRStartupNativeFallbackStatus(
@@ -251,7 +257,6 @@ void Upscaling::DrawSettingsHeaderControls()
 		return;
 
 	const auto upscaleMethod = GetUpscaleMethod();
-
 
 	{
 		MenuFonts::FontRoleGuard infoFont(Menu::FontRole::Subtext);
@@ -472,7 +477,6 @@ void Upscaling::DrawSettings()
 		if (!runtimeUpscalerPresent && runtimeFsr4Requested)
 			MenuUI::AvailabilityNotice(std::format("{} is unavailable: install the bundled FidelityFX upscaler runtime and restart.", FidelityFX::GetFsrSelectionLabel(true)).c_str());
 	}
-
 
 	auto drawRenderScaleSettings = [&]() {
 		if (!page.Is("mode"))
@@ -731,8 +735,6 @@ void Upscaling::DrawSettings()
 	} else {
 		drawRenderScaleSettings();
 	}
-
-
 
 	if (streamline.reflexSupportedOnCurrentAdapter && page.Is("motion")) {
 		const bool reflexAvailable = streamline.initialized && streamline.featureReflex;
@@ -1192,7 +1194,6 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 			}
 		}
 	}
-
 
 	{
 		DrawVRRenderScaleLinkSetting();

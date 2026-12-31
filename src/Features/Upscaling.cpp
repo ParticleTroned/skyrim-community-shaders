@@ -565,7 +565,6 @@ namespace UpscalingDetail
 
 	std::optional<bool> DetectOpenCompositeRuntime()
 	{
-
 		const auto& cachedInfo = globals::features::vr.openVRInfo;
 		if (cachedInfo.isAvailable)
 			return cachedInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
@@ -796,7 +795,6 @@ namespace UpscalingDetail
 	// writes a process-startup value that has since gone stale.
 	bool SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride a_override)
 	{
-
 		static bool originalEnabled = false;
 		static bool overrideActive = false;
 
@@ -1785,6 +1783,10 @@ struct BSOpenVR_GetRenderTargetSize
 
 void Upscaling::DataLoaded()
 {
+	{
+		const std::unique_lock lock(Hooks::GetRenderTargetRecreationMutex());
+		vrStartupTargetLeftovers.Seal();
+	}
 	VRRenderScaleDevBenchBridge::Install();
 	FSRColorContractDevBenchBridge::Install();
 	FSRTemporalTuningDevBenchBridge::Install();
@@ -2053,7 +2055,6 @@ void Upscaling::PostPostLoad()
 
 void Upscaling::UpdateVRStartupMainMenuRenderState()
 {
-
 	const auto* state = globals::state;
 	const bool completedWorldFrame =
 		state &&
@@ -2227,7 +2228,6 @@ namespace
 {
 	bool IsVRRenderScalePerformanceCostMeasurement(const Upscaling& a_upscaling)
 	{
-
 		if (!IsRenderScaleMethodEligible(a_upscaling.GetConfiguredUpscaleMethodForTransition()))
 			return false;
 
@@ -2251,7 +2251,6 @@ namespace
 
 	bool IsTargetVRRenderScalePerformanceCostMeasurement(const Upscaling& a_upscaling, bool a_targetEnabled)
 	{
-
 		if (!a_targetEnabled)
 			return IsVRRenderScalePerformanceCostMeasurement(a_upscaling);
 
@@ -2349,7 +2348,6 @@ void Upscaling::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 
 bool Upscaling::IsPerformanceCostMeasurementReady() const
 {
-
 	const auto status = GetVRRenderScaleModeStatus();
 	if (status == VRRenderScaleStatus::PendingRelatch)
 		return false;
@@ -2585,6 +2583,8 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 		IsLoadingMenuPhysicallyOpen();
 	const bool emitUpscalingDiagLogs = ShouldEmitUpscalingDiagLogs();
 	if (!stabilizerDoorHandoffPending && !loadingMenuOwnsMutation) {
+		if (vrStartupTargetLeftovers.Pending() && !HasPendingVREngineTargetRetirement())
+			QueueVRStartupTargetRetirement();
 		if (HasPendingVREngineTargetRetirement()) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			RecordVRRenderScaleCPUPerformanceCounter(
@@ -3045,7 +3045,6 @@ void Upscaling::SetupResources()
 		rcas.Initialize(settings.motionAdaptiveRCAS);
 	else if (GetDLSSSharpenerMode() == DLSSSharpenerMode::LumaUnsharp)
 		lumaSharpen.Initialize(settings.motionAdaptiveRCAS);
-
 }
 
 void Upscaling::SetupRenderTargetResources()

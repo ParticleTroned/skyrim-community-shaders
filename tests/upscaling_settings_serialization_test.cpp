@@ -344,6 +344,12 @@ void CheckLegacyTaaMigration()
 
 int main()
 {
+	Check(json::object().get<Upscaling::Settings>().releaseStartupTargets, "Existing settings default to startup cleanup");
+	for (const bool enabled : { false, true }) {
+		Upscaling::Settings settings;
+		settings.releaseStartupTargets = enabled;
+		Check(json(settings).get<Upscaling::Settings>().releaseStartupTargets == enabled, "Startup cleanup choice must round-trip");
+	}
 	CheckLegacyTaaMigration();
 	CheckManagedFovLayerMigration();
 	TestFoveatedSettingsScope();
@@ -442,7 +448,6 @@ int main()
 		Check(settings.neuralRenderingPauseInCombat, "Missing combat settings must default on");
 	}
 	{
-
 		Upscaling::Settings settings;
 		settings.foveatedPeripheryMaskVisualization = true;
 		settings.foveatedCenterArea = .65f;

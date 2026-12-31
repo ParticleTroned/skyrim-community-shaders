@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/Detail/ScopeExit.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/Upscaling/Detail/VRMenu.h"
 #include "Features/Upscaling/Detail/VRPreparation.h"
@@ -705,8 +706,10 @@ namespace UpscalingDetail
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, RTV) == 0x10);
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, SRV) == 0x18);
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, SRVCopy) == 0x20);
-	static_assert(offsetof(RE::BSGraphics::RenderTargetData, UAV) == 0x28);
-	static_assert(sizeof(RE::BSGraphics::RenderTargetData) == 0x30);
+	static_assert(sizeof(RE::BSGraphics::RenderTargetData) == VRStartupTargetLeftovers::kPointersPerRenderTarget * sizeof(void*));
+	static_assert(offsetof(RE::BSGraphics::RenderTargetData, UAV) == VRStartupTargetLeftovers::kUAVOffset * sizeof(void*));
+	constexpr size_t kRenderTargetPointerCount =
+		static_cast<size_t>(RE::RENDER_TARGETS::kVRTOTAL) * VRStartupTargetLeftovers::kPointersPerRenderTarget;
 
 	static_assert(offsetof(RE::BSGraphics::DepthStencilData, texture) == 0x00);
 	static_assert(offsetof(RE::BSGraphics::DepthStencilData, views) == 0x08);
@@ -723,6 +726,20 @@ namespace UpscalingDetail
 		// them directly to D3D11 Create* output parameters. Other runtimes remain
 		// fail-closed until their complete ownership route is proven.
 		return REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
+	}
+
+	bool IsCurrentTargetSnapshot(const VREngineTargetGenerationSnapshot& a_snapshot,
+		const void* a_renderer, ID3D11Device* a_device, size_t a_slotCount) noexcept
+	{
+		if (!a_snapshot.valid || a_snapshot.renderer != a_renderer || a_snapshot.device != a_device ||
+			a_snapshot.slots.size() != a_slotCount)
+			return false;
+		for (size_t index = 0; index < a_slotCount; ++index) {
+			const auto& slot = a_snapshot.slots[index];
+			if (!slot.address || !slot.read || !slot.write || slot.provenanceIndex != index)
+				return false;
+		}
+		return true;
 	}
 
 	template <class T>
@@ -1638,7 +1655,6 @@ void Upscaling::ClearVRRenderScaleMemoryRelief()
 
 bool Upscaling::IsVRRenderScaleMemoryReliefActive()
 {
-
 	const uint32_t reliefEndFrame = vrRenderScaleMemoryReliefEndFrame.load(std::memory_order_acquire);
 	if (reliefEndFrame == 0)
 		return false;
@@ -2772,23 +2788,26 @@ void Upscaling::InvalidateVREngineTargetOwnershipProvenance() noexcept
 
 VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration()
 {
+	return CaptureVREngineTargetGeneration(globals::game::renderer, globals::d3d::device);
+}
+
+VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration(
+	RE::BSGraphics::Renderer* renderer, ID3D11Device* device)
+{
 	VREngineTargetGenerationSnapshot snapshot{};
 	snapshot.supported = IsVREngineTargetRetirementAvailable();
-	if (!snapshot.supported || !globals::game::renderer || !globals::d3d::device)
+	if (!snapshot.supported || !renderer || !device)
 		return snapshot;
 
 	constexpr uint32_t renderTargetCount =
 		static_cast<uint32_t>(RE::RENDER_TARGETS::kVRTOTAL);
 	constexpr uint32_t depthStencilCount =
 		static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL);
-	constexpr size_t renderTargetPointerCount = static_cast<size_t>(renderTargetCount) * 6u;
 	constexpr size_t depthStencilPointerCount = static_cast<size_t>(depthStencilCount) * 19u;
-	constexpr size_t totalPointerCount = renderTargetPointerCount + depthStencilPointerCount;
+	constexpr size_t totalPointerCount = kRenderTargetPointerCount + depthStencilPointerCount;
 	static_assert(totalPointerCount <= std::numeric_limits<uint32_t>::max());
 	snapshot.slots.reserve(totalPointerCount);
 
-	auto* renderer = globals::game::renderer;
-	auto* device = globals::d3d::device;
 	const bool provenanceIdentityChanged =
 		vrEngineTargetProvenanceRenderer != renderer ||
 		vrEngineTargetProvenanceDevice != device;
@@ -2850,6 +2869,79 @@ VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration()
 	return snapshot;
 }
 
+void Upscaling::CreateEngineTargetsWithOwnership(void (*a_create)())
+{
+	if (!loaded || vrStartupTargetLeftovers.IsSettled() || !IsVREngineTargetRetirementAvailable()) {
+		a_create();
+		return;
+	}
+
+	if (!vrStartupTargetLeftovers.Begin(settings.releaseStartupTargets)) {
+		if (vrStartupTargetLeftovers.IsAbandoned()) {
+			InvalidateVREngineTargetOwnershipProvenance();
+			logger::warn("[VRRenderScale] Keeping buffers after an unexpected additional startup creation");
+		}
+		a_create();
+		return;
+	}
+
+	auto invalidate = ScopeExit([this]() noexcept {
+		vrStartupTargetLeftovers.Abandon();
+		InvalidateVREngineTargetOwnershipProvenance();
+	});
+
+	// Cold creation precedes globals::ReInit. Only the renderer and its device are needed here.
+	const auto deviceOf = [](RE::BSGraphics::Renderer* renderer) {
+		return renderer ? reinterpret_cast<ID3D11Device*>(renderer->GetRuntimeData().forwarder) : nullptr;
+	};
+	auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+	VREngineTargetGenerationSnapshot snapshot{};
+	try {
+		snapshot = CaptureVREngineTargetGeneration(renderer, deviceOf(renderer));
+	} catch (const std::exception& error) {
+		logger::warn("[VRRenderScale] Keeping startup buffers because capture failed: {}", error.what());
+		a_create();
+		return;
+	}
+
+	a_create();
+	renderer = RE::BSGraphics::Renderer::GetSingleton();
+	try {
+		if (IsCurrentTargetSnapshot(snapshot, renderer, deviceOf(renderer), vrEngineTargetOwnedOutputProvenance.size()) &&
+			vrStartupTargetLeftovers.Record(snapshot, vrEngineTargetOwnedOutputProvenance, kRenderTargetPointerCount)) {
+			invalidate.Release();
+		} else {
+			logger::warn("[VRRenderScale] Keeping startup buffers after an unexpected target table or replacement pattern");
+		}
+	} catch (const std::exception& error) {
+		logger::warn("[VRRenderScale] Keeping startup buffers because ownership tracking failed: {}", error.what());
+	}
+}
+
+void Upscaling::QueueVRStartupTargetRetirement()
+{
+	// DataLoaded can run off the render thread. Only this thread can submit the retirement fence.
+	auto references = vrStartupTargetLeftovers.Take();
+	if (references.empty())
+		return;
+	if (!vrStartupTargetLeftovers.Matches(globals::game::renderer, globals::d3d::device)) {
+		logger::warn("[VRRenderScale] Keeping startup buffers after a renderer or device change");
+		return;
+	}
+	std::vector<winrt::com_ptr<IUnknown>> resources;
+	try {
+		resources.reserve(references.size());
+	} catch (const std::exception& error) {
+		logger::warn("[VRRenderScale] Keeping startup buffers because retirement allocation failed: {}", error.what());
+		return;
+	}
+	for (void* reference : references)
+		resources.emplace_back().attach(static_cast<IUnknown*>(reference));
+	const auto count = static_cast<uint32_t>(resources.size());
+	QueueVREngineTargetRetirement(0, true, count, 0, count, 0, count, 0, 0, std::move(resources));
+	logger::info("[VRRenderScale] Queued {} replaced startup buffer references for release after GPU completion", count);
+}
+
 void Upscaling::NeutralizeReleasedDeferredTargetSnapshots(
 	VREngineTargetGenerationSnapshot& a_snapshot) noexcept
 {
@@ -2872,7 +2964,7 @@ void Upscaling::NeutralizeReleasedDeferredTargetSnapshots(
 	for (const uint32_t targetIndex : deferredTargets) {
 		for (const uint32_t offset : releasedOffsets) {
 			const size_t slotIndex =
-				static_cast<size_t>(targetIndex) * 6u + offset;
+				static_cast<size_t>(targetIndex) * VRStartupTargetLeftovers::kPointersPerRenderTarget + offset;
 			if (slotIndex >= a_snapshot.slots.size())
 				continue;
 			auto& slot = a_snapshot.slots[slotIndex];
@@ -2908,27 +3000,12 @@ bool Upscaling::ReconcileVREngineTargetGeneration(
 	const VREngineTargetGenerationSnapshot& a_snapshot,
 	VREngineTargetGenerationDelta& a_delta) noexcept
 {
-	if (!a_snapshot.valid ||
-		a_snapshot.renderer != globals::game::renderer ||
-		a_snapshot.device != globals::d3d::device ||
-		vrEngineTargetOwnedOutputProvenance.size() != a_snapshot.slots.size() ||
+	if (!IsCurrentTargetSnapshot(a_snapshot, globals::game::renderer, globals::d3d::device, vrEngineTargetOwnedOutputProvenance.size()) ||
 		!a_delta.resources.empty() ||
 		a_delta.resources.capacity() < a_snapshot.provenPointerCount) {
 		InvalidateVREngineTargetOwnershipProvenance();
 		a_delta.provenPointerCount = 0;
 		return false;
-	}
-
-	for (size_t index = 0; index < a_snapshot.slots.size(); ++index) {
-		const auto& slot = a_snapshot.slots[index];
-		if (!slot.address ||
-			!slot.read ||
-			!slot.write ||
-			slot.provenanceIndex != static_cast<uint32_t>(index)) {
-			InvalidateVREngineTargetOwnershipProvenance();
-			a_delta.provenPointerCount = 0;
-			return false;
-		}
 	}
 
 	for (const auto& slot : a_snapshot.slots) {

@@ -1291,7 +1291,7 @@ struct Fixture {
     bool engineReady = false, uploadReady = false, active = false, hardwareReady = false;
     bool throwOnPrepare = false, callbackFailed = false, dispatchChanged = false;
     unsigned hookInstallCalls = 0, isolationRegistrations = 0;
-    unsigned engineCreates = 0, preparations = 0, setups = 0;
+    unsigned engineCreates = 0, startupCaptures = 0, preparations = 0, setups = 0;
     unsigned entered = 0, checkpoints = 0, failedCheckpoints = 0;
 } *fixture;
 std::set<std::pair<ID3D11DeviceContext*, unsigned>> installedSlots;
@@ -1344,7 +1344,15 @@ void InstallVRFrameBufferUploadHook() {
     fixture->uploadReady = true;
 }
 INSTALL_D3D_HOOKS
+struct UpscalingOwnershipStub {
+    void CreateEngineTargetsWithOwnership(void (*create)()) {
+        Require(g_renderTargetRecreationMutex.owned, "Startup capture escaped the recreation lock");
+        ++fixture->startupCaptures;
+        create();
+    }
+};
 namespace features {
+    inline UpscalingOwnershipStub upscaling;
 struct ReverseZ {
     void PrepareDepthTargets() {
         Require(g_renderTargetRecreationMutex.owned, "Depth conversion escaped recreation ownership");
@@ -1399,10 +1407,12 @@ int main() {
             Require(installedSlots.size() == previousSlots + 4, "Later Init3D installed duplicate hooks");
             fixture->dispatchChanged = true;
             Require(BSShaderRenderTargets_Create::RecreateAndSetupFull(), "Warm target recreation failed");
+            Require(fixture->startupCaptures == 2 && fixture->engineCreates == 2,
+                "Each full creation must capture exactly once");
             bool entered = false;
             Require(BSShaderRenderTargets_Create::RecreateAndSetupRenderTargetResources(
                 nullptr, Entered, Checkpoint, nullptr, &entered), "Target-only recreation failed");
-            Require(entered && fixture->entered == 1 && fixture->checkpoints == 1,
+            Require(entered && fixture->entered == 1 && fixture->checkpoints == 1 && fixture->startupCaptures == 2,
                 "Target-only mutation ownership was lost");
             const auto setups = fixture->setups;
             fixture->throwOnPrepare = true;

@@ -39,6 +39,7 @@
 #include "Upscaling/VRRenderScaleProfiles.h"
 #include "Upscaling/VRRenderScaleResourceOwners.h"
 #include "Upscaling/VRRenderScaleTransitionTypes.h"
+#include "Upscaling/VRStartupTargetLeftovers.h"
 #include "Upscaling/VRSubmitCamera.h"
 #include "Upscaling/VRSubmitColorContract.h"
 #include "Upscaling/VRSubmitInputFreshnessPolicy.h"
@@ -430,6 +431,7 @@ public:
 		uint dlssPreset = kDLSSPresetK;  // Settings ids: J, K, L, M, F, E (default K)
 		uint renderScaleMode = 1;
 		bool renderScaleLinkedToUpscaling = true;
+		bool releaseStartupTargets = true;
 		uint perfMode = 1;
 		uint streamlineLogLevel = 0;  // 0=Off, 1=Default, 2=Verbose
 		float sharpnessFSR = 0.9f;
@@ -1741,6 +1743,8 @@ public:
 		const Settings& a_left,
 		const Settings& a_right) noexcept;
 	virtual void DataLoaded() override;
+	/** Track native startup outputs while the hook owns the render-target table. */
+	void CreateEngineTargetsWithOwnership(void (*a_create)());
 
 	/**
 	 * @brief Installs Direct3D-related hooks for device and factory creation.
@@ -2114,6 +2118,8 @@ public:
 
 private:
 	std::vector<VREngineTargetSlotProvenance> vrEngineTargetOwnedOutputProvenance;
+	VRStartupTargetLeftovers vrStartupTargetLeftovers;
+	void QueueVRStartupTargetRetirement();
 	void* vrEngineTargetProvenanceRenderer = nullptr;
 	ID3D11Device* vrEngineTargetProvenanceDevice = nullptr;
 
@@ -2785,6 +2791,8 @@ private:
 		UpscalingDetail::VREngineTargetGenerationDelta& a_delta) noexcept;
 	void InvalidateVREngineTargetOwnershipProvenance() noexcept;
 	UpscalingDetail::VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration();
+	UpscalingDetail::VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration(
+		RE::BSGraphics::Renderer* a_renderer, ID3D11Device* a_device);
 	void NeutralizeReleasedDeferredTargetSnapshots(
 		UpscalingDetail::VREngineTargetGenerationSnapshot& a_snapshot) noexcept;
 	bool ReconcileVREngineTargetGeneration(

@@ -58,6 +58,7 @@
 #	include <string>
 #	include <string_view>
 #	include <thread>
+#	include <utility>
 #	include <vector>
 
 #	include "Features/Upscaling/NeuralRendering/CharacterRendering.h"
@@ -3546,6 +3547,7 @@ namespace
 								  } },
 			{ "vendorWorkGate", VendorWorkGateJson(vendorWorkGate) },
 			{ "graphicsContext", BuildGraphicsContextStatus() },
+			{ "releaseStartupTargets", a_upscaling.settings.releaseStartupTargets },
 			{ "renderScaleSelectionPolicy", {
 												{ "linkedToUpscaling", a_upscaling.settings.renderScaleLinkedToUpscaling },
 												{ "rememberedPreference", a_upscaling.GetVRRenderScaleModePreference() },
@@ -6968,6 +6970,7 @@ namespace
 			"foveation_cycle",
 
 			"set_render_scale_link",
+			"set_startup_target_cleanup",
 			"qualification_status",
 			"qualification_begin",
 			"qualification_dispatch",
@@ -10033,6 +10036,22 @@ namespace
 			});
 		}
 
+		if (action == "set_startup_target_cleanup") {
+			for (const auto& [name, value] : a_args.items())
+				if (name != "action" && name != "enabled" && name != "expectedBuildId")
+					return json{ { "error", "unexpected set_startup_target_cleanup argument" } };
+			if (!a_args.contains("enabled") || !a_args.at("enabled").is_boolean())
+				return json{ { "error", "set_startup_target_cleanup requires boolean enabled" } };
+			return RunOnMainThread([enabled = a_args.at("enabled").get<bool>()]() {
+				if (!globals::state || !globals::state->IsDeveloperMode())
+					return json{ { "error", "developer mode is required to stage startup target cleanup" } };
+				auto& setting = globals::features::upscaling.settings.releaseStartupTargets;
+				const bool changed = std::exchange(setting, enabled) != enabled;
+				return json{ { "ok", true }, { "action", "set_startup_target_cleanup" },
+					{ "enabled", enabled }, { "changed", changed }, { "requiresRestart", true } };
+			});
+		}
+
 		if (action == "set_render_scale_link") {
 			if (!a_args.contains("enabled") || !a_args["enabled"].is_boolean())
 				return { { "error", "set_render_scale_link requires boolean parameter 'enabled'" } };
@@ -11323,7 +11342,6 @@ namespace
 									   enabled,
 									   qualityMode = static_cast<uint32_t>(qualityValue),
 									   requestedPreset]() {
-
 				auto& upscaling = globals::features::upscaling;
 				const auto session = upscaling.GetVRRenderScaleStressSessionSnapshot();
 				if (!session.active)
@@ -12502,6 +12520,10 @@ namespace VRRenderScaleDevBenchBridge
 			descriptor["inputSchema"]["properties"]["action"]["enum"] = RenderScaleActions();
 			descriptor["inputSchema"]["allOf"] = neuralDescriptor.at("inputSchema").at("allOf");
 			descriptor["description"] = descriptor["description"].get<std::string>() +
+			                            " set_startup_target_cleanup stages Release Replaced Startup Buffers in developer mode. Pass boolean enabled, save the Upscaling settings and restart Skyrim VR. It does not release live buffers.";
+			descriptor["inputSchema"]["allOf"].push_back({ { "if", { { "properties", { { "action", { { "const", "set_startup_target_cleanup" } } } } }, { "required", { "action" } } } },
+				{ "then", { { "required", { "enabled" } }, { "propertyNames", { { "enum", { "action", "expectedBuildId", "enabled" } } } } } } });
+			descriptor["description"] = descriptor["description"].get<std::string>() +
 			                            " nvidia_binding_workaround reports the automatic NVIDIA workaround included in all VR-capable builds, independently of DevBench and the upscaling method, for exact verified 616.92, 621.01, 621.14 and 621.24 driver binaries without a GPU model restriction. Optional bindingRefresh boolean selects refresh (default) or matched control after hook installation and before the first eligible replacement locks selection. One native growth hook refreshes an initialized stale second path after verified 44.25-to-69 MiB replacement; normal retirement remains enabled. Unsupported driver binaries and failed guards refuse intervention. Reports counters, the first terminal failure, installationError (Win32), and propagated loggingFailures (which do not disable refresh); one info record with a cumulative session count is emitted for every verified refresh; skipped calls are silent and recordsLimited remains false. Unsupported binaries install no hook and incur no per-frame workaround work. Applied verifies CPU state only, not GPU execution or mapping.";
 			descriptor["inputSchema"]["properties"]["bindingRefresh"] = { { "type", "boolean" } };
 			descriptor["inputSchema"]["allOf"].push_back({ { "if", { { "properties", { { "action", { { "const", "nvidia_binding_workaround" } } } } }, { "required", { "action" } } } },
@@ -12509,6 +12531,12 @@ namespace VRRenderScaleDevBenchBridge
 			descriptor["inputSchema"]["allOf"].push_back({ { "if", { { "required", { "bindingRefresh" } } } },
 				{ "then", { { "required", { "action" } }, { "properties", { { "action", { { "const", "nvidia_binding_workaround" } } } } } } } });
 			descriptor["outputSchema"] = neuralDescriptor.at("outputSchema");
+			descriptor["outputSchema"]["properties"]["enabled"] = { { "type", "boolean" } };
+			descriptor["outputSchema"]["properties"]["changed"] = { { "type", "boolean" } };
+			descriptor["outputSchema"]["properties"]["requiresRestart"] = { { "type", "boolean" } };
+			descriptor["outputSchema"]["properties"]["status"]["properties"]["releaseStartupTargets"] = {
+				{ "type", "boolean" }, { "description", "Preference for the next Skyrim VR startup." }
+			};
 			descriptor["outputSchema"]["properties"]["accepted"] = { { "type", "boolean" } };
 			descriptor["outputSchema"]["properties"]["workaround"] = {
 				{ "type", "object" },

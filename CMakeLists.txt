@@ -5243,6 +5243,11 @@ if(BUILD_CONTROLLER_TESTS)
         VRVendorRelatchPolicy
         tests/vr_vendor_relatch_policy_test.cpp
     )
+    add_controller_test(
+        vr_startup_target_leftovers_test
+        VRStartupTargetLeftovers
+        tests/vr_startup_target_leftovers_test.cpp
+    )
     add_test(
         NAME VRStabilizerReentry
         COMMAND

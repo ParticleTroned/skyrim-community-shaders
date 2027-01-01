@@ -85,6 +85,7 @@
 #include "Utils/SphericalHarmonics.h"
 #include "Utils/TracyZones.h"
 #include "Utils/UIPreferences.h"
+#include "Utils/VRMapGrass.h"
 #include "Utils/WorldLoadTransitionPolicy.h"
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
@@ -969,6 +970,9 @@ void State::Reset()
 #endif
 	selectedCustomPixelShaderType = RE::BSShader::Type::None;
 	globals::profiler->EndFrame(frameCount);
+
+	if (globals::game::isVR)
+		VRMapGrass::BeginSnapshot();
 
 	// Reset callbacks need current menu transitions, without repeating fixed-string lookups.
 	if (auto ui = globals::game::ui) {

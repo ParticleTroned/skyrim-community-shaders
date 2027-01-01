@@ -75,6 +75,7 @@
 #	include "Profiler.h"
 
 #	include "Menu.h"
+#	include "Menu/SettingsActions.h"
 
 #	include <bit>
 
@@ -10045,8 +10046,16 @@ namespace
 			return RunOnMainThread([enabled = a_args.at("enabled").get<bool>()]() {
 				if (!globals::state || !globals::state->IsDeveloperMode())
 					return json{ { "error", "developer mode is required to stage small startup render buffers" } };
-				auto& setting = globals::features::upscaling.settings.renderScaleStartupTargets;
-				const bool changed = std::exchange(setting, enabled) != enabled;
+				auto& upscaling = globals::features::upscaling;
+				if (const auto* reason = MenuUI::GetFeatureMutationBlockReason(&upscaling))
+					return json{ { "error", reason } };
+				const bool changed = upscaling.settings.renderScaleStartupTargets != enabled;
+				if (changed) {
+					if (!globals::menu || !globals::menu->PrepareSettingsMutation())
+						return json{ { "error", "Could not preserve saved Upscaling settings." } };
+					upscaling.settings.renderScaleStartupTargets = enabled;
+					globals::menu->RequestSettingsDirtyCheck();
+				}
 				return json{ { "ok", true }, { "action", "set_startup_render_targets" },
 					{ "enabled", enabled }, { "changed", changed }, { "requiresRestart", true } };
 			});

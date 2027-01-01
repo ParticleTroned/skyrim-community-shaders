@@ -67,13 +67,12 @@ namespace UpscalingDetail
 
 namespace
 {
-	// Checkbox for the startup option. Shown in the feature page and the performance page.
 	void DrawVRStartupRenderTargetSetting(Upscaling& a_upscaling)
 	{
 		Util::Widgets::Checkbox("Small Render Buffers at Startup", &a_upscaling.settings.renderScaleStartupTargets);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted("Creates Skyrim's render buffers at the Render Scale size when the game starts.");
-			ImGui::TextUnformatted("Uses less video memory during startup and the first load.");
+			ImGui::TextUnformatted("Can reduce video memory use during startup and the first load.");
 			ImGui::TextUnformatted("The main menu and loading screens look softer. Needs Render Scale.");
 			ImGui::TextUnformatted("Save settings and restart Skyrim VR to apply.");
 		}

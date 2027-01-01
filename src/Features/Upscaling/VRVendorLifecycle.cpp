@@ -2191,7 +2191,8 @@ VRVendorRelatchPolicy::SaveLoadRetention Upscaling::TryRetainVendorForCompletedS
 		return Result::TransitionBlocked;
 	}
 
-	const auto loadingOwner = GetVRLoadingState().LockBoundary();
+	// A compositor reset can invalidate the hold without changing the loading serial.
+	const auto loadingOwner = GetVRLoadingState().LockBoundary(vrPostLoadCompositorHoldMutex);
 	const auto loadSerial = GetVRLoadingState().Serial();
 	const auto closeFrame = GetVRLoadingState().CloseFrame();
 	const auto transition = GetVRRenderScaleTransitionSnapshot();

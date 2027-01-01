@@ -183,17 +183,18 @@ namespace
 	{
 		PreLoadReadiness readiness;
 		constexpr auto first = 100u + PreLoadReadiness::kSettleMs;
-		if (readiness.Due(100) || readiness.Due(first - 1) || !readiness.Due(first))
+		if (readiness.TryBeginCheck(100) || readiness.TryBeginCheck(first - 1) || !readiness.TryBeginCheck(first) ||
+			readiness.TryBeginCheck(first) || readiness.TryBeginCheck(first + PreLoadReadiness::kSettleMs - 1) || readiness.requests)
 			return false;
 		for (auto i = 0u; i < PreLoadReadiness::kMaxRequests; ++i) {
-			const auto now = first + i * PreLoadReadiness::kRetryMs;
-			if (!readiness.Due(now))
+			const auto now = first + PreLoadReadiness::kSettleMs + i * PreLoadReadiness::kRetryMs;
+			if (!readiness.TryBeginCheck(now))
 				return false;
 			readiness.RecordRequest(now);
-			if (readiness.Due(now + PreLoadReadiness::kRetryMs - 1))
+			if (readiness.TryBeginCheck(now + PreLoadReadiness::kRetryMs - 1))
 				return false;
 		}
-		return !readiness.Due(readiness.nextTickMs);
+		return !readiness.TryBeginCheck(readiness.nextTickMs);
 	}
 	static_assert(CoversPreLoadReadiness());
 

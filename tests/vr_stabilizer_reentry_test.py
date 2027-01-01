@@ -683,9 +683,10 @@ void RequireRecoveryReleased() {
     auto other = std::async(std::launch::async, [&] {
         std::unique_lock queue(u.perfModeRenderTargetRecreateQueueMutex, std::try_to_lock);
         std::unique_lock controller(u.vrRenderScaleTransitionControllerMutex, std::try_to_lock);
-        return queue.owns_lock() && controller.owns_lock();
+        std::unique_lock hold(u.vrPostLoadCompositorHoldMutex, std::try_to_lock);
+        return queue.owns_lock() && controller.owns_lock() && hold.owns_lock();
     });
-    Require(other.get(), "Recovery retained queue or controller ownership");
+    Require(other.get(), "Recovery retained queue, controller or hold ownership");
 }
 void CheckPostLoadRecovery() {
     for (bool sync : {false, true}) for (bool ready : {false, true}) {
@@ -1060,9 +1061,18 @@ void CheckVendorRetentionConfigReload() {
         auto& u = PrepareRetention(method);
         // A config reload can publish after inactive-sync admission without owning the serial mutex.
         enableSyncDuringSnapshot = reload;
+        const auto checkHold = [&] {
+            auto other = std::async(std::launch::async, [&] {
+                std::unique_lock hold(u.vrPostLoadCompositorHoldMutex, std::try_to_lock);
+                return hold.owns_lock();
+            });
+            Require(!other.get(), "Compositor hold could change during retention");
+        };
+        duringProviderCheck = checkHold;
         uint32_t historyResets = 0;
         duringHistoryReset = [&] {
             ++historyResets;
+            checkHold();
             Require(!GetVRLoadingState().RetainsPresentation({1, 100}),
                 "Retained presentation was published before history reset");
             Require(u.postLoadRuntimeResetPending,

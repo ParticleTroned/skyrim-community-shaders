@@ -545,14 +545,20 @@ void Upscaling::ServiceVRPreLoadRenderScaleReadiness()
 	}
 
 	const auto now = ::GetTickCount64();
-	if (!vrPreLoadReadiness.Due(now) || IsVRPostLoadCompositorHoldActive() ||
-		!IsPerfModeActive() || IsVRFpsStabilizerSyncActive() || !GetVRRenderScaleModeRequested() ||
-		GetVRUpscalingApplyBlockReasonsForAPI() != 0) {
+	if (!vrPreLoadReadiness.TryBeginCheck(now))
+		return;
+
+	// An automatic request must never supersede a user edit awaiting physical recovery.
+	const std::unique_lock queueLock(perfModeRenderTargetRecreateQueueMutex, std::try_to_lock);
+	if (!queueLock || deferredVRRenderScaleRequestPending.load(std::memory_order_acquire) ||
+		IsVRPostLoadCompositorHoldActive() || !IsPerfModeActive() || IsVRFpsStabilizerSyncActive() ||
+		!GetVRRenderScaleModeRequested() || GetVRUpscalingApplyBlockReasonsForAPI() != 0) {
 		return;
 	}
 
 	const auto profile = GetPendingVRRenderScaleDesiredProfile();
-	if (profile.HasPendingSettings() || !IsVRStartupRenderScaleBootSizingContractExact(*this, profile))
+	if (profile.HasPendingSettings() || !CanQueueVRRenderScaleActivation(*this, profile.method) ||
+		!IsVRStartupRenderScaleBootSizingContractExact(*this, profile))
 		return;
 
 	// Use the normal request path so ownership and stereo proof still require stabilization.
@@ -1505,15 +1511,15 @@ void Upscaling::DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_ey
 	if (startupRenderTargetSize.IsDecided())
 		return;
 
-	// The configured method already accounts for provider availability and runtime blockers.
-	const bool admitted = VRStartupRenderTargetSize::IsAdmitted({
-							  .loaded = loaded,
-							  .requested = settings.renderScaleStartupTargets,
-							  .shadersRequested = !globals::shaderCache || globals::shaderCache->IsEnableRequested(),
-							  .nativeFallback = IsVRStartupNativeFallbackRestartRequired(),
-							  .establishedContract = perfMode.GetBootSnapshot().valid,
-						  }) &&
-	                      perfMode.IsEligible(settings, GetConfiguredUpscaleMethodForTransition());
+	const bool requested = VRStartupRenderTargetSize::IsAdmitted({
+		.loaded = loaded,
+		.requested = settings.renderScaleStartupTargets,
+		.shadersRequested = globals::shaderCache && globals::shaderCache->IsEnableRequested(),
+		.nativeFallback = IsVRStartupNativeFallbackRestartRequired(),
+		.establishedContract = perfMode.GetBootSnapshot().valid,
+	});
+	const auto method = requested ? GetConfiguredUpscaleMethodForTransition() : UpscaleMethod::kNONE;
+	const bool admitted = requested && perfMode.IsEligible(settings, method) && CanQueueVRRenderScaleActivation(*this, method);
 	const float renderScale = GetQualityModeResolutionScale(ClampQualityModeUInt(settings.qualityMode));
 	const uint32_t width = admitted ? ScaleVRRenderDimension(a_eyeWidth, renderScale) : a_eyeWidth;
 	const uint32_t height = admitted ? ScaleVRRenderDimension(a_eyeHeight, renderScale) : a_eyeHeight;

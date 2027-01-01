@@ -2575,7 +2575,6 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 		CompleteVRLoadingMenuCloseOutsideLocks(reconciledClose);
 	}
 	UpdateVRStartupMainMenuRenderState();
-	ServiceVRPreLoadRenderScaleReadiness();
 
 	// Deferred recovery owns only its immediately published stable contract. Let
 	// it complete or be superseded before unrelated maintenance, independently of
@@ -2657,6 +2656,8 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	QueueVRFpsStabilizerSyncForCurrentLoadIfNeeded(*this);
 	ApplyPendingVRFpsStabilizerLoadSync();
 	ServiceDeferredVRRenderScaleRequestAfterPhysicalRecovery();
+	if (!loadingMenuOwnsMutation && !stabilizerDoorHandoffPending)
+		ServiceVRPreLoadRenderScaleReadiness();
 	if (vrStartupRenderScaleActivationEpoch.load(std::memory_order_acquire) != 0)
 		ObserveVRStartupDestination();
 	ApplyPendingVRUpscalingTransition();

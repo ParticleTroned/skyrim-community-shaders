@@ -8,6 +8,7 @@
 #include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/Upscaling/VRRenderScaleTransitionTypes.h"
 #include "Features/Upscaling/VRRenderScaleTypes.h"
+#include "Features/Upscaling/VRStartupRenderTargetSize.h"
 #include "Features/Upscaling/VRSubmitInputReusePolicy.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
 #include "vr_submit_resource_fixture.h"
@@ -203,11 +204,18 @@ struct Upscaling
 	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
 #include "vr_startup_submit_types.h"
 	RuntimeResolutionPlan runtimeResolutionPlan;
+	struct Settings
+	{
+		bool renderScaleStartupTargets = true;
+		uint32_t qualityMode = 5;
+	} settings;
 	struct PerfModeState
 	{
 		using BootSnapshot = UpscalingContracts::VRRenderScaleBootSnapshot;
 		BootSnapshot boot;
 		uint32_t trueHMDEyeWidth = 128, trueHMDEyeHeight = 96;
+		bool eligible = true;
+		bool IsEligible(const Settings&, UpscaleMethod) const { return eligible; }
 		const auto& GetBootSnapshot() const { return boot; }
 	} perfMode;
 	UpscalingContracts::VRRenderScaleHotPresentationContract presentationContract;
@@ -284,6 +292,9 @@ struct Upscaling
 	}
 	static constexpr auto kQualityModeMaxIndex = UpscalingContracts::kQualityModeMaxIndex;
 	static uint32_t ScaleVRRenderDimension(uint32_t, float);
+	VRStartupRenderTargetSize startupRenderTargetSize;
+	bool IsVRStartupNativeFallbackRestartRequired() const { return false; }
+	void DecideStartupRenderTargetSize(uint32_t, uint32_t);
 	VRVendorRelatchPolicy::PreLoadReadiness vrPreLoadReadiness;
 	bool IsPerfModeActive() const { return latched; }
 	bool GetVRRenderScaleModeRequested() const { return globals::shaderCache->IsEnableRequested() && configuredProfile.renderScaleModeEnabled; }

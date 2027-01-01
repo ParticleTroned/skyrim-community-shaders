@@ -584,11 +584,14 @@ namespace VRVendorRelatchPolicy
 		std::uint32_t requests = 0;
 		std::uint64_t nextTickMs = 0;
 
-		[[nodiscard]] constexpr bool Due(std::uint64_t a_now) noexcept
+		/** Rate-limit blocked probes without consuming a request attempt. */
+		[[nodiscard]] constexpr bool TryBeginCheck(std::uint64_t a_now) noexcept
 		{
-			if (nextTickMs == 0)
-				nextTickMs = a_now + kSettleMs;
-			return requests < kMaxRequests && a_now >= nextTickMs;
+			if (requests >= kMaxRequests || a_now < nextTickMs)
+				return false;
+			const bool settled = nextTickMs != 0;
+			nextTickMs = a_now + kSettleMs;
+			return settled;
 		}
 
 		constexpr void RecordRequest(std::uint64_t a_now) noexcept

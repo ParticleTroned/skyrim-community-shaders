@@ -35,6 +35,7 @@ def extract(root: Path, output: Path) -> None:
         "enum class VRPostLoadCompositorHoldRoute", "struct VRPostLoadHMDMaskRepairEvidence",
         "struct ReleasedStartupMask", "struct VRPostLoadCompositorKeepaliveSubmission",
         "enum class VRPostLoadCompositorKeepaliveDisposition"))
+    members += "\n" + definition(header, "static constexpr float GetQualityModeResolutionScale(")
     (output / "vr_startup_submit_types.h").write_text(members + "\n", encoding="utf-8")
 
     helpers = "\n".join(production(signature) for signature in (
@@ -51,8 +52,12 @@ def extract(root: Path, output: Path) -> None:
     methods += "\n" + "\n".join(production(signature) for signature in (
         "bool IsRenderScaleMethodEligible(",
         "bool IsVRRenderScaleDesiredProfileActive(\n",
-        "bool ShouldBlockVRRenderScaleBootLatchForPendingWork(",
+        "uint32_t Upscaling::ScaleVRRenderDimension(",
+        "bool IsVRStartupRenderScaleBootSizingContractExact(",
         "bool CanQueueVRRenderScaleActivation(",
+        "void Upscaling::DecideStartupRenderTargetSize(",
+        "void Upscaling::ServiceVRPreLoadRenderScaleReadiness(",
+        "bool ShouldBlockVRRenderScaleBootLatchForPendingWork(",
         "void Upscaling::BindVRInitialSaveLoadProfile(",
         "bool Upscaling::IsVRStartupRenderScaleRequest(",
         "uint64_t Upscaling::GetVRStartupActivationBudgetMs(",

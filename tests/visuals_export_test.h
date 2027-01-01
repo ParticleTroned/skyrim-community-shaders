@@ -12,6 +12,7 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	auto* skylighting = Feature::GetFeatureList().front();
 	const auto originalSettings = skylighting->settings;
 	const auto originalUpscaling = globals::features::upscaling.settings;
+	globals::features::upscaling.settings.renderScaleStartupTargets = true;
 	authored["ScreenSpaceGI"]["EnableGI"] = true;
 	authored["ScreenSpaceGI"]["EnableExperimentalSpecularGI"] = false;
 	authored["Upscaling"] = CaptureUpscalingAppearance(globals::features::upscaling.settings);
@@ -42,6 +43,9 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	};
 	const auto check = [&](const Json& expected) {
 		const auto current = snapshot();
+		Require(globals::features::upscaling.settings.renderScaleStartupTargets &&
+					!current.at("Upscaling").contains("renderScaleStartupTargets"),
+			"Visual profiles must leave startup target sizing local");
 		for (const auto& [name, values] : expected.items())
 			Require(SelectDomain(name, current.at(name), SettingsDomain::Appearance) == values, "Feature lifecycle differs: " + name);
 		Require(current["NeuralRendering"]["rendering"]["neuralRenderingMode"] == 2u &&
@@ -54,7 +58,9 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	profiles.Load(Json::object(), Json::object());
 	std::string error;
 	const auto fullSettings = root / "AllFields.SettingsUser.json";
-	Save(fullSettings, snapshot());
+	auto importedSettings = snapshot();
+	importedSettings["Upscaling"]["renderScaleStartupTargets"] = false;
+	Save(fullSettings, importedSettings);
 	Require(profiles.ExportModlist("AllFields", error, root / "FeatureLifecycleExports", true, false), error.c_str());
 	Require(profiles.ImportModlist(root / "FeatureLifecycleExports/AllFields", "AllFields", error), error.c_str());
 	check(authored);
@@ -672,7 +678,7 @@ void TestVisualsSerializationRoundTrip(const std::filesystem::path& root)
 void TestSerializedFeatureCoverage(const std::filesystem::path& root)
 {
 	const std::map<std::string, std::set<std::string>> excluded{
-		{ "Upscaling", { "fsrSharedGuideInputs", "fsrTemporalTuning", "upscaleMethod", "upscaleMethodNoDLSS", "qualityMode", "dlssPreset", "renderScaleMode", "renderScaleLinkedToUpscaling", "perfMode", "streamlineLogLevel", "fsr4RuntimeEnable", "fsr4RuntimeSelectionSchemaVersion", "foveatedVendorDispatch", "foveatedOuterBlendFeather", "foveatedDisableOuterFeather", "foveatedCenterArea", "foveatedCenterHorizontalScale", "foveatedBlendCurveEnabled", "foveatedBlendFalloff", "foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY", "foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY", "periphery_taa_center_area", "foveatedMaskSetup", "foveatedCalibrationReference", "foveatedAutomaticMaskScaling", "periphery_taa_enable", "periphery_taa_outer_scale", "periphery_taa_center_blend_feather", "reflexLowLatencyMode", "reflexLowLatencyBoost", "reflexUseMarkersToOptimize", "reflexUseFPSLimit", "reflexFPSLimit" } },
+		{ "Upscaling", { "fsrSharedGuideInputs", "fsrTemporalTuning", "upscaleMethod", "upscaleMethodNoDLSS", "qualityMode", "dlssPreset", "renderScaleMode", "renderScaleLinkedToUpscaling", "renderScaleStartupTargets", "perfMode", "streamlineLogLevel", "fsr4RuntimeEnable", "fsr4RuntimeSelectionSchemaVersion", "foveatedVendorDispatch", "foveatedOuterBlendFeather", "foveatedDisableOuterFeather", "foveatedCenterArea", "foveatedCenterHorizontalScale", "foveatedBlendCurveEnabled", "foveatedBlendFalloff", "foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY", "foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY", "periphery_taa_center_area", "foveatedMaskSetup", "foveatedCalibrationReference", "foveatedAutomaticMaskScaling", "periphery_taa_enable", "periphery_taa_outer_scale", "periphery_taa_center_blend_feather", "reflexLowLatencyMode", "reflexLowLatencyBoost", "reflexUseMarkersToOptimize", "reflexUseFPSLimit", "reflexFPSLimit" } },
 		{ "NeuralRendering", { "rendering/neuralRenderingEnabled", "rendering/neuralRenderingMode", "rendering/neuralRenderingFovOnly", "rendering/neuralRenderingRenderscaleFov", "rendering/neuralRenderingInsertionPoint", "rendering/neuralRenderingBatchedStereo", "rendering/neuralRenderingDirectCommit", "rendering/neuralRenderingPeripheralCompressionPercent", "rendering/neuralRenderingPauseInCombat", "rendering/neuralRenderingGuidedReconstruction", "rendering/neuralRenderingModelResolutionPercent", "rendering/neuralRenderingParallelEyes", "rendering/neuralRenderingPrewarmEnabled", "rendering/neuralRenderingPressureResolutionEnabled", "rendering/neuralRenderingSingleSubrectScale", "rendering/neuralCharacterPackedCrops", "rendering/neuralCharacterMaximumDistanceMeters", "rendering/neuralCharacterAdaptiveRoiSelectionEnabled", "rendering/neuralCharacterFocusScale", "rendering/neuralCharacterMinimumFacePixelSize", "rendering/neuralCharacterCropMode", "rendering/neuralCharacterRoiMargin", "rendering/neuralCharacterRoiHoldFrames", "rendering/neuralCharacterVisibilityDepthTestEnabled" } },
 		{ "DetailMaps", { "FadeStart", "FadeEnd" } },
 		{ "Menu", { "EnableShaderBlocking", "FirstTimeSetupCompleted", "SmartClearShaderCacheDefault", "BackgroundShaderCompilationOnBoot" } },

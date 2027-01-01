@@ -67,6 +67,17 @@ namespace UpscalingDetail
 
 namespace
 {
+	void DrawVRStartupRenderTargetSetting(Upscaling& a_upscaling)
+	{
+		Util::Widgets::Checkbox("Small Render Buffers at Startup", &a_upscaling.settings.renderScaleStartupTargets);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextUnformatted("Creates Skyrim's render buffers at the Render Scale size when the game starts.");
+			ImGui::TextUnformatted("Can reduce video memory use during startup and the first load.");
+			ImGui::TextUnformatted("The main menu and loading screens look softer. Needs Render Scale.");
+			ImGui::TextUnformatted("Save settings and restart Skyrim VR to apply.");
+		}
+	}
+
 	void DrawVRRenderScaleModeTooltip()
 	{
 		ImGui::TextUnformatted("Can provide a strong performance boost, but it is not fully tested in all situations.");
@@ -490,6 +501,7 @@ void Upscaling::DrawSettings()
 			postLoadRuntimeResetPending.load(std::memory_order_relaxed) ||
 			HasPendingVRRenderScaleTransition();
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
+		DrawVRStartupRenderTargetSetting(*this);
 		DrawVRRenderScaleLinkSetting();
 		if (IsNeuralRenderingRenderScaleRequired())
 			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and Render Scale. Turn NR off or select After upscaling to use other settings.");
@@ -1200,6 +1212,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 			ImGui::TextWrapped("NR Before DLSS needs below-native DLSS and Render Scale. Turn NR off or select After upscaling to use other settings.");
 		const auto renderScaleProfile = GetPendingVRRenderScaleDesiredProfile();
 		DrawVRRenderScaleModeSetting(*this, renderScaleProfile);
+		DrawVRStartupRenderTargetSetting(*this);
 		if (openCompositeBlocksUpscaling) {
 			Util::Text::WrappedWarning("%s", kOpenCompositeRenderScaleBlockWarning);
 		}

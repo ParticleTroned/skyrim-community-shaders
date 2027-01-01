@@ -8,6 +8,7 @@
 #include "Features/Upscaling/Detail/Settings.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/Upscaling/Detail/VRMenu.h"
+#include "Features/Upscaling/Detail/VRMenuTrace.h"
 #include "Features/Upscaling/Detail/VRPolicy.h"
 #include "Features/Upscaling/Detail/VRRelatch.h"
 #include "Features/Upscaling/Detail/VRStabilizer.h"
@@ -532,6 +533,42 @@ Upscaling::UpscaleMethod Upscaling::GetRuntimeUpscaleMethod() const
 	}
 
 	return requestedMethod;
+}
+
+void Upscaling::ServiceVRPreLoadRenderScaleReadiness()
+{
+	// A latched provider may still lack the Active controller profile needed for retention.
+	if (ReadVRRenderScaleState() != VRRenderScaleTransitionState::Idle ||
+		HasVRGameLoadStarted() || !perfMode.GetBootSnapshot().active ||
+		vrPreLoadReadiness.requests >= VRVendorRelatchPolicy::PreLoadReadiness::kMaxRequests) {
+		return;
+	}
+
+	const auto now = ::GetTickCount64();
+	if (!vrPreLoadReadiness.TryBeginCheck(now))
+		return;
+
+	// An automatic request must never supersede a user edit awaiting physical recovery.
+	const std::unique_lock queueLock(perfModeRenderTargetRecreateQueueMutex, std::try_to_lock);
+	if (!queueLock || deferredVRRenderScaleRequestPending.load(std::memory_order_acquire) ||
+		IsVRPostLoadCompositorHoldActive() || !IsPerfModeActive() || IsVRFpsStabilizerSyncActive() ||
+		!GetVRRenderScaleModeRequested() || GetVRUpscalingApplyBlockReasonsForAPI() != 0) {
+		return;
+	}
+
+	const auto profile = GetPendingVRRenderScaleDesiredProfile();
+	if (profile.HasPendingSettings() || !CanQueueVRRenderScaleActivation(*this, profile.method) ||
+		!IsVRStartupRenderScaleBootSizingContractExact(*this, profile))
+		return;
+
+	// Use the normal request path so ownership and stereo proof still require stabilization.
+	vrPreLoadReadiness.RecordRequest(now);
+	const auto result = ApplyCSMenuUpscalingTransition(
+		profile.method, profile.renderScaleModePreference, profile.qualityMode, profile.dlssPreset,
+		"pre-load readiness", VRUpscalingTransitionOrigin::VRAPI);
+	logger::info(
+		"[VRRenderScale] Pre-load readiness request={} method={} quality={} disposition={}",
+		vrPreLoadReadiness.requests, magic_enum::enum_name(profile.method), profile.qualityMode, magic_enum::enum_name(result.disposition));
 }
 
 uint32_t Upscaling::GetRuntimeQualityMode() const
@@ -1122,7 +1159,8 @@ void Upscaling::SetPerfModeRequested(bool a_enabled, const char* a_reason, bool 
 	const uint32_t requested = a_enabled ? 1u : 0u;
 	const bool activeMatchesRequest =
 		IsVRRenderScaleModeLatched() == a_enabled &&
-		(!a_enabled || IsVRRenderScalePhysicalContractConverged(configuredMethod, settings.qualityMode));
+		(a_enabled ? IsVRRenderScalePhysicalContractConverged(configuredMethod, settings.qualityMode) :
+					 !startupRenderTargetSize.IsReduced());
 	if (ClampToggleUInt(settings.perfMode) == requested && activeMatchesRequest && !perfMode.HasRestartRequiredChange()) {
 		if (renderScaleSettingsChanged) {
 			InvalidateFrameScopedUpscalingState();
@@ -1277,12 +1315,10 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 		perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
 		postLoadRuntimeResetPending.load(std::memory_order_acquire);
 	const bool physicalContractRecoveryRequired =
-		targetRenderScaleMode &&
 		!physicalRelatchInFlight &&
-		!IsVRRenderScalePhysicalContractConverged(
-			targetMethod,
-			qualityMode,
-			targetFSR4RuntimeEnable);
+		(targetRenderScaleMode ?
+				!IsVRRenderScalePhysicalContractConverged(targetMethod, qualityMode, targetFSR4RuntimeEnable) :
+				startupRenderTargetSize.IsReduced());
 	const bool bufferedPhysicalContractMismatch =
 		bufferedStabilizerDoorHandoff &&
 		(GetPerfModeRequested() != targetRenderScaleMode ||
@@ -1468,6 +1504,31 @@ void Upscaling::RecordTrueHMDRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_ey
 bool Upscaling::ConsumePerfModeBootLatchCreate()
 {
 	return perfModeAllowBootLatchCreate.exchange(false, std::memory_order_acq_rel);
+}
+
+void Upscaling::DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight)
+{
+	if (startupRenderTargetSize.IsDecided())
+		return;
+
+	const bool requested = VRStartupRenderTargetSize::IsAdmitted({
+		.loaded = loaded,
+		.requested = settings.renderScaleStartupTargets,
+		.shadersRequested = globals::shaderCache && globals::shaderCache->IsEnableRequested(),
+		.nativeFallback = IsVRStartupNativeFallbackRestartRequired(),
+		.establishedContract = perfMode.GetBootSnapshot().valid,
+	});
+	const auto method = requested ? GetConfiguredUpscaleMethodForTransition() : UpscaleMethod::kNONE;
+	const bool admitted = requested && perfMode.IsEligible(settings, method) && CanQueueVRRenderScaleActivation(*this, method);
+	const float renderScale = GetQualityModeResolutionScale(ClampQualityModeUInt(settings.qualityMode));
+	const uint32_t width = admitted ? ScaleVRRenderDimension(a_eyeWidth, renderScale) : a_eyeWidth;
+	const uint32_t height = admitted ? ScaleVRRenderDimension(a_eyeHeight, renderScale) : a_eyeHeight;
+	if (!startupRenderTargetSize.Decide(admitted, a_eyeWidth, a_eyeHeight, width, height))
+		return;
+
+	logger::info(
+		"[VRRenderScale] Startup render targets use {}x{} per eye instead of {}x{} (quality {}).",
+		width, height, a_eyeWidth, a_eyeHeight, settings.qualityMode);
 }
 
 bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(uint32_t& a_width, uint32_t& a_height, bool a_allowCreate)

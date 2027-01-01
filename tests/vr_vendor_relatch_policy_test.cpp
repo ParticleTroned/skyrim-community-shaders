@@ -174,11 +174,29 @@ namespace
 		if (HasRetainedSaveLoadDestination(candidate))
 			return false;
 		candidate = matched;
-		candidate.inGameLoadHold = false;
+		candidate.saveLoadHold = false;
 		return !HasRetainedSaveLoadDestination(candidate) &&
 		       HasRetainedSaveLoadDestination(matched);
 	}
 	static_assert(CoversRetainedSaveLoadDestination());
+	constexpr bool CoversPreLoadReadiness()
+	{
+		PreLoadReadiness readiness;
+		constexpr auto first = 100u + PreLoadReadiness::kSettleMs;
+		if (readiness.TryBeginCheck(100) || readiness.TryBeginCheck(first - 1) || !readiness.TryBeginCheck(first) ||
+			readiness.TryBeginCheck(first) || readiness.TryBeginCheck(first + PreLoadReadiness::kSettleMs - 1) || readiness.requests)
+			return false;
+		for (auto i = 0u; i < PreLoadReadiness::kMaxRequests; ++i) {
+			const auto now = first + PreLoadReadiness::kSettleMs + i * PreLoadReadiness::kRetryMs;
+			if (!readiness.TryBeginCheck(now))
+				return false;
+			readiness.RecordRequest(now);
+			if (readiness.TryBeginCheck(now + PreLoadReadiness::kRetryMs - 1))
+				return false;
+		}
+		return !readiness.TryBeginCheck(readiness.nextTickMs);
+	}
+	static_assert(CoversPreLoadReadiness());
 
 	static_assert(!ShouldDeferPresentationSuccessor(0, 0, false));
 	static_assert(ShouldDeferPresentationSuccessor(7, 0, false));
@@ -2264,6 +2282,13 @@ namespace
 
 		admission.renderScaleActive = false;
 		admission.nativeRestoreRecovery = true;
+		if (!AllowsPhysicalRelatch(admission))
+			return false;
+
+		// FSR to TAA or None before Render Scale latched: nothing is active or
+		// eligible and no vendor is selected, but the startup targets are reduced.
+		admission = {};
+		admission.reducedStartupTargets = true;
 		return AllowsPhysicalRelatch(admission);
 	}
 

@@ -554,6 +554,53 @@ namespace VRVendorRelatchPolicy
 		}
 	};
 
+	/** Only save-load holds may transfer a provider to a new world. */
+	template <class Route>
+	[[nodiscard]] constexpr bool IsRetainableSaveLoadRoute(Route a_route) noexcept
+	{
+		return a_route == Route::MainMenuLoad || a_route == Route::InGameLoad;
+	}
+
+	enum class SaveLoadRetention
+	{
+		Retained,
+		TransitionBlocked,
+		DestinationNotReady,
+		RecoveryChanged,
+		ProfileChanged,
+		ContractMismatch,
+		ResourcesUnavailable,
+		DispatchUnavailable,
+		CloseChanged
+	};
+
+	/** Bound unchanged-profile requests to the startup menu, before the first load. */
+	struct PreLoadReadiness
+	{
+		static constexpr std::uint32_t kMaxRequests = 3;
+		static constexpr std::uint64_t kSettleMs = 1000;
+		static constexpr std::uint64_t kRetryMs = 2000;
+
+		std::uint32_t requests = 0;
+		std::uint64_t nextTickMs = 0;
+
+		/** Rate-limit blocked probes without consuming a request attempt. */
+		[[nodiscard]] constexpr bool TryBeginCheck(std::uint64_t a_now) noexcept
+		{
+			if (requests >= kMaxRequests || a_now < nextTickMs)
+				return false;
+			const bool settled = nextTickMs != 0;
+			nextTickMs = a_now + kSettleMs;
+			return settled;
+		}
+
+		constexpr void RecordRequest(std::uint64_t a_now) noexcept
+		{
+			++requests;
+			nextTickMs = a_now + kRetryMs;
+		}
+	};
+
 	struct RetainedSaveLoadDestination
 	{
 		std::uint64_t loadingSerial = 0;
@@ -564,13 +611,13 @@ namespace VRVendorRelatchPolicy
 		std::uint32_t completedWorldFrame = 0;
 		std::uint32_t currentFrame = 0;
 		bool loadingOpen = true;
-		bool inGameLoadHold = false;
+		bool saveLoadHold = false;
 	};
 
 	[[nodiscard]] constexpr bool HasRetainedSaveLoadDestination(
 		const RetainedSaveLoadDestination& a_state) noexcept
 	{
-		return a_state.inGameLoadHold && !a_state.loadingOpen &&
+		return a_state.saveLoadHold && !a_state.loadingOpen &&
 		       a_state.loadingSerial != 0 &&
 		       a_state.loadingSerial == a_state.recoveryLoadingSerial &&
 		       a_state.loadingSerial == a_state.holdLoadingSerial &&
@@ -1767,10 +1814,11 @@ namespace VRVendorRelatchPolicy
 		bool nativeRestoreRecovery = false;
 		bool providerNeutralRecovery = false;
 		bool vendorEvaluationSelected = false;
+		bool reducedStartupTargets = false;
 	};
 
-	// Fixed-resolution vendor evaluation owns a physical provider contract even
-	// though the reduced render-target latch is inactive.
+	// Fixed-resolution providers and reduced startup targets can both require
+	// recreation without an active Render Scale latch.
 	[[nodiscard]] constexpr bool AllowsPhysicalRelatch(
 		const PhysicalRelatchAdmission& a_state) noexcept
 	{
@@ -1780,7 +1828,8 @@ namespace VRVendorRelatchPolicy
 		       a_state.postLoadRecovery ||
 		       a_state.nativeRestoreRecovery ||
 		       a_state.providerNeutralRecovery ||
-		       a_state.vendorEvaluationSelected;
+		       a_state.vendorEvaluationSelected ||
+		       a_state.reducedStartupTargets;
 	}
 
 	struct VendorEvaluationGenerationSelection

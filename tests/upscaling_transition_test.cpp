@@ -1,6 +1,7 @@
-#include "Features/Upscaling/VRRenderScaleProfiles.h"
-#include "Features/Upscaling/VRRenderScaleModePolicy.h"
 #include "Features/Upscaling/VRLoadingState.h"
+#include "Features/Upscaling/VRRenderScaleModePolicy.h"
+#include "Features/Upscaling/VRRenderScaleProfiles.h"
+#include "Features/Upscaling/VRStartupRenderTargetSize.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
 
 #include <algorithm>
@@ -118,6 +119,7 @@ struct Upscaling
 		float2 GetDisplayScreenSize() const { return {}; }
 		float2 GetRenderScreenSize() const { return {}; }
 	} perfMode;
+	VRStartupRenderTargetSize startupRenderTargetSize;
 	struct FidelityFX
 	{
 		bool AreFSRProviderContextsCompatible(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool) const { return true; }
@@ -387,6 +389,18 @@ int main()
 		up.ApplyPendingVRUpscalingTransition();
 		Require(up.relatchRequests == 1 && up.publications == 0,
 			"Every admitted preset origin must wait for physical provider application");
+		++cases;
+	}
+	for (auto method : { Method::kNONE, Method::kTAA, Method::kFSR, Method::kDLSS }) {
+		Upscaling up;
+		up.settings.upscaleMethod = static_cast<uint32_t>(method);
+		up.settings.renderScaleMode = up.settings.perfMode = 0;
+		up.startupRenderTargetSize.Decide(true, 100, 100, 50, 50);
+		const auto result = up.ApplyCSMenuUpscalingTransition(method, false, 3, 2, "native startup restore", Origin::CSMenu);
+		Require(result.disposition == Disposition::Queued, "Reduced startup targets must stage a native restore");
+		up.ApplyPendingVRUpscalingTransition();
+		Require(up.relatchRequests == 1 && up.publications == 0 && !up.CanSkipPhysicalRelatch(),
+			"A native request before latching must rebuild the reduced targets once before publication");
 		++cases;
 	}
 	for (bool staleRequest : { false, true }) {

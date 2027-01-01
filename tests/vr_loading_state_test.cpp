@@ -63,18 +63,18 @@ namespace
 			"Returning destination reused an earlier visit");
 
 		const VRVendorRelatchPolicy::LoadingMenuClose close{ serial, 100 };
-		Require(loading.DeferFSRReset(owner, close) && loading.HasDeferredFSRReset(), "Exact close did not defer reset");
-		Require(!loading.DeferFSRReset(owner, { serial + 1, 100 }), "Foreign reset owner was accepted");
-		Require(loading.RetainPresentation(owner, close) && !loading.HasDeferredFSRReset() && loading.RetainsPresentation(close),
+		Require(loading.DeferVendorReset(owner, close) && loading.HasDeferredVendorReset(), "Exact close did not defer reset");
+		Require(!loading.DeferVendorReset(owner, { serial + 1, 100 }), "Foreign reset owner was accepted");
+		Require(loading.RetainPresentation(owner, close) && !loading.HasDeferredVendorReset() && loading.RetainsPresentation(close),
 			"Retained presentation did not atomically retire its deferred reset");
 		loading.InvalidateRetainedPresentation();
 		Require(!loading.RetainsPresentation(close), "A new preload retained previous presentation authority");
-		Require(loading.DeferFSRReset(owner, close) && loading.ConsumeDeferredFSRReset(owner) && !loading.ConsumeDeferredFSRReset(owner),
+		Require(loading.DeferVendorReset(owner, close) && loading.ConsumeDeferredVendorReset(owner) && !loading.ConsumeDeferredVendorReset(owner),
 			"Deferred reset was not consumed once");
-		Require(loading.DeferFSRReset(owner, close), "Deferred reset setup failed");
+		Require(loading.DeferVendorReset(owner, close), "Deferred reset setup failed");
 		(void)loading.BeginLoad(owner, 2, Evidence::MenuEvent);
 		(void)loading.CloseLoad(owner, 201, 4000, true);
-		Require(!loading.ConsumeDeferredFSRReset(owner) && !loading.HasDeferredFSRReset(), "Old close dirtied a new loading identity");
+		Require(!loading.ConsumeDeferredVendorReset(owner) && !loading.HasDeferredVendorReset(), "Old close dirtied a new loading identity");
 	}
 
 	void CheckAuthority()

@@ -819,6 +819,8 @@ namespace UpscalingDetail
 			context->upscaling->PrepareVRRenderScaleCommonTargetResidencyDrain(
 				context->transitionEpoch,
 				context->trimReason);
+		// The engine creator re-enters the headset size hook during the rebuild.
+		context->upscaling->startupRenderTargetSize.Retire();
 	}
 
 	bool VRRenderScaleRelatchSignatureEquals(

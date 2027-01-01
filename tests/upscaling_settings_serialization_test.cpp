@@ -1,3 +1,4 @@
+#include "legacy_preset_fixtures.h"
 #include "upscaling_settings_fixture.h"
 
 #include "Features/Upscaling/Foveation/SettingsKeys.h"
@@ -342,8 +343,24 @@ void CheckLegacyTaaMigration()
 	Check(HasFovOnlySetup(loaded) && !HasLegacyTaaProfile(loaded), "Explicit new setup must retire compatibility");
 }
 
+void CheckStartupRenderTargets()
+{
+	Check(!json::object().get<Upscaling::Settings>().renderScaleStartupTargets, "Smaller startup targets must be opt-in");
+	LegacyPresetFixtures::ForEach([](const auto&, const json& preset, const auto&) {
+		auto values = preset.at("Upscaling");
+		const json original = values.get<Upscaling::Settings>();
+		Check(original.at("renderScaleStartupTargets") == false, "Legacy presets should start at native resolution");
+		values["renderScaleStartupTargets"] = true;
+		json optedIn = values.get<Upscaling::Settings>();
+		Check(optedIn.at("renderScaleStartupTargets") == true, "Explicit startup opt-in must round-trip");
+		optedIn["renderScaleStartupTargets"] = false;
+		Check(optedIn == original, "Startup sizing must preserve the rest of the migrated profile");
+	});
+}
+
 int main()
 {
+	CheckStartupRenderTargets();
 	CheckLegacyTaaMigration();
 	CheckManagedFovLayerMigration();
 	TestFoveatedSettingsScope();

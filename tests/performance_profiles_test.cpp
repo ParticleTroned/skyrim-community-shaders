@@ -258,6 +258,8 @@ void TestSavedSettingsSurviveAutomaticDetection()
 			upscaling.selections = { { "upscaleMethod", streamingEnabled ? 3 : 0 }, { "upscaleMethodNoDLSS", streamingEnabled ? 2 : 0 }, { "qualityMode", 2 },
 				{ "dlssPreset", 5 }, { "fsr4RuntimeEnable", false } };
 			upscaling.settings = upscaling.selections;
+			const auto originalSelections = upscaling.selections;
+			upscaling.settings["renderScaleStartupTargets"] = true;
 			auto saved = json::object();
 			for (auto* feature : Feature::features)
 				saved[feature->GetName()] = feature->settings;
@@ -284,7 +286,7 @@ void TestSavedSettingsSurviveAutomaticDetection()
 				PerformancePage::ApplyStartupDefaults();
 				for (auto* feature : Feature::features)
 					Require(feature->settings == original.at(feature->GetName()), "saved feature switches and every custom value must survive hardware reassessment");
-				Require(saved == original && json(globals::stateStorage.disabled) == bootFlags && upscaling.selections == upscaling.settings,
+				Require(saved == original && json(globals::stateStorage.disabled) == bootFlags && upscaling.selections == originalSelections,
 					"legacy, named, custom and Automatic metadata cannot rewrite source, boot flags or upscaling choices");
 			}
 		}
@@ -308,6 +310,20 @@ void TestSavedSettingsSurviveAutomaticDetection()
 	Require(PerformancePage::Apply("Automatic")["accepted"] && sky.settings["preset"] == "Balanced" &&
 				streaming.settings["enabled"] == false && streaming.settings["preset"] == "Performance" && upscaling.selections["qualityMode"] == 3,
 		"explicit Automatic still replaces saved choices using rendering and memory tiers");
+	for (const bool enabled : { false, true }) {
+		upscaling.settings["renderScaleStartupTargets"] = enabled;
+		Require(PerformancePage::CaptureCurrentSettings()["accepted"], "capture startup preferences");
+		auto document = PerformanceProfiles::MakeExport(PerformancePage::user, "test");
+		auto& profile = document["profile"];
+		Require(!profile.contains(json::json_pointer("/settings/Upscaling/renderScaleStartupTargets")) &&
+					!profile.contains(json::json_pointer("/choices/upscaling/renderScaleStartupTargets")),
+			"Startup target sizing must stay local to this installation");
+		profile["settings"]["Upscaling"]["renderScaleStartupTargets"] = !enabled;
+		Require(PerformancePage::StageImportedProfile(document)["accepted"], "import detailed performance settings");
+		for (const auto name : PerformanceProfiles::Names)
+			Require(PerformancePage::Apply(name)["accepted"] && upscaling.settings.at("renderScaleStartupTargets") == enabled,
+				"Performance selections must preserve the startup target setting");
+	}
 	PerformancePage::Load(json::object());
 	globals::stateStorage.disabled.clear();
 	Feature::features.clear();

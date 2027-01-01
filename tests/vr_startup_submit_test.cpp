@@ -1,6 +1,8 @@
 #include "vr_startup_submit_fixture.h"
 
 #include <cstdio>
+#include <future>
+#include <utility>
 
 namespace
 {
@@ -166,6 +168,95 @@ namespace
 			.perfModeEnabled = true,
 			.fsr4RuntimeEnabled = u.configured == Method::kFSR,
 		};
+	}
+
+	void CheckStartupSizing(Method method)
+	{
+		const auto check = [method](auto prepare, bool reduced) {
+			Fixture f(method);
+			auto& u = f.upscaling;
+			u.perfMode.boot = {};
+			prepare(u);
+			u.DecideStartupRenderTargetSize(128, 96);
+			Require(u.startupRenderTargetSize.IsDecided() && u.startupRenderTargetSize.IsReduced() == reduced,
+				"Startup target sizing ignored provider or shader readiness");
+			uint32_t width = 128, height = 96;
+			if (reduced)
+				Require(u.startupRenderTargetSize.TryGet(width, height) && width == 64 && height == 48,
+					"Startup target size did not match the quality mode");
+		};
+		check([](auto&) { globals::shaderCache = nullptr; }, false);
+		check([](auto&) { globals::shaderCache->requested = false; }, false);
+		check([](auto& u) { u.settings.renderScaleStartupTargets = false; }, false);
+		check([](auto& u) { u.perfMode.eligible = false; }, false);
+		check([](auto& u) { u.lost = true; }, false);
+		check([](auto& u) { u.pendingPerfModeRenderTargetRecreate = true; }, false);
+		check([](auto& u) { u.perfModeRenderTargetRecreateInProgress = true; }, false);
+		check([](auto& u) { u.fidelityFX.quarantined = true; }, method == Method::kDLSS);
+		check([](auto&) {}, true);
+	}
+
+	void CheckPreLoadReadiness(Method method)
+	{
+		Fixture f(method);
+		auto& u = f.upscaling;
+		BeginConfiguredStartup(u);
+		u.latched = true;
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Idle);
+		auto& profile = u.configuredProfile;
+		auto& boot = u.perfMode.boot;
+		profile.qualityMode = boot.qualityMode = 5;
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(!u.requests, "Pre-load publication skipped settling");
+		const auto checkBlocked = [&] {
+			tickMs += VRVendorRelatchPolicy::PreLoadReadiness::kSettleMs;
+			u.ServiceVRPreLoadRenderScaleReadiness();
+			Require(!u.requests && !u.vrPreLoadReadiness.requests, "Blocked startup consumed a readiness attempt");
+		};
+		const auto reject = [&](auto& value, auto blocked) {
+			const auto previous = std::exchange(value, blocked);
+			checkBlocked();
+			value = previous;
+		};
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Holding);
+		checkBlocked();
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Idle);
+		u.deferredVRRenderScaleRequestPending = true;
+		checkBlocked();
+		u.deferredVRRenderScaleRequestPending = false;
+		++tickMs;
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(!u.requests, "Blocked readiness checks retried on the next frame");
+		reject(u.lost, true);
+		if (method == Method::kFSR)
+			reject(u.fidelityFX.quarantined, true);
+		else
+			u.fidelityFX.quarantined = true;
+		reject(gameLoadStarted, true);
+		reject(f.shaderCache.requested, false);
+		reject(u.latched, false);
+		reject(u.stabilizer, true);
+		reject(u.pendingTransition, true);
+		reject(u.presentationContract.state, Upscaling::VRRenderScaleTransitionState::Active);
+		reject(boot.generation, 0u);
+		reject(boot.renderEyeWidth, 66u);
+		reject(profile.qualityMode, 3u);
+		reject(profile.method, method == Method::kDLSS ? Method::kFSR : Method::kDLSS);
+		if (method == Method::kDLSS)
+			reject(profile.dlssPreset, 1u);
+		u.onPublished = [](Upscaling& owner) {
+			auto edit = std::async(std::launch::async, [&] {
+				std::unique_lock lock(owner.perfModeRenderTargetRecreateQueueMutex, std::try_to_lock);
+				return lock.owns_lock();
+			});
+			Require(!edit.get(), "User edits could race automatic publication");
+		};
+		tickMs += VRVendorRelatchPolicy::PreLoadReadiness::kSettleMs;
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(u.requests == 1 && u.pendingVRRenderScaleRequest && u.pendingVRRenderScaleRequest->method == method &&
+					u.pendingVRRenderScaleRequest->qualityMode == profile.qualityMode &&
+					u.pendingVRRenderScaleRequest->dlssPreset == profile.dlssPreset,
+			"Pre-load readiness changed the configured vendor profile");
 	}
 
 	void CheckConfiguredStartupOwnership()
@@ -523,6 +614,10 @@ namespace
 int main()
 {
 	try {
+		CheckStartupSizing(Method::kFSR);
+		CheckStartupSizing(Method::kDLSS);
+		CheckPreLoadReadiness(Method::kFSR);
+		CheckPreLoadReadiness(Method::kDLSS);
 		CheckConfiguredStartupOwnership();
 		CheckStartupRoundTrip(Method::kDLSS, true);
 		CheckStartupRoundTrip(Method::kFSR, true);

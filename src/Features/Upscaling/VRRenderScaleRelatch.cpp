@@ -343,6 +343,7 @@ void Upscaling::RequestPerfModeRenderTargetRecreate(
 			.providerNeutralRecovery = a_providerNeutralNativeRecovery,
 			.vendorEvaluationSelected =
 				IsVendorUpscalingMethod(configuredMethod),
+			.reducedStartupTargets = startupRenderTargetSize.IsReduced(),
 		})) {
 		return;
 	}
@@ -1887,7 +1888,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 		}
 
 		if (!authoritativeRelatchActivationTarget) {
-			if ((previousBootSnapshot.valid && previousBootSnapshot.active) || IsVRRenderScaleModeLatched())
+			if (startupRenderTargetSize.IsReduced() || (previousBootSnapshot.valid && previousBootSnapshot.active) || IsVRRenderScaleModeLatched())
 				return false;
 
 			const auto* physicalProfile = getAuthoritativeInactivePhysicalProfile();

@@ -1810,6 +1810,11 @@ namespace UpscalingDetail
 			std::memory_order_relaxed);
 	}
 
+	bool HasVRGameLoadStarted() noexcept
+	{
+		return GetVRStartupLoadKind() != VRStartupLoadKind::Unknown;
+	}
+
 	bool IsVRNewGameStartupLoad() noexcept
 	{
 		return GetVRStartupLoadKind() == VRStartupLoadKind::NewGame;
@@ -4191,16 +4196,14 @@ void Upscaling::CompleteVRLoadingMenuCloseOutsideLocks(
 		}
 		const bool alreadyRetained = GetVRLoadingState().RetainsPresentation(a_close);
 		if (!alreadyRetained) {
+			// Defer dirtiness only for the save-load owner that can prove reuse after a fresh world frame.
 			const bool canDeferReset =
 				postLoadRuntimeResetPending.load(std::memory_order_acquire) &&
-				GetConfiguredUpscaleMethodForTransition() == UpscaleMethod::kFSR &&
+				IsVendorUpscalingMethod(GetConfiguredUpscaleMethodForTransition()) &&
 				IsVRPostLoadCompositorHoldOwnedByLoadingSerial(a_close.serial) &&
-				static_cast<VRPostLoadCompositorHoldRoute>(
-					vrPostLoadCompositorHoldRoute.load(std::memory_order_acquire)) ==
-					VRPostLoadCompositorHoldRoute::InGameLoad;
-			if (canDeferReset)
-				(void)GetVRLoadingState().DeferFSRReset(serialLock, a_close);
-			else
+				VRVendorRelatchPolicy::IsRetainableSaveLoadRoute(static_cast<VRPostLoadCompositorHoldRoute>(
+					vrPostLoadCompositorHoldRoute.load(std::memory_order_acquire)));
+			if (!canDeferReset || !GetVRLoadingState().DeferVendorReset(serialLock, a_close))
 				QueueVendorRuntimeResetAfterLoadingMenu(*this);
 		}
 	}

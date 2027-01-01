@@ -156,6 +156,8 @@ namespace UpscalingDetail
 
 	bool ShouldBlockVRRenderScaleBootLatchForPendingWork(const Upscaling& a_upscaling);
 
+	bool CanQueueVRRenderScaleActivation(const Upscaling& a_upscaling, Upscaling::UpscaleMethod a_method);
+
 	bool QueueDeferredVRRenderScaleActivationIfReady(Upscaling& a_upscaling);
 
 	bool IsVRTransitionMaskRepairSafetyContextActive(const State* a_state);

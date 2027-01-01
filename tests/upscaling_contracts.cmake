@@ -34,8 +34,9 @@ foreach(_variant IN ITEMS production devbench)
     )
     foreach(_header IN LISTS _upscaling_contract_headers)
         get_filename_component(_name "${_header}" NAME_WE)
+        # MSBuild keys module dependencies by basename, including the linked contract implementation.
         set(_source
-            "${CMAKE_CURRENT_BINARY_DIR}/upscaling_contracts/${_variant}/${_name}.cpp"
+            "${CMAKE_CURRENT_BINARY_DIR}/upscaling_contracts/${_variant}/${_name}HeaderTest.cpp"
         )
         file(GENERATE OUTPUT "${_source}" CONTENT "#include \"${_header}\"\n")
         target_sources(${_target} PRIVATE "${_source}")

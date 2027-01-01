@@ -51,6 +51,7 @@ struct Upscaling
 		float sharpnessFSR = .5f, sharpnessDLSS = .5f;
 		unsigned dlssSharpener = 0;
 		unsigned renderScaleMode = 7;
+		bool renderScaleStartupTargets = false;
 		bool motionAdaptiveRCAS = false;
 		float motionSharpnessAdjustment = 0, motionSharpnessThreshold = 2, motionSharpnessCap = 1;
 	} settings;

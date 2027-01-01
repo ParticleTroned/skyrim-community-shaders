@@ -50,6 +50,8 @@ namespace UpscalingDetail
 	bool IsVRLoadingMenuEventOpen() noexcept;
 	bool IsVRRaceSexMenuEventOpen() noexcept;
 	bool IsVRNewGameStartupLoad() noexcept;
+	/** True after the first new-game or post-load notification in this session. */
+	bool HasVRGameLoadStarted() noexcept;
 	bool IsMapMenuContextActive();
 	void ClearVRMenuBridgeTraceCache() noexcept;
 

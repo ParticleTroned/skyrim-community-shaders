@@ -179,27 +179,27 @@ namespace UpscalingDetail
 	{
 		if (!Authorized(a_authority) || !MatchesClose(a_close))
 			return false;
-		deferredFSRReset = {};
+		deferredVendorReset = {};
 		deferredResetPending.store(false, std::memory_order_release);
 		retainedSerial.store(a_close.serial, std::memory_order_relaxed);
 		retainedCloseFrame.store(a_close.frame, std::memory_order_release);
 		return true;
 	}
 
-	bool VRLoadingState::DeferFSRReset(const SerialAuthority& a_authority, VRVendorRelatchPolicy::LoadingMenuClose a_close)
+	bool VRLoadingState::DeferVendorReset(const SerialAuthority& a_authority, VRVendorRelatchPolicy::LoadingMenuClose a_close)
 	{
 		if (!Authorized(a_authority) || !MatchesClose(a_close))
 			return false;
-		deferredFSRReset = a_close;
+		deferredVendorReset = a_close;
 		deferredResetPending.store(true, std::memory_order_release);
 		return true;
 	}
 
-	bool VRLoadingState::ConsumeDeferredFSRReset(const SerialAuthority& a_authority)
+	bool VRLoadingState::ConsumeDeferredVendorReset(const SerialAuthority& a_authority)
 	{
 		if (!Authorized(a_authority))
 			return false;
-		const auto close = std::exchange(deferredFSRReset, {});
+		const auto close = std::exchange(deferredVendorReset, {});
 		deferredResetPending.store(false, std::memory_order_release);
 		return close.serial != 0 && MatchesClose(close);
 	}

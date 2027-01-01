@@ -2171,15 +2171,16 @@ void Upscaling::RequestVRSubmitStageHistoryReset()
 	RequestHistoryReset();
 }
 
-bool Upscaling::TryRetainFSRForCompletedSaveLoad(
+VRVendorRelatchPolicy::SaveLoadRetention Upscaling::TryRetainVendorForCompletedSaveLoad(
 	UpscaleMethod a_upscaleMethod, uint64_t a_recoveryEpoch)
 {
+	using Result = VRVendorRelatchPolicy::SaveLoadRetention;
 	auto* state = globals::state;
-	if (a_upscaleMethod != UpscaleMethod::kFSR || a_recoveryEpoch == 0 || !state ||
+	if (!IsVendorUpscalingMethod(a_upscaleMethod) || a_recoveryEpoch == 0 || !state ||
 		!state->IsEngineSaveLoadKnownIdle() || state->pendingPostLoadRuntimeReset ||
 		IsMainMenuContextActive() || IsLoadingMenuContextActive() ||
 		IsNonLoadingVRMenuPresentationContextActive() ||
-		HasPendingVRUpscalingTransition() || perfMode.HasRestartRequiredChange() ||
+		perfMode.HasRestartRequiredChange() ||
 		pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
 		perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
 		vrRenderScalePostMutationSerializationEpoch.load(std::memory_order_acquire) != 0 ||
@@ -2187,7 +2188,7 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 		submitStageVendorResumeFrame.load(std::memory_order_acquire) != 0 ||
 		IsSubmitStageDeviceLost() || HasPendingVRVendorRuntimeReset(*this, a_upscaleMethod) ||
 		HasPendingVRIntermediateTextureCleanup() || IsVRFpsStabilizerSyncActive()) {
-		return false;
+		return Result::TransitionBlocked;
 	}
 
 	const auto loadingOwner = GetVRLoadingState().LockBoundary();
@@ -2197,7 +2198,6 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 	const auto& recovery = transition.postLoadRecovery;
 	const auto holdState = static_cast<VRPostLoadCompositorHoldState>(
 		vrPostLoadCompositorHoldState.load(std::memory_order_acquire));
-	// Where this load came from: the main menu or a running game. Both may keep FSR.
 	const auto holdRoute = static_cast<VRPostLoadCompositorHoldRoute>(
 		vrPostLoadCompositorHoldRoute.load(std::memory_order_acquire));
 	if (!VRVendorRelatchPolicy::HasRetainedSaveLoadDestination({
@@ -2210,46 +2210,47 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 			.currentFrame = state->frameCount,
 			.loadingOpen = GetVRLoadingState().IsOpen() ||
 	                       IsLoadingMenuContextActive(),
-			.inGameLoadHold = (holdState == VRPostLoadCompositorHoldState::Armed ||
-								  holdState == VRPostLoadCompositorHoldState::Holding) &&
-	                          vrPostLoadCompositorHoldLoadingMenuClosed.load(std::memory_order_acquire) &&
-	                          VRVendorRelatchPolicy::IsRetainableSaveLoadRoute(
-								  holdRoute == VRPostLoadCompositorHoldRoute::MainMenuLoad,
-								  holdRoute == VRPostLoadCompositorHoldRoute::InGameLoad),
-		}) ||
-		!recovery.active || recovery.recoveryEpoch != a_recoveryEpoch ||
-		recovery.engineTargetCreateEntered ||
-		transition.state != VRRenderScaleTransitionState::Active) {
-		return false;
+			.saveLoadHold = (holdState == VRPostLoadCompositorHoldState::Armed ||
+								holdState == VRPostLoadCompositorHoldState::Holding) &&
+	                        vrPostLoadCompositorHoldLoadingMenuClosed.load(std::memory_order_acquire) &&
+	                        VRVendorRelatchPolicy::IsRetainableSaveLoadRoute(holdRoute),
+		})) {
+		return Result::DestinationNotReady;
 	}
+	if (!recovery.active || recovery.recoveryEpoch != a_recoveryEpoch ||
+		recovery.engineTargetCreateEntered || transition.state != VRRenderScaleTransitionState::Active)
+		return Result::RecoveryChanged;
 
-	const auto boot = perfMode.GetBootSnapshot();
+	const auto desired = GetPendingVRRenderScaleDesiredProfile();
 	const auto& applied = transition.applied;
 	const auto& stable = transition.stable;
-	if (GetConfiguredUpscaleMethodForTransition() != a_upscaleMethod ||
-		!IsRenderScaleModeRequested() || !GetVRRenderScaleModeRequested() ||
-		GetEffectiveUpscalingQualityMode() != boot.qualityMode ||
-		applied.fsr4RuntimeEnabled != settings.fsr4RuntimeEnable ||
-		stable.transitionEpoch != applied.transitionEpoch ||
-		!IsVRRenderScaleAppliedVendorContractExact(transition, boot, a_upscaleMethod) ||
-		!HasTruthfulStableVRVendorResources(stable) ||
-		!IsVRRenderScalePhysicalContractConverged(a_upscaleMethod, boot.qualityMode) ||
-		!CanDispatchExistingVRVendorEvaluation(a_upscaleMethod)) {
-		return false;
-	}
+	if (desired.HasPendingSettings() || desired.method != a_upscaleMethod ||
+		!desired.perfModeEnabled || !GetVRRenderScaleModeRequested() ||
+		(a_upscaleMethod == UpscaleMethod::kFSR && applied.fsr4RuntimeEnabled != desired.fsr4RuntimeEnabled))
+		return Result::ProfileChanged;
 
-	// Evaluation uses the existing provider. The compositor hold still owns
-	// release and requires fresh, exact stereo outputs. Keep the game-entry
-	// lifecycle work gate while the save/load mutation grace remains active.
+	if (stable.transitionEpoch != applied.transitionEpoch ||
+		!IsVRRenderScaleAppliedVendorContractExact(transition, perfMode.GetBootSnapshot(), a_upscaleMethod) ||
+		!CompareVRRenderScaleResourceKeys(stable.resources, applied.resources).exact ||
+		!CompareVRRenderScaleResourceKeys(applied.resources, BuildVRRenderScaleResourceKey(applied)).exact ||
+		!IsVRRenderScaleDesiredProfilePhysicallyConverged(desired))
+		return Result::ContractMismatch;
+	if (!HasTruthfulStableVRVendorResources(stable))
+		return Result::ResourcesUnavailable;
+	if (!CanDispatchExistingVRVendorEvaluation(a_upscaleMethod))
+		return Result::DispatchUnavailable;
+
+	// Reset temporal history before publishing the close. The hold still requires fresh stereo outputs.
 	RequestHistoryReset();
 	postLoadRuntimeResetPending.store(false, std::memory_order_release);
-	// Lock-free tail queries may proceed as soon as the retained close is published.
-	if (!GetVRLoadingState().RetainPresentation(loadingOwner, { loadSerial, closeFrame }))
-		return false;
+	if (!GetVRLoadingState().RetainPresentation(loadingOwner, { loadSerial, closeFrame })) {
+		postLoadRuntimeResetPending.store(true, std::memory_order_release);
+		return Result::CloseChanged;
+	}
 	logger::info(
-		"[VRRenderScale][PostLoad] Retained FSR provider after save load serial={} recoveryEpoch={} generation={} worldFrame={} frame={}",
-		loadSerial, a_recoveryEpoch, boot.generation, state->lastCompletedWorldRenderFrame, state->frameCount);
-	return true;
+		"[VRRenderScale][PostLoad] Retained {} provider after save load serial={} recoveryEpoch={} generation={} worldFrame={} frame={}",
+		magic_enum::enum_name(a_upscaleMethod), loadSerial, a_recoveryEpoch, applied.contractGeneration, state->lastCompletedWorldRenderFrame, state->frameCount);
+	return Result::Retained;
 }
 
 bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
@@ -2269,30 +2270,20 @@ bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
 	const uint64_t recoveryEpoch = pendingPostLoadRuntimeResetEpoch.load(std::memory_order_acquire);
 
 	auto* state = globals::state;
-	if (TryRetainFSRForCompletedSaveLoad(a_upscaleMethod, recoveryEpoch)) {
+	const auto retention = TryRetainVendorForCompletedSaveLoad(a_upscaleMethod, recoveryEpoch);
+	if (retention == VRVendorRelatchPolicy::SaveLoadRetention::Retained) {
 		CompleteVRRenderScalePostLoadRecovery(recoveryEpoch, 0);
 		return true;
 	}
 	if (IsSaveLoadMutationContextActive(state) && !CanActivateVRRenderScaleDuringStartupGrace())
 		return true;
 
-	if (GetVRLoadingState().HasDeferredFSRReset()) {
-		// FSR could not be kept, so the normal rebuild follows. Logged once per load with
-		// every condition, so a user's log shows which one failed.
-		const auto refused = GetVRRenderScaleTransitionSnapshot();
-		logger::info(
-			"[VRRenderScale][PostLoad] Not retained after save load serial={} state={} contract={} resources={} converged={} dispatch={} worldFrame={} hold={} vendorReset={}",
-			GetVRLoadingState().Serial(),
-			GetVRRenderScaleTransitionStateName(refused.state),
-			BoolText(IsVRRenderScaleAppliedVendorContractExact(refused, perfMode.GetBootSnapshot(), a_upscaleMethod)),
-			BoolText(HasTruthfulStableVRVendorResources(refused.stable)),
-			BoolText(IsVRRenderScalePhysicalContractConverged(a_upscaleMethod, GetEffectiveUpscalingQualityMode())),
-			BoolText(CanDispatchExistingVRVendorEvaluation(a_upscaleMethod)),
-			BoolText(HasCompletedVRWorldFrameAfterLatestLoad(state)),
-			BoolText(IsVRPostLoadCompositorHoldActive()),
-			BoolText(HasPendingVRVendorRuntimeReset(*this, a_upscaleMethod)));
+	if (GetVRLoadingState().HasDeferredVendorReset()) {
 		const auto serialLock = GetVRLoadingState().LockSerial();
-		if (GetVRLoadingState().ConsumeDeferredFSRReset(serialLock)) {
+		if (GetVRLoadingState().ConsumeDeferredVendorReset(serialLock)) {
+			logger::info(
+				"[VRRenderScale][PostLoad] Rebuilding {} after save load serial={} recoveryEpoch={} reason={}",
+				magic_enum::enum_name(a_upscaleMethod), GetVRLoadingState().Serial(), recoveryEpoch, magic_enum::enum_name(retention));
 			QueueVendorRuntimeResetAfterLoadingMenu(*this);
 		}
 	}
@@ -2302,7 +2293,6 @@ bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
 
 	if (!postLoadRuntimeResetPending.exchange(false, std::memory_order_acq_rel))
 		return true;
-
 
 	if (!renderScalePostLoadResetRelevant) {
 		CompleteVRRenderScalePostLoadRecovery(recoveryEpoch, 0);

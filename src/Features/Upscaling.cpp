@@ -1766,30 +1766,21 @@ struct BSOpenVR_GetRenderTargetSize
 		if (g_vrNativeRenderTargetRecreateOverrideActive)
 			return;
 
-		// Skyrim asks for the headset size here, right before it creates its render
-		// targets. On the first question we may answer with the smaller Render Scale
-		// size. Dynamic resolution would shrink the picture a second time, so it is
-		// switched off once when that happens.
-		if (upscaling.DecideStartupRenderTargetSize(trueEyeWidth, trueEyeHeight))
-			(void)SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
-
+		upscaling.DecideStartupRenderTargetSize(trueEyeWidth, trueEyeHeight);
 		uint32_t perfModeWidth = trueEyeWidth;
 		uint32_t perfModeHeight = trueEyeHeight;
 		const bool allowPerfModeBootLatchCreate =
 			CanStartVRRenderScaleRuntime(upscaling) &&
 			!ShouldBlockVRRenderScaleBootLatchForPendingWork(upscaling) &&
 			upscaling.ConsumePerfModeBootLatchCreate();
-		if (upscaling.TryGetPerfModeOpenVRRenderTargetSize(perfModeWidth, perfModeHeight, allowPerfModeBootLatchCreate)) {
+		const bool latched = upscaling.TryGetPerfModeOpenVRRenderTargetSize(perfModeWidth, perfModeHeight, allowPerfModeBootLatchCreate);
+		// A pending quality change cannot relabel physical targets before creator entry.
+		if (upscaling.startupRenderTargetSize.TryGet(perfModeWidth, perfModeHeight) || latched) {
 			// A reduced physical target must never inherit Skyrim's automatic
 			// controller. Acquire ownership before exposing the Render Scale size.
 			(void)SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
 			*a_width = perfModeWidth;
 			*a_height = perfModeHeight;
-		} else {
-			// Render Scale does not own the targets yet. If they were created small at
-			// startup, keep answering with that small size, so the answer always matches
-			// the targets that really exist. Otherwise the real headset size stays.
-			(void)upscaling.startupRenderTargetSize.TryGet(*a_width, *a_height);
 		}
 	}
 	static inline REL::Relocation<decltype(thunk)> func;
@@ -2584,7 +2575,6 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 		CompleteVRLoadingMenuCloseOutsideLocks(reconciledClose);
 	}
 	UpdateVRStartupMainMenuRenderState();
-	// Get ready for the first save load, so FSR can be kept over it.
 	ServiceVRPreLoadRenderScaleReadiness();
 
 	// Deferred recovery owns only its immediately published stable contract. Let
@@ -2789,8 +2779,10 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	auto& runtimeData = a_viewport->GetRuntimeData();
 
 	if (!vendorUpscalingMethod) {
-		bool cameraDataDirty =
-			SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::RestoreOriginal);
+		const auto overrideMode = startupRenderTargetSize.IsReduced() ?
+		                              DynamicResolutionOverride::ForceDisabled :
+		                              DynamicResolutionOverride::RestoreOriginal;
+		bool cameraDataDirty = SetDynamicResolutionOverrideForUpscaling(overrideMode);
 		if (dynamicResolutionWidthRatio != 1.0f || dynamicResolutionHeightRatio != 1.0f) {
 			runtimeData.dynamicResolutionPreviousWidthRatio = 1.0f;
 			runtimeData.dynamicResolutionPreviousHeightRatio = 1.0f;

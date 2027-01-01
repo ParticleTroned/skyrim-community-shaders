@@ -2906,7 +2906,9 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 	const bool fsr4RuntimeSelectionChanged =
 		targetMethod == UpscaleMethod::kFSR &&
 		fsr4RuntimeSettingChanged;
-	const bool vendorEvaluationRelatchRequired =
+	// A native request must replace reduced startup targets even before the first latch.
+	const bool physicalRelatchRequired =
+		(!targetPerfMode && startupRenderTargetSize.IsReduced()) ||
 		VRVendorRelatchPolicy::NeedsVendorEvaluationRelatch({
 			.methodChanged = methodChangedFromPublishedContract,
 			.previousMethodUsesVendor =
@@ -2941,20 +2943,11 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 				magic_enum::enum_name(targetMethod),
 				targetQualityMode);
 		}
-		if (vendorEvaluationRelatchRequired &&
+		if (physicalRelatchRequired &&
 			!pendingPerfModeRenderTargetRecreate.load(
 				std::memory_order_acquire)) {
 			RequestPerfModeRenderTargetRecreate(
-				"VR fixed-resolution vendor method change",
-				transitionOrigin);
-		}
-		// Render Scale may never have latched, so nothing above asks for a relatch.
-		// Targets that still have the reduced startup size must return to native.
-		if (startupRenderTargetSize.IsReduced() &&
-			!pendingPerfModeRenderTargetRecreate.load(
-				std::memory_order_acquire)) {
-			RequestPerfModeRenderTargetRecreate(
-				"native targets after reduced startup",
+				"VR fixed-resolution target change",
 				transitionOrigin);
 		}
 		if (pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire))
@@ -2983,7 +2976,7 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 	}
 	const bool methodRelatchRequired =
 		(targetPerfMode && methodChangedFromActiveContract) ||
-		vendorEvaluationRelatchRequired;
+		physicalRelatchRequired;
 	const bool fsrRuntimeRelatchRequired =
 		IsVendorUpscalingMethod(targetMethod) &&
 		fsr4RuntimeSelectionChanged &&
@@ -3001,7 +2994,7 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 		(methodRelatchRequired || fsrRuntimeRelatchRequired ||
 			profileRelatchRequired)) {
 		const char* relatchReason =
-			methodRelatchRequired     ? "VR upscaling method change" :
+			methodRelatchRequired     ? "VR upscaling target change" :
 			fsrRuntimeRelatchRequired ? "VR FSR runtime path change" :
 			presetChanged             ? "VR DLSS profile change" :
 										"VR render-scale profile change";

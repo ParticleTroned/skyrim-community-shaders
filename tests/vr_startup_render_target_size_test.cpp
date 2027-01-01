@@ -8,10 +8,8 @@ namespace
 
 	constexpr Size::Admission kReady{
 		.loaded = true,
-		.isVR = true,
 		.requested = true,
 		.shadersRequested = true,
-		.renderScaleEligible = true,
 	};
 
 	constexpr bool CoversAdmission()
@@ -23,10 +21,6 @@ namespace
 		if (Size::IsAdmitted(state))
 			return false;
 		state = kReady;
-		state.isVR = false;
-		if (Size::IsAdmitted(state))
-			return false;
-		state = kReady;
 		state.requested = false;
 		if (Size::IsAdmitted(state))
 			return false;
@@ -35,11 +29,7 @@ namespace
 		if (Size::IsAdmitted(state))
 			return false;
 		state = kReady;
-		state.renderScaleEligible = false;
-		if (Size::IsAdmitted(state))
-			return false;
-		state = kReady;
-		state.upscalingBlocked = true;
+		state.nativeFallback = true;
 		if (Size::IsAdmitted(state))
 			return false;
 		state = kReady;

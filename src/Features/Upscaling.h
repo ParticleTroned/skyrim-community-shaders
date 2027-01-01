@@ -39,8 +39,8 @@
 #include "Upscaling/VRRenderScaleProfiles.h"
 #include "Upscaling/VRRenderScaleResourceOwners.h"
 #include "Upscaling/VRRenderScaleTransitionTypes.h"
-#include "Upscaling/VRSubmitCamera.h"
 #include "Upscaling/VRStartupRenderTargetSize.h"
+#include "Upscaling/VRSubmitCamera.h"
 #include "Upscaling/VRSubmitColorContract.h"
 #include "Upscaling/VRSubmitInputFreshnessPolicy.h"
 #include "Upscaling/VRSubmitInputReusePolicy.h"
@@ -1321,7 +1321,7 @@ public:
 	};
 
 	PerfModeState perfMode;
-	VRStartupRenderTargetSize startupRenderTargetSize;  // The small size given to Skyrim at startup, if any
+	VRStartupRenderTargetSize startupRenderTargetSize;
 	RuntimeResolutionPlan runtimeResolutionPlan;
 	void ServiceNeuralRenderingPrewarm();
 	std::uint64_t neuralPrewarmOpportunity = 0, neuralPrewarmServiceAtMs = 0;
@@ -1761,7 +1761,7 @@ public:
 	UpscaleMethod GetLegacyDLSSPreferredUpscaleMethodForAPI() const;
 	UpscaleMethod GetRuntimeUpscaleMethod() const;
 	void UpdateVRStartupMainMenuRenderState();
-	/** Before the first save load: make the transition controller Active, so FSR can be kept over that load. */
+	/** Publish the unchanged startup profile before the first save load. */
 	void ServiceVRPreLoadRenderScaleReadiness();
 	bool IsVRStartupMainMenuRenderStateActive() const noexcept
 	{
@@ -1880,7 +1880,7 @@ public:
 	bool TryGetPerfModeOpenVRRenderTargetSize(uint32_t& a_width, uint32_t& a_height, bool a_allowCreate = false);
 	bool ConsumePerfModeBootLatchCreate();
 	/** Decide on the first size query whether Skyrim creates its startup targets at the Render Scale size. */
-	bool DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight);
+	void DecideStartupRenderTargetSize(uint32_t a_eyeWidth, uint32_t a_eyeHeight);
 	bool AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const;
 	bool UseActiveFoveatedPeripheryTAAProfile() const;
 	bool IsActiveUpscalingFoveatedProfileAvailable() const;
@@ -2486,7 +2486,7 @@ public:
 	void NotifyGameLoadStarted(bool a_newGame, bool a_initialProcessSaveLoad);
 	void RequestPostLoadRuntimeReset();
 	bool ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod);
-	bool TryRetainFSRForCompletedSaveLoad(UpscaleMethod a_upscaleMethod, uint64_t a_recoveryEpoch);
+	[[nodiscard]] VRVendorRelatchPolicy::SaveLoadRetention TryRetainVendorForCompletedSaveLoad(UpscaleMethod a_upscaleMethod, uint64_t a_recoveryEpoch);
 	[[nodiscard]] bool ShouldDeferVRVendorLifecycleMutation() const;
 	/** Ordinary-save recovery may only reuse resources while persistence remains guarded. */
 	[[nodiscard]] bool ShouldReuseOrdinarySaveResources() const;
@@ -2737,9 +2737,7 @@ public:
 	bool previousHistoryFSRRuntimeFsr4Active = false;
 	std::atomic<uint64_t> vrVendorWorkGateState{ 0 };
 	std::atomic<bool> vrStartupMainMenuObserved{ false };
-	// For ServiceVRPreLoadRenderScaleReadiness(); render thread only.
-	uint32_t vrPreLoadReadinessRequests = 0;    // Attempts made in this session
-	uint64_t vrPreLoadReadinessNextTickMs = 0;  // Earliest time of the next attempt; 0 = not scheduled yet
+	VRVendorRelatchPolicy::PreLoadReadiness vrPreLoadReadiness;  // Render thread only.
 	std::atomic<bool> vrStartupMainMenuRenderStateDefined{ false };
 	std::atomic<bool> vrStartupMainMenuRenderStateActive{ false };
 	std::atomic<bool> vrStartupRenderScaleDirectHandoffActive{ false };

@@ -174,34 +174,26 @@ namespace
 		if (HasRetainedSaveLoadDestination(candidate))
 			return false;
 		candidate = matched;
-		candidate.inGameLoadHold = false;
+		candidate.saveLoadHold = false;
 		return !HasRetainedSaveLoadDestination(candidate) &&
 		       HasRetainedSaveLoadDestination(matched);
 	}
 	static_assert(CoversRetainedSaveLoadDestination());
-	static_assert(IsRetainableSaveLoadRoute(true, false));
-	static_assert(IsRetainableSaveLoadRoute(false, true));
-	static_assert(!IsRetainableSaveLoadRoute(false, false));
-
 	constexpr bool CoversPreLoadReadiness()
 	{
-		constexpr PreLoadReadiness ready{ true, true, true, true, true, false, 0 };
-		if (!ShouldRequestPreLoadReadiness(ready))
+		PreLoadReadiness readiness;
+		constexpr auto first = 100u + PreLoadReadiness::kSettleMs;
+		if (readiness.Due(100) || readiness.Due(first - 1) || !readiness.Due(first))
 			return false;
-		for (auto field : { &PreLoadReadiness::outsideWorld, &PreLoadReadiness::fsrConfigured,
-				 &PreLoadReadiness::renderScaleActive, &PreLoadReadiness::controllerIdle,
-				 &PreLoadReadiness::applyAllowed, &PreLoadReadiness::stabilizerSyncActive }) {
-			auto state = ready;
-			state.*field = !(state.*field);
-			if (ShouldRequestPreLoadReadiness(state))
+		for (auto i = 0u; i < PreLoadReadiness::kMaxRequests; ++i) {
+			const auto now = first + i * PreLoadReadiness::kRetryMs;
+			if (!readiness.Due(now))
+				return false;
+			readiness.RecordRequest(now);
+			if (readiness.Due(now + PreLoadReadiness::kRetryMs - 1))
 				return false;
 		}
-		auto state = ready;
-		state.requestsMade = kPreLoadReadinessMaxRequests - 1;
-		if (!ShouldRequestPreLoadReadiness(state))
-			return false;
-		state.requestsMade = kPreLoadReadinessMaxRequests;
-		return !ShouldRequestPreLoadReadiness(state) && !ShouldRequestPreLoadReadiness({});
+		return !readiness.Due(readiness.nextTickMs);
 	}
 	static_assert(CoversPreLoadReadiness());
 

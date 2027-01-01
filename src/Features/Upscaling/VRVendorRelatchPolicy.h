@@ -554,47 +554,49 @@ namespace VRVendorRelatchPolicy
 		}
 	};
 
-	/**
-	 * A save load may keep the running provider from either entry route. The route
-	 * only says who armed the compositor hold; exact resources, Active state and a
-	 * fresh destination frame are still proven separately before anything is kept.
-	 */
-	[[nodiscard]] constexpr bool IsRetainableSaveLoadRoute(bool a_mainMenuLoad, bool a_inGameLoad) noexcept
+	/** Only save-load holds may transfer a provider to a new world. */
+	template <class Route>
+	[[nodiscard]] constexpr bool IsRetainableSaveLoadRoute(Route a_route) noexcept
 	{
-		return a_mainMenuLoad || a_inGameLoad;
+		return a_route == Route::MainMenuLoad || a_route == Route::InGameLoad;
 	}
 
-	inline constexpr std::uint32_t kPreLoadReadinessMaxRequests = 3;  // Attempts per session
-	inline constexpr std::uint64_t kPreLoadReadinessSettleMs = 1000;  // Wait before the first attempt
-	inline constexpr std::uint64_t kPreLoadReadinessRetryMs = 2000;   // Pause between attempts
-
-	struct PreLoadReadiness
+	enum class SaveLoadRetention
 	{
-		bool outsideWorld = false;          // No save or new game is running
-		bool fsrConfigured = false;         // Only FSR can be kept over a load
-		bool renderScaleActive = false;     // Render Scale is really in use, not just switched on
-		bool controllerIdle = false;        // Nobody has published the settings yet
-		bool applyAllowed = false;          // CSX has no reason to refuse a change right now
-		bool stabilizerSyncActive = false;  // VR FPS Stabilizer is in charge of the settings
-		std::uint32_t requestsMade = 0;     // Attempts so far
+		Retained,
+		TransitionBlocked,
+		DestinationNotReady,
+		RecoveryChanged,
+		ProfileChanged,
+		ContractMismatch,
+		ResourcesUnavailable,
+		DispatchUnavailable,
+		CloseChanged
 	};
 
-	/**
-	 * The transition controller stays Idle until the first load, because the startup
-	 * contract is only latched before it and never published. A provider can only
-	 * be kept over a load from Active, so the unchanged profile is published before
-	 * the load. Bounded: a refused request must not repeat every frame.
-	 */
-	[[nodiscard]] constexpr bool ShouldRequestPreLoadReadiness(const PreLoadReadiness& a_state) noexcept
+	/** Bound unchanged-profile requests to the startup menu, before the first load. */
+	struct PreLoadReadiness
 	{
-		return a_state.outsideWorld &&
-		       a_state.fsrConfigured &&
-		       a_state.renderScaleActive &&
-		       a_state.controllerIdle &&
-		       a_state.applyAllowed &&
-		       !a_state.stabilizerSyncActive &&
-		       a_state.requestsMade < kPreLoadReadinessMaxRequests;
-	}
+		static constexpr std::uint32_t kMaxRequests = 3;
+		static constexpr std::uint64_t kSettleMs = 1000;
+		static constexpr std::uint64_t kRetryMs = 2000;
+
+		std::uint32_t requests = 0;
+		std::uint64_t nextTickMs = 0;
+
+		[[nodiscard]] constexpr bool Due(std::uint64_t a_now) noexcept
+		{
+			if (nextTickMs == 0)
+				nextTickMs = a_now + kSettleMs;
+			return requests < kMaxRequests && a_now >= nextTickMs;
+		}
+
+		constexpr void RecordRequest(std::uint64_t a_now) noexcept
+		{
+			++requests;
+			nextTickMs = a_now + kRetryMs;
+		}
+	};
 
 	struct RetainedSaveLoadDestination
 	{
@@ -606,13 +608,13 @@ namespace VRVendorRelatchPolicy
 		std::uint32_t completedWorldFrame = 0;
 		std::uint32_t currentFrame = 0;
 		bool loadingOpen = true;
-		bool inGameLoadHold = false;
+		bool saveLoadHold = false;
 	};
 
 	[[nodiscard]] constexpr bool HasRetainedSaveLoadDestination(
 		const RetainedSaveLoadDestination& a_state) noexcept
 	{
-		return a_state.inGameLoadHold && !a_state.loadingOpen &&
+		return a_state.saveLoadHold && !a_state.loadingOpen &&
 		       a_state.loadingSerial != 0 &&
 		       a_state.loadingSerial == a_state.recoveryLoadingSerial &&
 		       a_state.loadingSerial == a_state.holdLoadingSerial &&
@@ -1812,9 +1814,8 @@ namespace VRVendorRelatchPolicy
 		bool reducedStartupTargets = false;
 	};
 
-	// Fixed-resolution vendor evaluation owns a physical provider contract even
-	// though the reduced render-target latch is inactive. Reduced startup targets
-	// are a physical contract too: without a relatch, TAA or None would keep them.
+	// Fixed-resolution providers and reduced startup targets can both require
+	// recreation without an active Render Scale latch.
 	[[nodiscard]] constexpr bool AllowsPhysicalRelatch(
 		const PhysicalRelatchAdmission& a_state) noexcept
 	{

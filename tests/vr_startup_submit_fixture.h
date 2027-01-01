@@ -130,6 +130,18 @@ namespace globals
 		inline FixtureRenderer* renderer = nullptr;
 	}
 }
+namespace logger
+{
+	template <class... Args>
+	void info(const char*, Args...)
+	{}
+}
+namespace magic_enum
+{
+	constexpr auto enum_name(auto) { return ""; }
+}
+inline bool gameLoadStarted = false;
+inline bool HasVRGameLoadStarted() { return gameLoadStarted; }
 inline uint64_t tickMs = 100;
 inline uint64_t GetTickCount64() { return tickMs; }
 inline bool physicalMenu = false, otherMenu = false, unresolvedStabilizer = false, deferMask = true;
@@ -195,6 +207,7 @@ struct Upscaling
 	{
 		using BootSnapshot = UpscalingContracts::VRRenderScaleBootSnapshot;
 		BootSnapshot boot;
+		uint32_t trueHMDEyeWidth = 128, trueHMDEyeHeight = 96;
 		const auto& GetBootSnapshot() const { return boot; }
 	} perfMode;
 	UpscalingContracts::VRRenderScaleHotPresentationContract presentationContract;
@@ -269,6 +282,18 @@ struct Upscaling
 			onPublished(*this);
 		return { UpscalingContracts::VRRenderScaleRequestQueueDisposition::Published, requests, 4 };
 	}
+	static constexpr auto kQualityModeMaxIndex = UpscalingContracts::kQualityModeMaxIndex;
+	static uint32_t ScaleVRRenderDimension(uint32_t, float);
+	VRVendorRelatchPolicy::PreLoadReadiness vrPreLoadReadiness;
+	bool IsPerfModeActive() const { return latched; }
+	bool GetVRRenderScaleModeRequested() const { return globals::shaderCache->IsEnableRequested() && configuredProfile.renderScaleModeEnabled; }
+	uint32_t GetVRUpscalingApplyBlockReasonsForAPI() const { return pendingTransition ? 1u : 0u; }
+	auto ApplyCSMenuUpscalingTransition(UpscaleMethod method, bool enabled, uint32_t quality, uint32_t preset, const char*, VRUpscalingTransitionOrigin origin)
+	{
+		Require(origin == VRUpscalingTransitionOrigin::VRAPI, "Pre-load publication bypassed API admission");
+		return QueueVRRenderScaleRequest(method, enabled, quality, preset, configuredProfile.fsr4RuntimeEnabled);
+	}
+	void ServiceVRPreLoadRenderScaleReadiness();
 	void BindVRInitialSaveLoadProfile();
 	bool IsVRRenderScaleTransitionEpochCurrent(uint64_t epoch) const { return presentationContract.targetEpoch == epoch; }
 	bool IsVRFpsStabilizerSyncActive() const { return stabilizer; }

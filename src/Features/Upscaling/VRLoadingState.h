@@ -144,9 +144,9 @@ namespace UpscalingDetail
 		[[nodiscard]] bool RetainsPresentation(VRVendorRelatchPolicy::LoadingMenuClose a_close) const noexcept;
 		[[nodiscard]] bool RetainPresentation(const SerialAuthority& a_authority, VRVendorRelatchPolicy::LoadingMenuClose a_close);
 		void InvalidateRetainedPresentation() noexcept { retainedCloseFrame.store(0, std::memory_order_release); }
-		[[nodiscard]] bool DeferFSRReset(const SerialAuthority& a_authority, VRVendorRelatchPolicy::LoadingMenuClose a_close);
-		[[nodiscard]] bool HasDeferredFSRReset() const noexcept { return deferredResetPending.load(std::memory_order_acquire); }
-		[[nodiscard]] bool ConsumeDeferredFSRReset(const SerialAuthority& a_authority);
+		[[nodiscard]] bool DeferVendorReset(const SerialAuthority& a_authority, VRVendorRelatchPolicy::LoadingMenuClose a_close);
+		[[nodiscard]] bool HasDeferredVendorReset() const noexcept { return deferredResetPending.load(std::memory_order_acquire); }
+		[[nodiscard]] bool ConsumeDeferredVendorReset(const SerialAuthority& a_authority);
 
 	private:
 		[[nodiscard]] bool Authorized(const SerialAuthority& a_authority) const noexcept;
@@ -163,7 +163,7 @@ namespace UpscalingDetail
 		std::atomic_uint32_t lastResolvedCell{ 0 };
 		std::atomic_uint64_t retainedSerial{ 0 };
 		std::atomic_uint32_t retainedCloseFrame{ 0 };
-		VRVendorRelatchPolicy::LoadingMenuClose deferredFSRReset{};
+		VRVendorRelatchPolicy::LoadingMenuClose deferredVendorReset{};
 		std::atomic_bool deferredResetPending{ false };
 		std::atomic_uint64_t menuQueryEpoch{ 1 };
 	};

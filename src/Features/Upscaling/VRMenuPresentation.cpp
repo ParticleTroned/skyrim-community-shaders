@@ -4196,20 +4196,14 @@ void Upscaling::CompleteVRLoadingMenuCloseOutsideLocks(
 		}
 		const bool alreadyRetained = GetVRLoadingState().RetainsPresentation(a_close);
 		if (!alreadyRetained) {
-			// After a save load CSX normally resets FSR at once. If the load came from the
-			// main menu or from inside the game, wait: FSR may be kept instead.
-			const auto holdRoute = static_cast<VRPostLoadCompositorHoldRoute>(
-				vrPostLoadCompositorHoldRoute.load(std::memory_order_acquire));
+			// Defer dirtiness only for the save-load owner that can prove reuse after a fresh world frame.
 			const bool canDeferReset =
 				postLoadRuntimeResetPending.load(std::memory_order_acquire) &&
-				GetConfiguredUpscaleMethodForTransition() == UpscaleMethod::kFSR &&
+				IsVendorUpscalingMethod(GetConfiguredUpscaleMethodForTransition()) &&
 				IsVRPostLoadCompositorHoldOwnedByLoadingSerial(a_close.serial) &&
-				VRVendorRelatchPolicy::IsRetainableSaveLoadRoute(
-					holdRoute == VRPostLoadCompositorHoldRoute::MainMenuLoad,
-					holdRoute == VRPostLoadCompositorHoldRoute::InGameLoad);
-			if (canDeferReset)
-				(void)GetVRLoadingState().DeferFSRReset(serialLock, a_close);
-			else
+				VRVendorRelatchPolicy::IsRetainableSaveLoadRoute(static_cast<VRPostLoadCompositorHoldRoute>(
+					vrPostLoadCompositorHoldRoute.load(std::memory_order_acquire)));
+			if (!canDeferReset || !GetVRLoadingState().DeferVendorReset(serialLock, a_close))
 				QueueVendorRuntimeResetAfterLoadingMenu(*this);
 		}
 	}

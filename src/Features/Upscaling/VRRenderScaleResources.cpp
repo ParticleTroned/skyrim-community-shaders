@@ -819,8 +819,7 @@ namespace UpscalingDetail
 			context->upscaling->PrepareVRRenderScaleCommonTargetResidencyDrain(
 				context->transitionEpoch,
 				context->trimReason);
-		// CSX is about to rebuild the targets, and Skyrim asks for the size again while
-		// doing so. Forget the startup size now, or the rebuild would get the old answer.
+		// The engine creator re-enters the headset size hook during the rebuild.
 		context->upscaling->startupRenderTargetSize.Retire();
 	}
 

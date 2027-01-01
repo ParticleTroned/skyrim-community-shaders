@@ -1,6 +1,7 @@
 #include "vr_startup_submit_fixture.h"
 
 #include <cstdio>
+#include <utility>
 
 namespace
 {
@@ -166,6 +167,48 @@ namespace
 			.perfModeEnabled = true,
 			.fsr4RuntimeEnabled = u.configured == Method::kFSR,
 		};
+	}
+
+	void CheckPreLoadReadiness(Method method)
+	{
+		Fixture f(method);
+		auto& u = f.upscaling;
+		BeginConfiguredStartup(u);
+		u.latched = true;
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Idle);
+		auto& profile = u.configuredProfile;
+		auto& boot = u.perfMode.boot;
+		profile.qualityMode = boot.qualityMode = 5;
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(!u.requests, "Pre-load publication skipped settling");
+		tickMs += VRVendorRelatchPolicy::PreLoadReadiness::kSettleMs;
+		const auto reject = [&](auto& value, auto blocked) {
+			const auto previous = std::exchange(value, blocked);
+			u.ServiceVRPreLoadRenderScaleReadiness();
+			value = previous;
+			Require(!u.requests && !u.vrPreLoadReadiness.requests, "Blocked startup consumed a readiness attempt");
+		};
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Holding);
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(!u.requests, "Pre-load publication bypassed an active compositor hold");
+		u.vrPostLoadCompositorHoldState = uint32_t(Hold::Idle);
+		reject(gameLoadStarted, true);
+		reject(f.shaderCache.requested, false);
+		reject(u.latched, false);
+		reject(u.stabilizer, true);
+		reject(u.pendingTransition, true);
+		reject(u.presentationContract.state, Upscaling::VRRenderScaleTransitionState::Active);
+		reject(boot.generation, 0u);
+		reject(boot.renderEyeWidth, 66u);
+		reject(profile.qualityMode, 3u);
+		reject(profile.method, method == Method::kDLSS ? Method::kFSR : Method::kDLSS);
+		if (method == Method::kDLSS)
+			reject(profile.dlssPreset, 1u);
+		u.ServiceVRPreLoadRenderScaleReadiness();
+		Require(u.requests == 1 && u.pendingVRRenderScaleRequest && u.pendingVRRenderScaleRequest->method == method &&
+					u.pendingVRRenderScaleRequest->qualityMode == profile.qualityMode &&
+					u.pendingVRRenderScaleRequest->dlssPreset == profile.dlssPreset,
+			"Pre-load readiness changed the configured vendor profile");
 	}
 
 	void CheckConfiguredStartupOwnership()
@@ -523,6 +566,8 @@ namespace
 int main()
 {
 	try {
+		CheckPreLoadReadiness(Method::kFSR);
+		CheckPreLoadReadiness(Method::kDLSS);
 		CheckConfiguredStartupOwnership();
 		CheckStartupRoundTrip(Method::kDLSS, true);
 		CheckStartupRoundTrip(Method::kFSR, true);
